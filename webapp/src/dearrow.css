@@ -1,5 +1,3 @@
-[data-ytaf-dearrow-host="true"] { position: relative; }
-.ytaf-dearrow-thumbnail { position: absolute !important; inset: 0; top: 0; left: 0; width: 100%; height: 100%; object-fit: cover; pointer-events: none; }
 html.ytaf-hide-youtube-logo ytlr-logo-renderer,
 html.ytaf-hide-youtube-logo ytlr-topbar-logo-renderer,
 html.ytaf-hide-youtube-logo .ytlr-logo-renderer,

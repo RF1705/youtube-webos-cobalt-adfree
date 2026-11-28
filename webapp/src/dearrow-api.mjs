@@ -24,7 +24,7 @@ export function thumbnailUrl(id, timestamp) {
 }
 
 export function videoIdFromUrl(url) {
-  const match = String(url || '').match(/(?:\/(?:vi|vi_webp)\/|[?&#]v=)([A-Za-z0-9_-]{11})(?=[/?&#.]|$)/);
+  const match = String(url || '').match(/(?:\/(?:vi|vi_webp)\/|[?&#](?:v|videoID)=)([A-Za-z0-9_-]{11})(?=[/?&#.]|$)/);
   return match ? match[1] : null;
 }
 

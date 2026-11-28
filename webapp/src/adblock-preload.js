@@ -1,3 +1,4 @@
+import { installDeArrowPreload } from './dearrow-preload.js';
 import { configRead } from './config.js';
 import { installPlaybackSpeedCapabilities } from './playback-speed-capabilities.mjs';
 import { stripYouTubeAds, stripAdditionalYouTubeAds } from './ad-response-filter.mjs';
@@ -9,6 +10,7 @@ import {
 } from './shorts-response-filter.mjs';
 
 installPlaybackSpeedCapabilities(window);
+installDeArrowPreload();
 
 if (!window.__ytafPreloadExecuted) {
   window.__ytafPreloadExecuted = true;
@@ -243,6 +245,10 @@ if (!window.__ytafPreloadExecuted) {
           stripSponsoredQrCodePopups(value);
         }
 
+        if (typeof window.__ytafDeArrowResponse === 'function' && isBrowseResponse(value)) {
+          try { window.__ytafDeArrowResponse(value); }
+          catch (error) { console.warn('[DeArrow] response processing failed', error); }
+        }
         return value;
       } finally {
         parsing = false;
