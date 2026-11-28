@@ -93,3 +93,7 @@ Compatibility depends on the webOS version, TV platform, firmware and Cobalt/Sta
 This is a **multi-license project**. The webapp is GPL-3.0-only; project-owned native Starboard/webOS integration uses BSD-3-Clause; upstream Cobalt, SDL-webOS, GCC runtimes, and other dependencies keep their respective terms. See [license scope and third-party notices](LICENSES/README.md). Redistributed IPKs include the relevant license texts in `content/licenses/`.
 
 DeArrow TV response and DOM integration follows the architectural approach of [NicholasBly/youtube-webos](https://github.com/NicholasBly/youtube-webos).
+
+### DeArrow implementation
+
+The DeArrow feature modules in `webapp/src/dearrow/` are ported from [NicholasBly/youtube-webos](https://github.com/NicholasBly/youtube-webos/tree/ff1c93e97d5059b4e206a1de57aab6a933676033/src/features/dearrow) (GPL-3.0). Changes: configuration, network/logging adapters, legacy title formatter, text badge and integration with this project's Cobalt preload. Press 7 with DeArrow enabled to toggle the diagnostic overlay. Original thumbnail fallback is retained.

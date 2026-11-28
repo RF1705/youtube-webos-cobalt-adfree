@@ -245,7 +245,7 @@ if (!window.__ytafPreloadExecuted) {
           stripSponsoredQrCodePopups(value);
         }
 
-        if (typeof window.__ytafDeArrowResponse === 'function' && isBrowseResponse(value)) {
+        if (typeof window.__ytafDeArrowResponse === 'function' && configRead('enableDeArrow')) {
           try { window.__ytafDeArrowResponse(value); }
           catch (error) { console.warn('[DeArrow] response processing failed', error); }
         }
