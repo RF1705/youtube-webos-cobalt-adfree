@@ -1,5 +1,9 @@
 export default {
   ui: {
+    dearrow: "Activar DeArrow",
+    dearrowTitles: "Reemplazar títulos",
+    dearrowThumbnails: "Reemplazar miniaturas",
+    hideYouTubeLogo: "Ocultar logotipo de YouTube",
     title: 'YouTube webOS Cobalt AdFree',
     adblock: 'Bloquear anuncios', startupPage: 'Página de inicio', startupPageHome: 'Inicio', startupPageSubscriptions: 'Suscripciones', startupPageShorts: 'Shorts', startupPageLibrary: 'Biblioteca', autoLogin: 'Omitir automáticamente la selección de cuenta', sponsorblock: 'Activar SponsorBlock', ryd: 'Mostrar recuento de no me gusta', shorts: 'Bloquear YouTube Shorts',
     sponsor: 'Saltar segmentos patrocinados', intro: 'Saltar introducciones', outro: 'Saltar finales',

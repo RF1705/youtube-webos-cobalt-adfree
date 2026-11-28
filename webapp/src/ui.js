@@ -408,6 +408,20 @@ export function userScriptStartUI() {
   );
   uiContainer.appendChild(sponsorBlock);
 
+  const deArrow = document.createElement('div');
+  uiContainer.appendChild(checkboxTools.add('__dearrow', text('dearrow'),
+    configRead('enableDeArrow'), callbackConfig('enableDeArrow')));
+  deArrow.classList.add('blockquote');
+  [['enableDeArrowTitles', 'dearrowTitles'], ['enableDeArrowThumbnails', 'dearrowThumbnails']].forEach(([key, label]) => {
+    deArrow.appendChild(checkboxTools.add('__' + key, text(label),
+      configRead(key), callbackConfig(key)));
+  });
+  uiContainer.appendChild(deArrow);
+  uiContainer.appendChild(checkboxTools.add('__hide_youtube_logo', text('hideYouTubeLogo'),
+    configRead('hideYouTubeLogo'), callbackConfig('hideYouTubeLogo')));
+
+
+
   menuContent = document.createElement('div');
   menuContent.classList.add('ytaf-ui-content');
   menuContent.style.position = 'relative';

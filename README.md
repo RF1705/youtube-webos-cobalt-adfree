@@ -20,6 +20,8 @@ The **v2.0.1 stable release** improves playback speed switching, seeking and HD 
 - Advertisement blocking
 - SponsorBlock support
 - Return YouTube Dislike support
+- Optional [DeArrow](https://dearrow.ajay.app/) community titles and thumbnails (off by default)
+- Optional YouTube logo hiding
 - Automatic account selection on startup
 - Smooth playback speed switching, including pause/resume and seeking
 - Optional playback quality preference (Auto, highest available, or a 2160p/1440p/1080p cap)
@@ -32,6 +34,8 @@ The **v2.0.1 stable release** improves playback speed switching, seeking and HD 
 
 The configuration screen can be opened with the **GREEN** button on the LG remote.
 While a video is playing, press **1** to decrease playback speed or **3** to increase it. Press **0** to toggle subtitles.
+
+DeArrow uses the [SponsorBlock/DeArrow API](https://wiki.sponsor.ajay.app/w/API_Docs/DeArrow) and its thumbnail service. When enabled, video IDs are sent to these services; original branding is kept when no replacement is available. Community branding is provided by DeArrow contributors. See [DeArrow](https://dearrow.ajay.app/) for attribution and service information.
 
 ## Installation
 

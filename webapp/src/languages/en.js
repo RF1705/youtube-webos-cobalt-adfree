@@ -1,5 +1,9 @@
 export default {
   ui: {
+    dearrow: "Enable DeArrow",
+    dearrowTitles: "Replace video titles",
+    dearrowThumbnails: "Replace video thumbnails",
+    hideYouTubeLogo: "Hide YouTube logo",
     title: 'YouTube webOS Cobalt AdFree',
     adblock: 'Enable AdBlocking',
     startupPage: 'Startup page',

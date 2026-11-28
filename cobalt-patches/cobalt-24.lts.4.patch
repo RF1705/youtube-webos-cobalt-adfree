@@ -26,7 +26,7 @@ index 78587cd98..1012560a2 100644
 -                                 const std::string& value) {
 +                                 std::string& value) {
    DCHECK(!name.empty());
-+  value.append(" sponsor.ajay.app returnyoutubedislikeapi.com");
++  value.append(" sponsor.ajay.app dearrow-thumb.ajay.app returnyoutubedislikeapi.com");
    std::string lower_name = base::ToLowerASCII(name);
    if (lower_name == ContentSecurityPolicy::kDefaultSrc) {
      SetCSPDirective(name, value, &default_src_);

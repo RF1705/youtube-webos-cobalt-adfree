@@ -16,6 +16,10 @@ const defaultConfig = {
   enableAutoLogin: true,
   enableReturnYouTubeDislike: true,
   enableShorts: true,
+  enableDeArrow: false,
+  enableDeArrowTitles: true,
+  enableDeArrowThumbnails: true,
+  hideYouTubeLogo: false,
   qualityPreference: 'auto'
 };
 

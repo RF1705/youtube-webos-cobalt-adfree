@@ -14,6 +14,7 @@ import { userScriptStartAdBlock } from './adblock.js';
 import { userScriptStartShortsBlockUI } from './shorts-block.js';
 import { userScriptStartSponsorBlock } from './sponsorblock.js';
 import { userScriptStartReturnYouTubeDislike } from './returnyoutubedislike.js';
+import { installDeArrow } from './dearrow.js';
 import { resetAutoLogin } from './auto-login.js';
 import { installQualityPreference } from './quality-preference.mjs';
 
@@ -107,6 +108,7 @@ export async function startUserScript() {
 
   try {
     userScriptStartUI();
+    installDeArrow();
     userScriptStartShortsBlockUI();
     userScriptStartSponsoredQrCodeUI();
     if (
