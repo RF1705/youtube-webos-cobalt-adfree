@@ -51,6 +51,19 @@ https://raw.githubusercontent.com/RF1705/youtube-webos-cobalt-adfree/main/repo.j
 
 The stable Homebrew Channel entry is automatically synchronized when a new stable release is published. Do not install this package alongside another Homebrew package using the same `youtube.leanback.v4` application id.
 
+## Autostart
+
+The package declares `supportGIP` in its `appinfo.json`, which lets webOS register it as an input source. To start YouTube automatically with the TV, register it from a shell with Luna access (for example over SSH on a rooted TV):
+
+```sh
+# enable
+luna-send-pub -n 1 'luna://com.webos.service.eim/addDevice' '{"appId":"youtube.leanback.v4","pigImage":"","mvpdIcon":""}'
+# disable
+luna-send-pub -n 1 'luna://com.webos.service.eim/deleteDevice' '{"appId":"youtube.leanback.v4"}'
+```
+
+If YouTube was registered before updating, run the disable command first, then the enable command again, and reboot the TV.
+
 ## Building
 
 Clone the repository:

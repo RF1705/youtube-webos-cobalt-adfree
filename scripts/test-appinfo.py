@@ -1,0 +1,23 @@
+#!/usr/bin/env python3
+"""Regression test for starterless-cobalt/appinfo.json (no network needed)."""
+import json
+from pathlib import Path
+import unittest
+
+APPINFO = Path(__file__).resolve().parents[1] / "starterless-cobalt" / "appinfo.json"
+
+
+class AppInfoTest(unittest.TestCase):
+    def setUp(self):
+        self.appinfo = json.loads(APPINFO.read_text(encoding="utf-8"))
+
+    def test_supports_gip_for_eim_autostart(self):
+        # com.webos.service.eim/addDevice silently ignores apps without this key.
+        self.assertIs(self.appinfo.get("supportGIP"), True)
+
+    def test_keeps_original_application_id(self):
+        self.assertEqual(self.appinfo["id"], "youtube.leanback.v4")
+
+
+if __name__ == "__main__":
+    unittest.main()
