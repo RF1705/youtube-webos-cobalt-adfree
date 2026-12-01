@@ -20,8 +20,8 @@
 
 .ytaf-ryd-active [idomkey="dislike-button"].ytaf-ryd-show-count yt-formatted-string>.ytaf-ryd-count-span {
     visibility: visible !important;
-    font-size: 24px !important;
-    line-height: 28px !important;
+    font-size: 0.75rem;
+    line-height: normal;
     white-space: nowrap !important;
     pointer-events: none !important;
 }

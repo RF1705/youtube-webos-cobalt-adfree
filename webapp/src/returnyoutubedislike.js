@@ -1,5 +1,9 @@
 import './returnyoutubedislike.css';
 import { configRead } from './config';
+import {
+    applyLabelTypography,
+    resolveDislikeCountTypography
+} from './returnyoutubedislike-typography.mjs';
 
 const RYD_API = 'https://returnyoutubedislikeapi.com/votes';
 
@@ -149,6 +153,8 @@ function ensureCountSpan(label, count) {
     if (countSpan.textContent !== count) {
         countSpan.textContent = count;
     }
+
+    return countSpan;
 }
 
 function findDescriptionPanel() {
@@ -193,6 +199,7 @@ class ReturnYouTubeDislike {
     lastLocalToggleAt = 0;
     descriptionStatus = 'idle';
     descriptionError = '';
+    labelTypography = null;
 
     init(videoID) {
         setReturnYouTubeDislikeCssActive(true);
@@ -203,6 +210,7 @@ class ReturnYouTubeDislike {
         this.fetchError = '';
         this.lastStatus = 'n/a';
         this.lastBody = '';
+        this.labelTypography = null;
 
         this.globalActivateHandler = (evt) => this.handleGlobalActivate(evt);
         document.addEventListener('keydown', this.globalActivateHandler, true);
@@ -345,7 +353,17 @@ class ReturnYouTubeDislike {
                 return;
             }
 
-            ensureCountSpan(label, count);
+            const typography = resolveDislikeCountTypography({
+                dislikeButton: this.dislikeButton,
+                dislikeLabel: label,
+                cachedTypography: this.labelTypography
+            });
+            if (typography) {
+                this.labelTypography = typography;
+            }
+
+            const countSpan = ensureCountSpan(label, count);
+            applyLabelTypography(countSpan, typography);
             setButtonDisplayState(this.dislikeButton, 'show-count');
         } finally {
             this.isUpdatingButton = false;
@@ -620,6 +638,7 @@ class ReturnYouTubeDislike {
         }
 
         this.dislikeButton = null;
+        this.labelTypography = null;
     }
 }
 
