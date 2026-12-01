@@ -22,6 +22,8 @@ static_library("starboard_platform") {
     "starfish_video_configuration.h",
     "starfish_video_decoder.cc",
     "starfish_video_decoder.h",
+    "system_platform_error.h",
+    "system_raise_platform_error.cc",
     "window_create.cc",
     "window_destroy.cc",
     "window_get_platform_handle.cc",

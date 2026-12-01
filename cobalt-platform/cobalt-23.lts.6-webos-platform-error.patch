@@ -1,0 +1,15 @@
+--- a/starboard/linux/shared/BUILD.gn
++++ b/starboard/linux/shared/BUILD.gn
+@@ -426,6 +426,12 @@
+     ]
+   }
+ 
++  # webOS retries connection errors asynchronously instead of dropping them in
++  # the Linux stub.
++  if (target_platform == "webos-arm") {
++    sources -= [ "//starboard/shared/stub/system_raise_platform_error.cc" ]
++  }
++
+   sources += common_player_sources
+ 
+   sources -= [ "//starboard/shared/starboard/player/player_set_bounds.cc" ]

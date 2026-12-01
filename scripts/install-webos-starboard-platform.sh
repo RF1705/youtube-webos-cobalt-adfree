@@ -196,6 +196,13 @@ if ! grep -q 'LG voiceconductor supplies microphone' \
   git -C "$cobalt_root" apply "$microphone_patch"
 fi
 
+platform_error_patch="$repo_root/cobalt-platform/cobalt-23.lts.6-webos-platform-error.patch"
+if ! grep -q 'webOS retries connection errors asynchronously' \
+  "$cobalt_root/starboard/linux/shared/BUILD.gn"; then
+  git -C "$cobalt_root" apply --check "$platform_error_patch"
+  git -C "$cobalt_root" apply "$platform_error_patch"
+fi
+
 webos4_av1_gate_patch="$repo_root/cobalt-platform/cobalt-23.lts.6-webos4-av1-gate.patch"
 if ! grep -q 'WebOsMajorVersion' "$cobalt_root/starboard/linux/shared/media_is_video_supported.cc"; then
   git -C "$cobalt_root" apply --check "$webos4_av1_gate_patch"
