@@ -45,6 +45,7 @@ fixture = r'''
 #include <cmath>
 #include <condition_variable>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <functional>
 #include <memory>
@@ -578,8 +579,28 @@ void TestLoadOmitsFixedFrameRate() {
   assert(payload.find("\"maxFrameRate\":60")!=std::string::npos);
 }
 
+void TestLoadUsesAppIdFromEnvironment() {
+  unsetenv("APPID");
+  {
+    Owner owner; auto session=ColdSession(owner);
+    assert(session->api->load_payload.find("\"appId\":\"youtube.leanback.v4\",")!=std::string::npos);
+  }
+  setenv("APPID", "", 1);
+  {
+    Owner owner; auto session=ColdSession(owner);
+    assert(session->api->load_payload.find("\"appId\":\"youtube.leanback.v4\",")!=std::string::npos);
+  }
+  setenv("APPID", "youtube.leanback.v4-pjtr", 1);
+  {
+    Owner owner; auto session=ColdSession(owner);
+    assert(session->api->load_payload.find("\"appId\":\"youtube.leanback.v4-pjtr\",")!=std::string::npos);
+  }
+  unsetenv("APPID");
+}
+
 int main() {
   TestLoadOmitsFixedFrameRate();
+  TestLoadUsesAppIdFromEnvironment();
   TestInPlaceRateChange();
   TestPauseKeepsAppliedRate();
   TestInitialRateBeforeFirstPlay();
