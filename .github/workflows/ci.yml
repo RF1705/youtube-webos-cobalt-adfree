@@ -149,6 +149,7 @@ jobs:
           python3 scripts/normalize-ipk-ownership.py --help
           python3 scripts/verify-ipk-container.py --help
           python3 scripts/test-ipk-tools.py
+          python3 scripts/test-appinfo.py
 
       - name: Run SDL wheel input regression test
         run: |

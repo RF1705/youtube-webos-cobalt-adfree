@@ -15,6 +15,7 @@
   "spinnerOnLaunch": false,
   "transparent": true,
   "handlesRelaunch": true,
+  "supportGIP": true,
   "nativeLifeCycleInterfaceVersion": 2,
   "requiredMemory": 512
 }
