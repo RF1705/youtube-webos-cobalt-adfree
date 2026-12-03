@@ -222,7 +222,7 @@ void ApplicationSdl::Initialize() {
 }
 
 void ApplicationSdl::Teardown() {
-  CancelPendingPlatformErrorRetry();
+  ShutdownPlatformErrorRetry();
   if (SbWindowIsValid(window_)) {
     DestroyWindow(window_);
   }

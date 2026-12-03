@@ -1,3 +1,5 @@
+#include <cstdint>
+
 #include "starboard/common/log.h"
 #include "starboard/event.h"
 #include "starboard/system.h"
@@ -14,16 +16,27 @@ using WebosPlatformErrorDispatcher =
                                  SbSystemPlatformErrorResponse,
                                  kSbSystemPlatformErrorResponsePositive>;
 
+void OnRetryEvent(void* context);
+
 WebosPlatformErrorDispatcher& GetPlatformErrorDispatcher() {
-  static WebosPlatformErrorDispatcher dispatcher(&SbEventSchedule,
-                                                 &SbEventCancel);
-  return dispatcher;
+  // Intentionally leaked: a timed event dequeued during process shutdown must
+  // never observe a destroyed dispatcher.
+  static WebosPlatformErrorDispatcher* dispatcher =
+      new WebosPlatformErrorDispatcher(&SbEventSchedule, &SbEventCancel,
+                                       &OnRetryEvent);
+  return *dispatcher;
+}
+
+// The event context is the registration token, not a dispatcher pointer.
+void OnRetryEvent(void* context) {
+  GetPlatformErrorDispatcher().OnScheduledRetry(
+      WebosPlatformErrorDispatcher::TokenFromContext(context));
 }
 
 }  // namespace
 
-void CancelPendingPlatformErrorRetry() {
-  GetPlatformErrorDispatcher().CancelPending();
+void ShutdownPlatformErrorRetry() {
+  GetPlatformErrorDispatcher().Shutdown();
 }
 
 }  // namespace webos
@@ -38,13 +51,14 @@ bool SbSystemRaisePlatformError(SbSystemPlatformErrorType type,
     return false;
   }
 
-  const bool scheduled =
+  const bool handled =
       starboard::shared::webos::GetPlatformErrorDispatcher()
           .RaiseConnectionError(callback, user_data);
-  if (scheduled) {
-    SB_LOG(INFO) << "Scheduled automatic retry for connection error.";
+  if (handled) {
+    SB_LOG(INFO) << "Accepted automatic retry for connection error.";
   } else {
-    SB_LOG(WARNING) << "Connection error retry not scheduled.";
+    SB_LOG(INFO) << "Connection error retry not accepted (already pending "
+                    "or shutting down).";
   }
-  return scheduled;
+  return handled;
 }
