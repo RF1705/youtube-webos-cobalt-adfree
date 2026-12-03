@@ -12,6 +12,7 @@
   "icon": "icon.png",
   "largeIcon": "largeIcon.png",
   "iconColor": "#173f5f",
+  "splashBackground": "splashBackground.png",
   "spinnerOnLaunch": false,
   "transparent": true,
   "handlesRelaunch": true,

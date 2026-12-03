@@ -131,12 +131,15 @@ if [[ "$bundled_aac" == 1 ]]; then
 fi
 cp "$repo_root/assets/icon.png" "$package_root/icon.png"
 cp "$repo_root/assets/largeIcon.png" "$package_root/largeIcon.png"
+cp "$repo_root/assets/splashBackground.png" "$package_root/splashBackground.png"
 chmod +x "$package_root/cobalt"
 
 # Final guard on the exact package tree, not only the source/output directories.
 # Missing system font metadata makes Cobalt abort during Skia initialization.
 test -s "$package_root/content/system_fonts/fonts.xml"
 cmp -s "$system_fonts_source" "$package_root/content/system_fonts/fonts.xml"
+test -s "$package_root/splashBackground.png"
+cmp -s "$repo_root/assets/splashBackground.png" "$package_root/splashBackground.png"
 test -s "$adblock_target/adblockPreload.js"
 grep -Fq '__shorts' "$adblock_target/adblockMain.js"
 grep -Fq '__ytafPreloadExecuted' "$adblock_target/adblockPreload.js"
