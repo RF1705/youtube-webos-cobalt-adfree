@@ -23,6 +23,7 @@ The **v2.0.2 stable release** improves playback at increased speeds by removing 
 - Automatic account selection on startup
 - Smooth playback speed switching, including pause/resume and seeking
 - Optional playback quality preference (Auto, highest available, or a 2160p/1440p/1080p cap)
+- Optional "Always enable subtitles" setting that turns subtitles on for each video
 - Optional Shorts visibility
 - Optional autostart integration
 - Native starterless Cobalt runtime without the legacy LG Cobalt starter binary

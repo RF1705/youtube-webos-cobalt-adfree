@@ -16,6 +16,7 @@ import { userScriptStartSponsorBlock } from './sponsorblock.js';
 import { userScriptStartReturnYouTubeDislike } from './returnyoutubedislike.js';
 import { resetAutoLogin } from './auto-login.js';
 import { installQualityPreference } from './quality-preference.mjs';
+import { installAutoSubtitles } from './auto-subtitles.js';
 
 console.info('[ytaf] adblock-main.js LOADED, all imports successful');
 
@@ -116,6 +117,7 @@ export async function startUserScript() {
     ) {
       console.info('[ytaf] quality preference controller installed');
     }
+    installAutoSubtitles(window);
     startDebugOverlay();
     console.info('[ytaf] UI started');
   } catch (err) {
