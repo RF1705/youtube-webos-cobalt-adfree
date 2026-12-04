@@ -66,6 +66,9 @@ jobs:
           git -C workdir/cobalt-microphone-test diff --binary HEAD > "$RUNNER_TEMP/overlay-second.diff"
           cmp "$RUNNER_TEMP/overlay-first.diff" "$RUNNER_TEMP/overlay-second.diff"
 
+      - name: Test SignalHandlerThread lifecycle against real Starboard Thread
+        run: python3 scripts/test-signal-thread-join.py workdir/cobalt-microphone-test
+
   aac-host-test:
     runs-on: ubuntu-latest
 
