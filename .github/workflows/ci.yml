@@ -160,6 +160,14 @@ jobs:
             -o /tmp/test-sdl-wheel-input
           /tmp/test-sdl-wheel-input
 
+      - name: Run platform error retry regression test
+        run: |
+          g++ -std=c++14 -Wall -Wextra -Werror -pthread -fsanitize=undefined \
+            -fno-sanitize-recover=all -I cobalt-platform/webos/arm \
+            scripts/test-system-platform-error.cc \
+            -o /tmp/test-system-platform-error
+          /tmp/test-system-platform-error
+
       - name: Build injected web app
         working-directory: webapp
         run: |

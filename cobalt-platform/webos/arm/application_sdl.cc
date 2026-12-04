@@ -20,6 +20,7 @@
 #include "starboard/shared/starboard/audio_sink/audio_sink_internal.h"
 #include "starboard/webos/arm/sdl_wheel_input.h"
 #include "starboard/webos/arm/launch_parameters.h"
+#include "starboard/webos/arm/system_platform_error.h"
 #include "starboard/webos/arm/window_internal.h"
 
 namespace starboard {
@@ -221,6 +222,7 @@ void ApplicationSdl::Initialize() {
 }
 
 void ApplicationSdl::Teardown() {
+  ShutdownPlatformErrorRetry();
   if (SbWindowIsValid(window_)) {
     DestroyWindow(window_);
   }
