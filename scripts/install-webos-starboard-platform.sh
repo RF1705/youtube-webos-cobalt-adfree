@@ -202,4 +202,10 @@ if ! grep -q 'WebOsMajorVersion' "$cobalt_root/starboard/linux/shared/media_is_v
   git -C "$cobalt_root" apply "$webos4_av1_gate_patch"
 fi
 
+signal_thread_join_patch="$repo_root/cobalt-platform/cobalt-23.lts.6-webos-signal-thread-join.patch"
+if ! grep -q '~SignalHandlerThread' "$cobalt_root/starboard/shared/signal/suspend_signals.cc"; then
+  git -C "$cobalt_root" apply --check "$signal_thread_join_patch"
+  git -C "$cobalt_root" apply "$signal_thread_join_patch"
+fi
+
 echo "Installed webos-arm Starboard platform into: $platform_target"
