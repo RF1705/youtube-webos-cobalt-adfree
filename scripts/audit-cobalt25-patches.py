@@ -42,7 +42,10 @@ def main():
             parser.error(result.stderr)
         print("Target:", version)
         for key in order:
-            patch = str(ROOT / patches[key])
+            original = ROOT / patches[key]
+            ported = original.with_name(original.name.replace("23.lts.6", version, 1))
+            selected = ported if ported.is_file() else original
+            patch = str(selected)
             result = indexed("apply", "--cached", patch)
             if result.returncode == 0:
                 status = "applies"
@@ -51,7 +54,7 @@ def main():
             else:
                 status = "needs review"
             counts[status] += 1
-            print(f"{status:12} {patches[key]}")
+            print(f"{status:12} {selected.relative_to(ROOT)}")
             if status == "needs review":
                 print(result.stderr.strip())
     print(counts)
