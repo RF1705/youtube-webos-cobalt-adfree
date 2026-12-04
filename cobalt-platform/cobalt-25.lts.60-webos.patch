@@ -1,0 +1,11 @@
+diff --git a/starboard/build/platforms.py b/starboard/build/platforms.py
+--- a/starboard/build/platforms.py
++++ b/starboard/build/platforms.py
+@@ -38,6 +38,7 @@ PLATFORMS = {
+     'evergreen-arm-hardfp': 'starboard/evergreen/arm/hardfp',
+     'evergreen-arm-softfp': 'starboard/evergreen/arm/softfp',
+     'evergreen-arm64': 'starboard/evergreen/arm64',
++    'webos-arm': 'starboard/webos/arm',
+     'win-win32': 'starboard/win/win32',
+     'xb1': 'starboard/xb1',
+ }
