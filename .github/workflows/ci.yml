@@ -25,6 +25,7 @@ jobs:
             scripts/test-starfish-av-session-state.cc -o "$RUNNER_TEMP/av-state"
           "$RUNNER_TEMP/av-state"
           python3 scripts/test-starfish-rate-transition.py
+          python3 scripts/test-starfish-video-decoder-guard.py
           python3 -m py_compile scripts/test-tv-seek-far-keyframe.py
 
   webos-microphone-test:
