@@ -249,4 +249,19 @@ document.addEventListener(
   true
 );
 
+// Starterless Cobalt (v2.x) forwards webOS relaunches as Starboard deep links
+// and never dispatches the 'webOSRelaunch' DOM event that LG's Cobalt sent, so
+// the bypass armed at startup stayed spent: every return to the app or shared
+// link showed "Who's watching?" again. The page becoming visible again is the
+// common signal for both cases, so re-arm the bypass there.
+document.addEventListener(
+  'visibilitychange',
+  () => {
+    if (document.hidden || !configRead('enableAutoLogin')) return;
+    resetAutoLogin();
+    attemptAutoLogin();
+  },
+  true
+);
+
 startWhenReady();
