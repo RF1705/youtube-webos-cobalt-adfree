@@ -1,0 +1,35 @@
+name: Cobalt 25 Compatibility Audit
+on:
+  workflow_dispatch:
+  push:
+    branches: [experimental/cobalt25]
+    paths:
+      - '.github/workflows/cobalt25-audit.yml'
+      - 'scripts/audit-cobalt25-patches.py'
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch latest Cobalt 25 LTS tag
+        shell: bash
+        run: |
+          set -euo pipefail
+          upstream=https://github.com/youtube/cobalt.git
+          tag=$(git ls-remote --tags --refs "$upstream" 'refs/tags/25.lts.*' | awk '{sub("refs/tags/","",$2); print $2}' | grep -E '^25\.lts\.[0-9]+$' | sort -V | tail -1)
+          test -n "$tag"
+          git clone --depth 1 --branch "$tag" "$upstream" "$RUNNER_TEMP/cobalt25"
+      - name: Audit patches
+        shell: bash
+        run: |
+          set -o pipefail
+          python3 scripts/audit-cobalt25-patches.py "$RUNNER_TEMP/cobalt25" 2>&1 | tee cobalt25-audit.log
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cobalt25-audit
+          path: cobalt25-audit.log
