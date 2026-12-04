@@ -1,5 +1,6 @@
 import { configRead } from './config.js';
 import { installPlaybackSpeedCapabilities } from './playback-speed-capabilities.mjs';
+import { installDeepLinkHook } from './deep-link-hook.mjs';
 import { stripYouTubeAds, stripAdditionalYouTubeAds } from './ad-response-filter.mjs';
 import { stripSponsoredQrCodePopups } from './sponsored-qr-code-block.mjs';
 import {
@@ -9,6 +10,7 @@ import {
 } from './shorts-response-filter.mjs';
 
 installPlaybackSpeedCapabilities(window);
+installDeepLinkHook(window);
 
 if (!window.__ytafPreloadExecuted) {
   window.__ytafPreloadExecuted = true;
