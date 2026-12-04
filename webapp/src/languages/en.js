@@ -11,6 +11,7 @@ export default {
     sponsorblock: 'Enable SponsorBlock',
     ryd: 'Show dislike counts',
     shorts: 'Block YouTube Shorts',
+    autoSubtitles: 'Always enable subtitles',
     qualityPreference: 'Quality preference',
     qualityAuto: 'Auto',
     qualityMax: 'Highest available',

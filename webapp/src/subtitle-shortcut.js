@@ -146,6 +146,33 @@ function toggleWhenButtonIsReady(player, notify) {
   return true;
 }
 
+// Turns subtitles on if they are off.
+// Returns 'done' when no more attempts are needed, or 'retry' when the
+// player or the captions button is not ready.
+export function ensureSubtitlesOn() {
+  if (!document.querySelector('video') || !isPlayerPage()) return 'retry';
+
+  const button = getCaptionsButton();
+  if (!button) return 'retry';
+
+  const player = getPlayer();
+  let isEnabled = null;
+
+  if (player && typeof player.getOption === 'function') {
+    try {
+      isEnabled = isTrackEnabled(player.getOption('captions', 'track'));
+    } catch (error) {
+      console.warn('[ytaf] Could not read subtitle state:', error);
+    }
+  }
+
+  if (isEnabled === null) isEnabled = getPressedState(button);
+  if (isEnabled === null) return 'retry';
+  if (isEnabled) return 'done';
+
+  return activateCaptionsButton(button) ? 'done' : 'retry';
+}
+
 export function isSubtitleShortcut(evt) {
   if (!evt || evt.type !== 'keydown' || evt.repeat) return false;
   if (isEditableTarget(evt.target) || !isPlayerPage()) return false;

@@ -316,6 +316,14 @@ export function userScriptStartUI() {
   );
   uiContainer.appendChild(
     checkboxTools.add(
+      '__auto_subtitles',
+      text('autoSubtitles'),
+      configRead('enableAutoSubtitles'),
+      callbackConfig('enableAutoSubtitles')
+    )
+  );
+  uiContainer.appendChild(
+    checkboxTools.add(
       '__sponsorblock',
       text('sponsorblock'),
       configRead('enableSponsorBlock'),

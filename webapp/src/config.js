@@ -16,6 +16,7 @@ const defaultConfig = {
   enableAutoLogin: true,
   enableReturnYouTubeDislike: true,
   enableShorts: true,
+  enableAutoSubtitles: false,
   qualityPreference: 'auto'
 };
 
