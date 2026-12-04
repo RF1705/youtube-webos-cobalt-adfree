@@ -355,8 +355,7 @@ void StarfishVideoDecoder::WriteInputBuffers(
   SB_DCHECK(BelongsToCurrentThread());
   SB_DCHECK(input_buffers.size() == 1);
   SB_DCHECK(input_buffers[0]);
-  SB_DCHECK(decoder_thread_);
-  if (stream_ended_) {
+  if (stream_ended_ || !decoder_thread_) {
     return;
   }
   const scoped_refptr<InputBuffer> input = input_buffers[0];

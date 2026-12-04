@@ -74,9 +74,41 @@ TV, the diagnostic marker can also be set to `0`, `1`, `2` or `3`:
 printf '0\n' > /tmp/ytaf-shared-av.enable
 ```
 
-Fully terminate and relaunch YouTube after changing it. Removing the marker
-restores the default shared mode on the next process; `/tmp` is cleared on TV
-reboot. Modes 1 and 2 respectively limit the shared backend to H.264 SDR and
+Because `/tmp` is RAM-backed on webOS and wiped on cold boots (when Quick Start+
+is disabled), the same marker can also be placed in the app's persistent cache
+directory so it survives power cycles and app upgrades (uninstalling the app
+removes the app directory).
+
+> **SSH vs. app `$HOME`:** An SSH session typically runs as `root` with
+> `HOME=/home/root`, whereas the Cobalt app process runs under its own app UID
+> (for example `uid=6180`) with
+> `HOME=/media/developer/apps/usr/palm/applications/youtube.leanback.v4`.
+> Writing to `$HOME/.cache/...` from an SSH root shell writes to
+> `/home/root/.cache/...`, which Cobalt will **not** read. Write directly to
+> the app's `.cache` directory and make the file world-readable so the app UID
+> can open it:
+
+```sh
+mkdir -p /media/developer/apps/usr/palm/applications/youtube.leanback.v4/.cache
+printf '0\n' > /media/developer/apps/usr/palm/applications/youtube.leanback.v4/.cache/ytaf-shared-av.enable
+chmod 644 /media/developer/apps/usr/palm/applications/youtube.leanback.v4/.cache/ytaf-shared-av.enable
+```
+
+Precedence is `YTAF_SHARED_AV` > `/tmp/ytaf-shared-av.enable` >
+`<app HOME>/.cache/ytaf-shared-av.enable` > default mode `3`. Cobalt logs the
+latched mode and winning source once per process to `/tmp/cobalt-starterless.log`
+(for example `[YTAF shared A/V] backend mode 0 (/media/developer/apps/usr/palm/applications/youtube.leanback.v4/.cache/ytaf-shared-av.enable)`).
+
+Fully terminate and relaunch YouTube after changing either marker. To restore
+the default shared mode (`3`), remove **both** markers so neither override
+remains active:
+
+```sh
+rm -f /tmp/ytaf-shared-av.enable \
+  /media/developer/apps/usr/palm/applications/youtube.leanback.v4/.cache/ytaf-shared-av.enable
+```
+
+Modes 1 and 2 respectively limit the shared backend to H.264 SDR and
 VP9/AV1 UHD SDR. They do not force YouTube's codec choice; an ineligible player
 falls back to the existing factory.
 
