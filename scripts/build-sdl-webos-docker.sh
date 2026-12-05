@@ -106,6 +106,10 @@ grep -Fq 'kill(getpid(), SIGCONT);' "$source_dir/src/core/webos/SDL_webos_init.c
   echo "SDL lifecycle patch verification failed." >&2
   exit 6
 }
+grep -Fq 'data->surface, 255, 255);' "$source_dir/src/video/wayland/SDL_waylandmouse.c" || {
+  echo "SDL webOS default cursor patch verification failed." >&2
+  exit 6
+}
 
 rm -rf "$build_dir" "$bundle_dir"
 mkdir -p "$build_dir" "$bundle_dir"
