@@ -196,6 +196,9 @@ jobs:
       - name: Run webOS launch regressions
         run: bash scripts/test-webos-launch-parameters.sh
 
+      - name: Run webOS system properties regressions
+        run: bash scripts/test-webos-system-properties.sh
+
       - name: Check out pinned webOS SDL fixture
         uses: actions/checkout@v5
         with:
