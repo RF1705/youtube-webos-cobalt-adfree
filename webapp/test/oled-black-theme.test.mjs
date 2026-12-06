@@ -199,6 +199,16 @@ test('oled-black-theme.css scopes every selector under html.ytaf-oled-black and 
         selector.startsWith(`html.${OLED_BLACK_THEME_CLASS}`),
         `unscoped selector found: ${selector}`
       );
+      const isAppUiSelector =
+        /^html\.ytaf-oled-black\s+[.#]ytaf-/.test(selector);
+      const isNonPlaybackPageSelector =
+        /^html\.ytaf-oled-black\s+body\.WEB_PAGE_TYPE_(BROWSE|SEARCH|SETTINGS|ACCOUNT_SELECTOR)(?:$|\s)/.test(
+          selector
+        );
+      assert.ok(
+        isAppUiSelector || isNonPlaybackPageSelector,
+        `YouTube selector must be scoped under a non-playback body.WEB_PAGE_TYPE_* class: ${selector}`
+      );
     }
   }
 
