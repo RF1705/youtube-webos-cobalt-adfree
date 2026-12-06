@@ -210,6 +210,13 @@ if ! grep -q 'webOS supplies a storage home' \
   git -C "$cobalt_root" apply "$storage_home_patch"
 fi
 
+system_identity_patch="$repo_root/cobalt-platform/cobalt-23.lts.6-webos-system-identity.patch"
+if ! grep -q 'webOS supplies TV device type' \
+  "$cobalt_root/starboard/linux/shared/BUILD.gn"; then
+  git -C "$cobalt_root" apply --check "$system_identity_patch"
+  git -C "$cobalt_root" apply "$system_identity_patch"
+fi
+
 webos4_av1_gate_patch="$repo_root/cobalt-platform/cobalt-23.lts.6-webos4-av1-gate.patch"
 if ! grep -q 'WebOsMajorVersion' "$cobalt_root/starboard/linux/shared/media_is_video_supported.cc"; then
   git -C "$cobalt_root" apply --check "$webos4_av1_gate_patch"
