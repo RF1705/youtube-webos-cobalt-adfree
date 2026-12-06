@@ -1,7 +1,14 @@
+#include <sys/stat.h>
+#include <unistd.h>
+
 #include <cassert>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <iostream>
 #include <limits>
 #include <memory>
+#include <string>
 #include <vector>
 
 #include "starfish_av_session_state.h"
@@ -67,7 +74,9 @@ void TestRateTransitionPolicy() {
 
 void TestExperimentMode() {
   using starboard::shared::webos::ParseSharedAvBackendMode;
+  using starboard::shared::webos::PersistentSharedAvMarkerPath;
   using starboard::shared::webos::ReadConfiguredSharedAvBackendMode;
+  using starboard::shared::webos::ReadSharedAvMarker;
   using starboard::shared::webos::SharedAvBackendMode;
   assert(ParseSharedAvBackendMode(nullptr) == 3);
   assert(ParseSharedAvBackendMode("0") == 0);
@@ -90,9 +99,90 @@ void TestExperimentMode() {
   assert(::setenv("YTAF_SHARED_AV", "invalid", 1) == 0);
   assert(ReadConfiguredSharedAvBackendMode() == 0);
   assert(::unsetenv("YTAF_SHARED_AV") == 0);
-  // No marker in a fresh installation selects the full shared backend.
-  // Marker overrides are exercised on the TV because this host may have an
-  // existing marker belonging to another local test.
+
+  // Exercise volatile and persistent marker resolution in an isolated directory
+  // so host /tmp or $HOME files cannot interfere.
+  char dir_template[] = "/tmp/ytaf-shared-av-test-XXXXXX";
+  char* temp_dir = ::mkdtemp(dir_template);
+  assert(temp_dir != nullptr);
+  const std::string base(temp_dir);
+  const std::string volatile_path = base + "/volatile.enable";
+  const std::string cache_dir = base + "/.cache";
+  const std::string persistent_path = cache_dir + "/ytaf-shared-av.enable";
+  assert(::mkdir(cache_dir.c_str(), 0700) == 0);
+
+  auto write_marker = [](const std::string& path, const char* content) {
+    FILE* file = std::fopen(path.c_str(), "w");
+    assert(file != nullptr);
+    if (content && *content) {
+      assert(std::fputs(content, file) >= 0);
+    }
+    assert(std::fclose(file) == 0);
+  };
+
+  // Verify PersistentSharedAvMarkerPath resolves under $HOME/.cache.
+  const char* orig_home = std::getenv("HOME");
+  const std::string saved_home = orig_home ? orig_home : "";
+  assert(::setenv("HOME", base.c_str(), 1) == 0);
+  assert(PersistentSharedAvMarkerPath() == persistent_path);
+
+  const char* source = nullptr;
+  // Neither marker exists -> default mode 3.
+  assert(ReadConfiguredSharedAvBackendMode(volatile_path.c_str(),
+                                           persistent_path.c_str(),
+                                           &source) == 3);
+  assert(std::strcmp(source, "default") == 0);
+
+  // Only persistent marker exists -> survives cold boot (/tmp wiped).
+  write_marker(persistent_path, "0\n");
+  assert(ReadConfiguredSharedAvBackendMode(volatile_path.c_str(),
+                                           persistent_path.c_str(),
+                                           &source) == 0);
+  assert(std::strcmp(source, persistent_path.c_str()) == 0);
+
+  // Volatile /tmp marker overrides persistent marker.
+  write_marker(volatile_path, "2\n");
+  assert(ReadConfiguredSharedAvBackendMode(volatile_path.c_str(),
+                                           persistent_path.c_str(),
+                                           &source) == 2);
+  assert(std::strcmp(source, volatile_path.c_str()) == 0);
+
+  // Environment variable overrides both volatile and persistent markers.
+  assert(::setenv("YTAF_SHARED_AV", "1", 1) == 0);
+  assert(ReadConfiguredSharedAvBackendMode(volatile_path.c_str(),
+                                           persistent_path.c_str(),
+                                           &source) == 1);
+  assert(std::strcmp(source, "YTAF_SHARED_AV") == 0);
+  assert(::unsetenv("YTAF_SHARED_AV") == 0);
+
+  // Empty or unrecognized marker fails closed to legacy mode 0.
+  write_marker(volatile_path, "");
+  int parsed = 3;
+  assert(ReadSharedAvMarker(volatile_path.c_str(), &parsed));
+  assert(parsed == 0);
+  write_marker(volatile_path, "x\n");
+  assert(ReadConfiguredSharedAvBackendMode(volatile_path.c_str(),
+                                           persistent_path.c_str(),
+                                           &source) == 0);
+  assert(std::strcmp(source, volatile_path.c_str()) == 0);
+
+  // Removing volatile marker falls back to persistent marker again.
+  assert(std::remove(volatile_path.c_str()) == 0);
+  write_marker(persistent_path, "1\n");
+  assert(ReadConfiguredSharedAvBackendMode(volatile_path.c_str(),
+                                           persistent_path.c_str(),
+                                           &source) == 1);
+  assert(std::strcmp(source, persistent_path.c_str()) == 0);
+
+  // Cleanup temporary files and restore HOME.
+  assert(std::remove(persistent_path.c_str()) == 0);
+  assert(::rmdir(cache_dir.c_str()) == 0);
+  assert(::rmdir(base.c_str()) == 0);
+  if (orig_home) {
+    assert(::setenv("HOME", saved_home.c_str(), 1) == 0);
+  } else {
+    assert(::unsetenv("HOME") == 0);
+  }
 }
 
 StarfishOpusConfig Config(unsigned pre_skip = 312, unsigned channels = 2) {

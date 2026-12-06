@@ -25,6 +25,7 @@ jobs:
             scripts/test-starfish-av-session-state.cc -o "$RUNNER_TEMP/av-state"
           "$RUNNER_TEMP/av-state"
           python3 scripts/test-starfish-rate-transition.py
+          python3 scripts/test-starfish-video-decoder-guard.py
           python3 -m py_compile scripts/test-tv-seek-far-keyframe.py
 
   webos-microphone-test:
@@ -64,6 +65,9 @@ jobs:
           bash scripts/install-webos-starboard-platform.sh workdir/cobalt-microphone-test
           git -C workdir/cobalt-microphone-test diff --binary HEAD > "$RUNNER_TEMP/overlay-second.diff"
           cmp "$RUNNER_TEMP/overlay-first.diff" "$RUNNER_TEMP/overlay-second.diff"
+
+      - name: Test SignalHandlerThread lifecycle against real Starboard Thread
+        run: python3 scripts/test-signal-thread-join.py workdir/cobalt-microphone-test
 
   aac-host-test:
     runs-on: ubuntu-latest
@@ -158,6 +162,14 @@ jobs:
             scripts/test-sdl-wheel-input.cc \
             -o /tmp/test-sdl-wheel-input
           /tmp/test-sdl-wheel-input
+
+      - name: Run platform error retry regression test
+        run: |
+          g++ -std=c++14 -Wall -Wextra -Werror -pthread -fsanitize=undefined \
+            -fno-sanitize-recover=all -I cobalt-platform/webos/arm \
+            scripts/test-system-platform-error.cc \
+            -o /tmp/test-system-platform-error
+          /tmp/test-system-platform-error
 
       - name: Build injected web app
         working-directory: webapp

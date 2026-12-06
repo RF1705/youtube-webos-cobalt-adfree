@@ -43,6 +43,7 @@ for source in \
   get_home_directory.cc \
   main.cc \
   player_set_bounds.cc \
+  system_raise_platform_error.cc \
   window_create.cc \
   window_destroy.cc \
   window_get_platform_handle.cc \

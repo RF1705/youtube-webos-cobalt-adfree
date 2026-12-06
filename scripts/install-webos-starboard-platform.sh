@@ -196,6 +196,13 @@ if ! grep -q 'LG voiceconductor supplies microphone' \
   git -C "$cobalt_root" apply "$microphone_patch"
 fi
 
+platform_error_patch="$repo_root/cobalt-platform/cobalt-23.lts.6-webos-platform-error.patch"
+if ! grep -q 'webOS retries connection errors asynchronously' \
+  "$cobalt_root/starboard/linux/shared/BUILD.gn"; then
+  git -C "$cobalt_root" apply --check "$platform_error_patch"
+  git -C "$cobalt_root" apply "$platform_error_patch"
+fi
+
 storage_home_patch="$repo_root/cobalt-platform/cobalt-23.lts.6-webos-storage-home.patch"
 if ! grep -q 'webOS supplies a storage home' \
   "$cobalt_root/starboard/linux/shared/BUILD.gn"; then
@@ -207,6 +214,12 @@ webos4_av1_gate_patch="$repo_root/cobalt-platform/cobalt-23.lts.6-webos4-av1-gat
 if ! grep -q 'WebOsMajorVersion' "$cobalt_root/starboard/linux/shared/media_is_video_supported.cc"; then
   git -C "$cobalt_root" apply --check "$webos4_av1_gate_patch"
   git -C "$cobalt_root" apply "$webos4_av1_gate_patch"
+fi
+
+signal_thread_join_patch="$repo_root/cobalt-platform/cobalt-23.lts.6-webos-signal-thread-join.patch"
+if ! grep -q '~SignalHandlerThread' "$cobalt_root/starboard/shared/signal/suspend_signals.cc"; then
+  git -C "$cobalt_root" apply --check "$signal_thread_join_patch"
+  git -C "$cobalt_root" apply "$signal_thread_join_patch"
 fi
 
 echo "Installed webos-arm Starboard platform into: $platform_target"
