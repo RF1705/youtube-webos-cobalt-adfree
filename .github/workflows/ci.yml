@@ -212,3 +212,6 @@ jobs:
           git -C workdir/sdl-launch-test apply --check "$patch"
           git -C workdir/sdl-launch-test apply "$patch"
           git -C workdir/sdl-launch-test apply --reverse --check "$patch"
+
+      - name: Run SDL default cursor delegation tests
+        run: python3 scripts/test-webos-sdl-cursor.py
