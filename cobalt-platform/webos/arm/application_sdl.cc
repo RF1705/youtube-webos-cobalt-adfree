@@ -18,6 +18,7 @@
 #include "starboard/input.h"
 #include "starboard/key.h"
 #include "starboard/shared/starboard/audio_sink/audio_sink_internal.h"
+#include "starboard/webos/arm/sdl_key_input.h"
 #include "starboard/webos/arm/sdl_wheel_input.h"
 #include "starboard/webos/arm/launch_parameters.h"
 #include "starboard/webos/arm/system_platform_error.h"
@@ -27,81 +28,6 @@ namespace starboard {
 namespace shared {
 namespace webos {
 namespace {
-
-SbKey SdlKeyToSbKey(const SDL_Keysym& keysym) {
-  switch (keysym.scancode) {
-    case SDL_SCANCODE_RETURN:
-    case SDL_SCANCODE_KP_ENTER:
-      return kSbKeyReturn;
-    case SDL_SCANCODE_ESCAPE:
-    case SDL_SCANCODE_AC_BACK:
-      return kSbKeyEscape;
-    case SDL_SCANCODE_LEFT:
-      return kSbKeyLeft;
-    case SDL_SCANCODE_RIGHT:
-      return kSbKeyRight;
-    case SDL_SCANCODE_UP:
-      return kSbKeyUp;
-    case SDL_SCANCODE_DOWN:
-      return kSbKeyDown;
-    case SDL_SCANCODE_SPACE:
-      return kSbKeySpace;
-    case SDL_SCANCODE_HOME:
-      return kSbKeyHome;
-    case SDL_SCANCODE_AUDIOPLAY:
-      return kSbKeyMediaPlayPause;
-    case SDL_SCANCODE_AUDIOREWIND:
-      return kSbKeyMediaRewind;
-    case SDL_SCANCODE_AUDIOFASTFORWARD:
-      return kSbKeyMediaFastForward;
-    case SDL_SCANCODE_WEBOS_RED:
-      return kSbKeyRed;
-    case SDL_SCANCODE_WEBOS_GREEN:
-      return kSbKeyGreen;
-    case SDL_SCANCODE_WEBOS_YELLOW:
-      return kSbKeyYellow;
-    case SDL_SCANCODE_WEBOS_BLUE:
-      return kSbKeyBlue;
-    case SDL_SCANCODE_WEBOS_CH_UP:
-      return kSbKeyChannelUp;
-    case SDL_SCANCODE_WEBOS_CH_DOWN:
-      return kSbKeyChannelDown;
-    default:
-      break;
-  }
-
-  const int scancode = static_cast<int>(keysym.scancode);
-  if (scancode == SDL_WEBOS_SCANCODE_BACK ||
-      scancode == SDL_WEBOS_SCANCODE_EXIT) {
-    return kSbKeyEscape;
-  }
-  // These are the key symbols observed on LG webOS TV hardware by the
-  // ScummVM port.  Keep them as a fallback because older SDL webOS builds do
-  // not always populate the newer SDL_SCANCODE_WEBOS_* values above.
-  switch (static_cast<int>(keysym.sym)) {
-    case 0x200011:
-      return kSbKeyRed;
-    case 0x200012:
-      return kSbKeyGreen;
-    case 0x200013:
-      return kSbKeyYellow;
-    case 0x200014:
-      return kSbKeyBlue;
-    case 0x200021:
-      return kSbKeyChannelUp;
-    case 0x200022:
-      return kSbKeyChannelDown;
-    default:
-      break;
-  }
-  if (keysym.sym >= SDLK_0 && keysym.sym <= SDLK_9) {
-    return static_cast<SbKey>(kSbKey0 + keysym.sym - SDLK_0);
-  }
-  if (keysym.sym >= SDLK_a && keysym.sym <= SDLK_z) {
-    return static_cast<SbKey>(kSbKeyA + keysym.sym - SDLK_a);
-  }
-  return kSbKeyUnknown;
-}
 
 unsigned int SdlModifiersToSbModifiers(SDL_Keymod modifiers) {
   unsigned int result = kSbKeyModifiersNone;

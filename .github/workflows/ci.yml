@@ -163,6 +163,15 @@ jobs:
             -o /tmp/test-sdl-wheel-input
           /tmp/test-sdl-wheel-input
 
+      - name: Run SDL key input regression test
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror \
+            -I cobalt-platform/webos/arm \
+            -I scripts/test-support \
+            scripts/test-sdl-key-input.cc \
+            -o /tmp/test-sdl-key-input
+          /tmp/test-sdl-key-input
+
       - name: Run platform error retry regression test
         run: |
           g++ -std=c++14 -Wall -Wextra -Werror -pthread -fsanitize=undefined \

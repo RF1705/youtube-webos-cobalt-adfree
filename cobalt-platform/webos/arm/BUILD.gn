@@ -14,6 +14,7 @@ static_library("starboard_platform") {
     "lg_voice_capture.h",
     "microphone.cc",
     "player_set_bounds.cc",
+    "sdl_key_input.h",
     "sdl_wheel_input.h",
     "shared_av_experiment.h",
     "starfish_av_components.cc",
