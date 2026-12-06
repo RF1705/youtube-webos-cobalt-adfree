@@ -215,6 +215,32 @@ test('oled-black-theme.css scopes every selector under html.ytaf-oled-black and 
   // Must use pure black #000000.
   assert.match(withoutComments, /#000000\b/);
 
+  // Must never use `background:` shorthand (which wipes inline/CSS background-image artwork).
+  assert.equal(
+    /(?:^|[;\s{])background\s*:/.test(withoutComments),
+    false,
+    'must use background-color instead of background shorthand'
+  );
+
+  // Browse/surface rules must not strip background-image (preserves channel banners).
+  for (const block of ruleBlocks) {
+    const [selectorPart, bodyPart] = block.split('{');
+    if (
+      selectorPart.includes('ytlr-surface-page') ||
+      selectorPart.includes('ytlr-browse-page')
+    ) {
+      assert.equal(
+        bodyPart.includes('background-image'),
+        false,
+        'surface/browse rules must not override background-image'
+      );
+    }
+  }
+
+  // Long-press overlay wrappers and menus must be transparent/translucent, not opaque #000000.
+  assert.match(withoutComments, /ytLrAnimatedOverlayContainer[^}]*transparent/s);
+  assert.match(withoutComments, /ytlr-menu-renderer[^}]*rgba\(0,\s*0,\s*0,\s*0\.72\)/s);
+
   // Must avoid CSS features unsupported by Cobalt 23.lts.6.
   for (const forbidden of [
     'var(',
