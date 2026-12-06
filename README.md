@@ -6,13 +6,24 @@
 
 Unofficial Cobalt-based YouTube modification for LG webOS TVs with ad blocking and SponsorBlock support.
 
-The **v2.0.2 stable release** improves playback at increased speeds by removing fixed frame-rate hints from the native Starfish media pipeline, building on the playback speed switching, seeking and HD quality improvements in v2.0.1. See the [v2.0.2 release](https://github.com/RF1705/youtube-webos-cobalt-adfree/releases/tag/v2.0.2) for details. Version 2.0.0 introduced the starterless Cobalt 2.x architecture; see the [v2.0.0 release notes](docs/release-v2.0.0.md) for background.
+The **v2.0.3 stable release** focuses on startup reliability, native media stability, autostart and UI refinements. Version 2.0 introduced the starterless Cobalt architecture, while v2.0.1 and v2.0.2 improved playback speed switching, seeking and video quality. See the [v2.0.0 release notes](docs/release-v2.0.0.md) for architectural background.
 
 > This project is unofficial and is not affiliated with YouTube, Google, LG or webOS.
 
 ![YouTube webOS Cobalt AdFree settings](docs/images/settings.webp)
 
 ![YouTube playback with SponsorBlock segments and dislike counts](docs/images/playback.webp)
+
+## What's new in v2.0.3
+
+- Automatic retries after Cobalt connection errors to avoid hanging on startup.
+- Improved Starfish media handling, including correct application ID propagation and protection against missing video decoder threads.
+- Shared A/V marker persistence across cold boots.
+- Safer native signal-handler thread shutdown when exiting the application.
+- Restored EIM autostart integration through `supportGIP`.
+- Dislike count typography aligned with the native Like button.
+
+See the [release notes](https://github.com/RF1705/youtube-webos-cobalt-adfree/releases/tag/v2.0.3) and [full changelog](https://github.com/RF1705/youtube-webos-cobalt-adfree/compare/v2.0.2...v2.0.3) for details.
 
 ## Features
 
@@ -37,7 +48,7 @@ While a video is playing, press **1** to decrease playback speed or **3** to inc
 
 Download the stable `.ipk` from the [GitHub releases page](https://github.com/RF1705/youtube-webos-cobalt-adfree/releases/latest) and install it using Homebrew Channel, webOS Device Manager, `ares-cli`, or the webOS app install service on rooted devices.
 
-For **v2.0.2**, the package filename is `youtube.leanback.v4_2.0.2_arm.ipk`.
+Current stable package: [`youtube.leanback.v4_2.0.3_arm.ipk`](https://github.com/RF1705/youtube-webos-cobalt-adfree/releases/download/v2.0.3/youtube.leanback.v4_2.0.3_arm.ipk).
 
 The package uses the original `youtube.leanback.v4` application id to preserve YouTube sign-in and phone pairing compatibility. Installing it replaces the official YouTube application.
 
@@ -80,6 +91,17 @@ Relevant build scripts include:
 - `scripts/build-starterless-cobalt-docker.sh` — builds Cobalt for webOS
 - `scripts/package-starterless-cobalt.sh` — creates the application package
 - `scripts/build-sdl-webos-docker.sh` — builds the SDL webOS platform dependency
+
+### Build with GitHub Actions
+
+The native runtime and application package are built in two separate manual workflows:
+
+1. Run [Build starterless Cobalt](https://github.com/RF1705/youtube-webos-cobalt-adfree/actions/workflows/build-starterless-cobalt.yml). Select the source branch, upstream Cobalt ref (default: `23.lts.6`), build type (`devel` or `gold`) and compiler parallelism.
+2. After the build succeeds, copy its GitHub Actions run ID.
+3. Run [Package starterless Cobalt IPK](https://github.com/RF1705/youtube-webos-cobalt-adfree/actions/workflows/package-starterless-ipk.yml) on the intended packaging branch, preferably the same source revision, and enter the run ID as `cobalt_run_id`. Optionally specify the package version; otherwise the version from `starterless-cobalt/appinfo.json` is used.
+4. Download the generated IPK from the packaging workflow's artifacts.
+
+The packaging workflow verifies the runtime archive checksum before packaging. The original build artifact must still be available.
 
 ## Development
 
