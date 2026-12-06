@@ -44,73 +44,28 @@ html.ytaf-oled-black body.WEB_PAGE_TYPE_ACCOUNT_SELECTOR ytlr-account-selector {
   background-color: #000000 !important;
 }
 
-/* Left navigation guide / sidebar */
-html.ytaf-oled-black body.WEB_PAGE_TYPE_BROWSE ytlr-guide-response,
-html.ytaf-oled-black body.WEB_PAGE_TYPE_SEARCH ytlr-guide-response,
-html.ytaf-oled-black body.WEB_PAGE_TYPE_SETTINGS ytlr-guide-response,
-html.ytaf-oled-black body.WEB_PAGE_TYPE_BROWSE ytlr-guide-section-renderer,
-html.ytaf-oled-black body.WEB_PAGE_TYPE_SEARCH ytlr-guide-section-renderer,
-html.ytaf-oled-black body.WEB_PAGE_TYPE_SETTINGS ytlr-guide-section-renderer,
-html.ytaf-oled-black body.WEB_PAGE_TYPE_BROWSE .ytLrGuideResponseMask,
-html.ytaf-oled-black body.WEB_PAGE_TYPE_SEARCH .ytLrGuideResponseMask,
-html.ytaf-oled-black body.WEB_PAGE_TYPE_SETTINGS .ytLrGuideResponseMask,
-html.ytaf-oled-black body.WEB_PAGE_TYPE_BROWSE .ytLrGuideResponseBackground,
-html.ytaf-oled-black body.WEB_PAGE_TYPE_SEARCH .ytLrGuideResponseBackground,
-html.ytaf-oled-black body.WEB_PAGE_TYPE_SETTINGS .ytLrGuideResponseBackground {
-  background-color: #000000 !important;
+/*
+ * While an inline preview video plays on Browse/Search, clear sibling surface
+ * backgrounds stacked above Cobalt's hardware <video> punch-through plane so
+ * the preview video shows cleanly while body.WEB_PAGE_TYPE_* keeps #000000
+ * around the cards.
+ */
+html.ytaf-oled-black.ytaf-oled-preview-playing body.WEB_PAGE_TYPE_BROWSE #container,
+html.ytaf-oled-black.ytaf-oled-preview-playing body.WEB_PAGE_TYPE_SEARCH #container,
+html.ytaf-oled-black.ytaf-oled-preview-playing body.WEB_PAGE_TYPE_BROWSE ytlr-surface-page,
+html.ytaf-oled-black.ytaf-oled-preview-playing body.WEB_PAGE_TYPE_SEARCH ytlr-surface-page,
+html.ytaf-oled-black.ytaf-oled-preview-playing body.WEB_PAGE_TYPE_BROWSE ytlr-browse-page,
+html.ytaf-oled-black.ytaf-oled-preview-playing body.WEB_PAGE_TYPE_SEARCH ytlr-search-page,
+html.ytaf-oled-black.ytaf-oled-preview-playing body.WEB_PAGE_TYPE_SEARCH ytlr-search-container {
+  background-color: transparent !important;
 }
 
-/* Remove dark-gray sidebar edge gradient without altering layout */
+/* Remove dark-gray sidebar edge gradient without clipping adjacent video cards */
 html.ytaf-oled-black body.WEB_PAGE_TYPE_BROWSE .ytLrGuideResponseGradient,
 html.ytaf-oled-black body.WEB_PAGE_TYPE_SEARCH .ytLrGuideResponseGradient,
 html.ytaf-oled-black body.WEB_PAGE_TYPE_SETTINGS .ytLrGuideResponseGradient {
   background-color: transparent !important;
   background-image: none !important;
-}
-
-/* Full-viewport overlay wrappers stay transparent so underlying content remains visible */
-html.ytaf-oled-black body.WEB_PAGE_TYPE_BROWSE .ytLrAnimatedOverlayContainer,
-html.ytaf-oled-black body.WEB_PAGE_TYPE_SEARCH .ytLrAnimatedOverlayContainer,
-html.ytaf-oled-black body.WEB_PAGE_TYPE_SETTINGS .ytLrAnimatedOverlayContainer,
-html.ytaf-oled-black body.WEB_PAGE_TYPE_ACCOUNT_SELECTOR .ytLrAnimatedOverlayContainer,
-html.ytaf-oled-black body.WEB_PAGE_TYPE_BROWSE ytlr-popup-container,
-html.ytaf-oled-black body.WEB_PAGE_TYPE_SEARCH ytlr-popup-container,
-html.ytaf-oled-black body.WEB_PAGE_TYPE_SETTINGS ytlr-popup-container,
-html.ytaf-oled-black body.WEB_PAGE_TYPE_ACCOUNT_SELECTOR ytlr-popup-container {
-  background-color: transparent !important;
-}
-
-/* Subtle scrim for overlay panel backdrop on non-playback pages */
-html.ytaf-oled-black body.WEB_PAGE_TYPE_BROWSE ytlr-overlay-panel,
-html.ytaf-oled-black body.WEB_PAGE_TYPE_SEARCH ytlr-overlay-panel,
-html.ytaf-oled-black body.WEB_PAGE_TYPE_SETTINGS ytlr-overlay-panel,
-html.ytaf-oled-black body.WEB_PAGE_TYPE_ACCOUNT_SELECTOR ytlr-overlay-panel {
-  background-color: rgba(0, 0, 0, 0.45) !important;
-}
-
-/* Translucent long-press video context menu and modal dialogs on non-playback pages */
-html.ytaf-oled-black body.WEB_PAGE_TYPE_BROWSE ytlr-menu-renderer,
-html.ytaf-oled-black body.WEB_PAGE_TYPE_SEARCH ytlr-menu-renderer,
-html.ytaf-oled-black body.WEB_PAGE_TYPE_SETTINGS ytlr-menu-renderer,
-html.ytaf-oled-black body.WEB_PAGE_TYPE_BROWSE ytlr-engagement-panel-section-list-renderer,
-html.ytaf-oled-black body.WEB_PAGE_TYPE_SEARCH ytlr-engagement-panel-section-list-renderer,
-html.ytaf-oled-black body.WEB_PAGE_TYPE_SETTINGS ytlr-engagement-panel-section-list-renderer,
-html.ytaf-oled-black body.WEB_PAGE_TYPE_BROWSE ytlr-engagement-panel-title-header-renderer,
-html.ytaf-oled-black body.WEB_PAGE_TYPE_SEARCH ytlr-engagement-panel-title-header-renderer,
-html.ytaf-oled-black body.WEB_PAGE_TYPE_SETTINGS ytlr-engagement-panel-title-header-renderer,
-html.ytaf-oled-black body.WEB_PAGE_TYPE_BROWSE ytlr-modal-dialog,
-html.ytaf-oled-black body.WEB_PAGE_TYPE_SEARCH ytlr-modal-dialog,
-html.ytaf-oled-black body.WEB_PAGE_TYPE_SETTINGS ytlr-modal-dialog,
-html.ytaf-oled-black body.WEB_PAGE_TYPE_ACCOUNT_SELECTOR ytlr-modal-dialog,
-html.ytaf-oled-black body.WEB_PAGE_TYPE_BROWSE ytlr-dialog-renderer,
-html.ytaf-oled-black body.WEB_PAGE_TYPE_SEARCH ytlr-dialog-renderer,
-html.ytaf-oled-black body.WEB_PAGE_TYPE_SETTINGS ytlr-dialog-renderer,
-html.ytaf-oled-black body.WEB_PAGE_TYPE_ACCOUNT_SELECTOR ytlr-dialog-renderer,
-html.ytaf-oled-black body.WEB_PAGE_TYPE_BROWSE ytlr-confirm-dialog-renderer,
-html.ytaf-oled-black body.WEB_PAGE_TYPE_SEARCH ytlr-confirm-dialog-renderer,
-html.ytaf-oled-black body.WEB_PAGE_TYPE_SETTINGS ytlr-confirm-dialog-renderer,
-html.ytaf-oled-black body.WEB_PAGE_TYPE_ACCOUNT_SELECTOR ytlr-confirm-dialog-renderer {
-  background-color: rgba(0, 0, 0, 0.72) !important;
 }
 
 /* App settings menu and toast notifications */

@@ -5,13 +5,16 @@ import vm from 'node:vm';
 import {
   OLED_BLACK_THEME_CLASS,
   OLED_BLACK_THEME_CONFIG_KEY,
+  OLED_PREVIEW_PLAYING_CLASS,
   applyOledBlackTheme,
   installOledBlackTheme
 } from '../src/oled-black-theme-controller.mjs';
 
 function createMockDocument() {
   const classes = new Set();
+  const bodyClasses = new Set(['WEB_PAGE_TYPE_BROWSE']);
   const listeners = new Map();
+  let videos = [];
 
   return {
     documentElement: {
@@ -26,6 +29,25 @@ function createMockDocument() {
           return classes.has(cls);
         }
       }
+    },
+    body: {
+      classList: {
+        add(cls) {
+          bodyClasses.add(cls);
+        },
+        remove(cls) {
+          bodyClasses.delete(cls);
+        },
+        contains(cls) {
+          return bodyClasses.has(cls);
+        }
+      }
+    },
+    querySelectorAll(selector) {
+      return selector === 'video' ? videos : [];
+    },
+    setVideos(nextVideos) {
+      videos = nextVideos;
     },
     addEventListener(type, fn) {
       if (!listeners.has(type)) {
@@ -202,7 +224,7 @@ test('oled-black-theme.css scopes every selector under html.ytaf-oled-black and 
       const isAppUiSelector =
         /^html\.ytaf-oled-black\s+[.#]ytaf-/.test(selector);
       const isNonPlaybackPageSelector =
-        /^html\.ytaf-oled-black\s+body\.WEB_PAGE_TYPE_(BROWSE|SEARCH|SETTINGS|ACCOUNT_SELECTOR)(?:$|\s)/.test(
+        /^html\.ytaf-oled-black(?:\.ytaf-oled-preview-playing)?\s+body\.WEB_PAGE_TYPE_(BROWSE|SEARCH|SETTINGS|ACCOUNT_SELECTOR)(?:$|\s)/.test(
           selector
         );
       assert.ok(
@@ -237,9 +259,33 @@ test('oled-black-theme.css scopes every selector under html.ytaf-oled-black and 
     }
   }
 
-  // Long-press overlay wrappers and menus must be transparent/translucent, not opaque #000000.
-  assert.match(withoutComments, /ytLrAnimatedOverlayContainer[^}]*transparent/s);
-  assert.match(withoutComments, /ytlr-menu-renderer[^}]*rgba\(0,\s*0,\s*0,\s*0\.72\)/s);
+  // Inline preview playback must clear sibling surface backgrounds so Cobalt punch-through stays visible.
+  assert.match(
+    withoutComments,
+    /html\.ytaf-oled-black\.ytaf-oled-preview-playing\s+body\.WEB_PAGE_TYPE_BROWSE\s+ytlr-surface-page[^}]*background-color:\s*transparent\s*!important/s
+  );
+
+  // Collapsed sidebar and native long-press context menu/dialog containers must not be overridden.
+  for (const untouched of [
+    'ytlr-guide-response',
+    'ytlr-guide-section-renderer',
+    'ytLrGuideResponseMask',
+    'ytLrGuideResponseBackground',
+    'ytLrAnimatedOverlayContainer',
+    'ytlr-popup-container',
+    'ytlr-overlay-panel',
+    'ytlr-menu-renderer',
+    'ytlr-engagement-panel-',
+    'ytlr-modal-dialog',
+    'ytlr-dialog-renderer',
+    'ytlr-confirm-dialog-renderer'
+  ]) {
+    assert.equal(
+      withoutComments.includes(untouched),
+      false,
+      `collapsed sidebar or native overlay selector must not be overridden: ${untouched}`
+    );
+  }
 
   // Must avoid CSS features unsupported by Cobalt 23.lts.6.
   for (const forbidden of [
@@ -280,7 +326,44 @@ test('oled-black-theme.css scopes every selector under html.ytaf-oled-black and 
   }
 });
 
-test('UI menu and entrypoint wire oledBlackTheme setting', () => {
+test('controller toggles ytaf-oled-preview-playing only while a preview video plays on non-playback pages', () => {
+  const { configRead, configWrite, doc } = loadConfigModule();
+  configWrite(OLED_BLACK_THEME_CONFIG_KEY, true);
+  installOledBlackTheme({ readConfig: configRead, doc });
+
+  assert.equal(doc.hasClass(OLED_PREVIEW_PLAYING_CLASS), false);
+
+  const previewVideo = {
+    paused: false,
+    ended: false,
+    error: null,
+    getBoundingClientRect: () => ({ width: 320, height: 180 })
+  };
+  doc.setVideos([previewVideo]);
+  doc.dispatchEvent({ type: 'playing' });
+  assert.equal(doc.hasClass(OLED_PREVIEW_PLAYING_CLASS), true);
+
+  previewVideo.paused = true;
+  doc.dispatchEvent({ type: 'pause' });
+  assert.equal(doc.hasClass(OLED_PREVIEW_PLAYING_CLASS), false);
+
+  // Never activates on Watch or Shorts pages.
+  previewVideo.paused = false;
+  doc.body.classList.remove('WEB_PAGE_TYPE_BROWSE');
+  doc.body.classList.add('WEB_PAGE_TYPE_WATCH');
+  doc.dispatchEvent({ type: 'playing' });
+  assert.equal(doc.hasClass(OLED_PREVIEW_PLAYING_CLASS), false);
+
+  // Turning OLED theme off clears preview class too.
+  doc.body.classList.remove('WEB_PAGE_TYPE_WATCH');
+  doc.body.classList.add('WEB_PAGE_TYPE_BROWSE');
+  doc.dispatchEvent({ type: 'playing' });
+  assert.equal(doc.hasClass(OLED_PREVIEW_PLAYING_CLASS), true);
+  configWrite(OLED_BLACK_THEME_CONFIG_KEY, false);
+  assert.equal(doc.hasClass(OLED_PREVIEW_PLAYING_CLASS), false);
+});
+
+test('UI menu, entrypoint, and all language files wire oledBlackTheme setting', () => {
   const uiSource = readFileSync(new URL('../src/ui.js', import.meta.url), 'utf8');
   const enSource = readFileSync(
     new URL('../src/languages/en.js', import.meta.url),
@@ -296,4 +379,16 @@ test('UI menu and entrypoint wire oledBlackTheme setting', () => {
   assert.match(uiSource, /callbackConfig\('oledBlackTheme'\)/);
   assert.match(enSource, /oledBlackTheme:\s*'Pure black OLED menus'/);
   assert.match(mainSource, /userScriptStartOledBlackTheme\(\)/);
+
+  for (const locale of ['de', 'en', 'es', 'fr', 'it', 'nl', 'pl', 'pt']) {
+    const localeSource = readFileSync(
+      new URL(`../src/languages/${locale}.js`, import.meta.url),
+      'utf8'
+    );
+    assert.match(
+      localeSource,
+      /oledBlackTheme:\s*'[^']+'/,
+      `missing oledBlackTheme translation for locale: ${locale}`
+    );
+  }
 });
