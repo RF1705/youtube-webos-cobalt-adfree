@@ -1,0 +1,263 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+import vm from 'node:vm';
+import {
+  OLED_BLACK_THEME_CLASS,
+  OLED_BLACK_THEME_CONFIG_KEY,
+  applyOledBlackTheme,
+  installOledBlackTheme
+} from '../src/oled-black-theme-controller.mjs';
+
+function createMockDocument() {
+  const classes = new Set();
+  const listeners = new Map();
+
+  return {
+    documentElement: {
+      classList: {
+        add(cls) {
+          classes.add(cls);
+        },
+        remove(cls) {
+          classes.delete(cls);
+        },
+        contains(cls) {
+          return classes.has(cls);
+        }
+      }
+    },
+    addEventListener(type, fn) {
+      if (!listeners.has(type)) {
+        listeners.set(type, new Set());
+      }
+      listeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) {
+      const set = listeners.get(type);
+      if (set) {
+        set.delete(fn);
+      }
+    },
+    dispatchEvent(event) {
+      const set = listeners.get(event.type);
+      if (!set) return true;
+      for (const fn of Array.from(set)) {
+        fn(event);
+      }
+      return true;
+    },
+    hasClass(cls) {
+      return classes.has(cls);
+    }
+  };
+}
+
+function loadConfigModule(initialStorage = {}) {
+  const localStorage = { ...initialStorage };
+  const doc = createMockDocument();
+  const winListeners = new Map();
+  const win = {
+    localStorage,
+    addEventListener(type, fn) {
+      if (!winListeners.has(type)) {
+        winListeners.set(type, new Set());
+      }
+      winListeners.get(type).add(fn);
+    },
+    dispatchEvent(event) {
+      const set = winListeners.get(event.type);
+      if (!set) return true;
+      for (const fn of Array.from(set)) {
+        fn(event);
+      }
+      return true;
+    }
+  };
+
+  const source = readFileSync(new URL('../src/config.js', import.meta.url), 'utf8')
+    .replace(/export function /g, 'function ');
+
+  const context = vm.createContext({
+    window: win,
+    document: doc,
+    CustomEvent: class CustomEvent {
+      constructor(type, init = {}) {
+        this.type = type;
+        this.detail = init.detail;
+      }
+    },
+    console: { info() {}, warn() {}, error() {} }
+  });
+
+  vm.runInContext(
+    `${source}\nthis.__exports = { configRead, configWrite, CONFIG_KEY };`,
+    context
+  );
+
+  return {
+    ...context.__exports,
+    doc,
+    win,
+    localStorage
+  };
+}
+
+test('oledBlackTheme defaults to false on fresh and legacy persisted configs', () => {
+  const fresh = loadConfigModule();
+  assert.equal(fresh.configRead(OLED_BLACK_THEME_CONFIG_KEY), false);
+
+  const legacy = loadConfigModule({
+    [fresh.CONFIG_KEY]: JSON.stringify({ enableAdBlock: true })
+  });
+  assert.equal(legacy.configRead(OLED_BLACK_THEME_CONFIG_KEY), false);
+});
+
+test('oledBlackTheme toggle persists across localStorage reloads', () => {
+  const session1 = loadConfigModule();
+  assert.equal(session1.configRead(OLED_BLACK_THEME_CONFIG_KEY), false);
+
+  session1.configWrite(OLED_BLACK_THEME_CONFIG_KEY, true);
+  assert.equal(session1.configRead(OLED_BLACK_THEME_CONFIG_KEY), true);
+  const storedOn = JSON.parse(session1.localStorage[session1.CONFIG_KEY]);
+  assert.equal(storedOn[OLED_BLACK_THEME_CONFIG_KEY], true);
+
+  const session2 = loadConfigModule(session1.localStorage);
+  assert.equal(session2.configRead(OLED_BLACK_THEME_CONFIG_KEY), true);
+
+  session2.configWrite(OLED_BLACK_THEME_CONFIG_KEY, false);
+  const session3 = loadConfigModule(session2.localStorage);
+  assert.equal(session3.configRead(OLED_BLACK_THEME_CONFIG_KEY), false);
+});
+
+test('controller toggles html.ytaf-oled-black live without restart and respects default-off', () => {
+  const { configRead, configWrite, doc } = loadConfigModule();
+
+  const controller = installOledBlackTheme({ readConfig: configRead, doc });
+  assert.ok(controller);
+  assert.equal(doc.hasClass(OLED_BLACK_THEME_CLASS), false);
+
+  // Unrelated config change must not enable the theme.
+  configWrite('enableShorts', false);
+  assert.equal(doc.hasClass(OLED_BLACK_THEME_CLASS), false);
+
+  // Enabling applies the class immediately via ytaf-config-changed.
+  configWrite(OLED_BLACK_THEME_CONFIG_KEY, true);
+  assert.equal(doc.hasClass(OLED_BLACK_THEME_CLASS), true);
+
+  // Disabling removes the class immediately.
+  configWrite(OLED_BLACK_THEME_CONFIG_KEY, false);
+  assert.equal(doc.hasClass(OLED_BLACK_THEME_CLASS), false);
+
+  // Re-enabling and disposing removes both the class and the listener.
+  configWrite(OLED_BLACK_THEME_CONFIG_KEY, true);
+  assert.equal(doc.hasClass(OLED_BLACK_THEME_CLASS), true);
+  controller.dispose();
+  assert.equal(doc.hasClass(OLED_BLACK_THEME_CLASS), false);
+
+  configWrite(OLED_BLACK_THEME_CONFIG_KEY, true);
+  assert.equal(doc.hasClass(OLED_BLACK_THEME_CLASS), false);
+});
+
+test('controller applies html.ytaf-oled-black immediately on boot when persisted true', () => {
+  const initial = loadConfigModule();
+  initial.configWrite(OLED_BLACK_THEME_CONFIG_KEY, true);
+
+  const reloaded = loadConfigModule(initial.localStorage);
+  installOledBlackTheme({ readConfig: reloaded.configRead, doc: reloaded.doc });
+  assert.equal(reloaded.doc.hasClass(OLED_BLACK_THEME_CLASS), true);
+});
+
+test('applyOledBlackTheme handles missing documentElement safely', () => {
+  assert.equal(applyOledBlackTheme(true, {}), false);
+  assert.equal(applyOledBlackTheme(false, null), false);
+});
+
+test('oled-black-theme.css scopes every selector under html.ytaf-oled-black and stays Cobalt 23 compatible', () => {
+  const css = readFileSync(
+    new URL('../src/oled-black-theme.css', import.meta.url),
+    'utf8'
+  );
+  const withoutComments = css.replace(/\/\*[\s\S]*?\*\//g, '');
+  const ruleBlocks = withoutComments
+    .split('}')
+    .map((chunk) => chunk.trim())
+    .filter(Boolean);
+
+  assert.ok(ruleBlocks.length >= 6, 'expected multiple themed rule blocks');
+
+  for (const block of ruleBlocks) {
+    const [selectorPart, bodyPart] = block.split('{');
+    assert.ok(bodyPart && bodyPart.trim().length > 0, 'rule must have declarations');
+    const selectors = selectorPart
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    assert.ok(selectors.length > 0);
+    for (const selector of selectors) {
+      assert.ok(
+        selector.startsWith(`html.${OLED_BLACK_THEME_CLASS}`),
+        `unscoped selector found: ${selector}`
+      );
+    }
+  }
+
+  // Must use pure black #000000.
+  assert.match(withoutComments, /#000000\b/);
+
+  // Must avoid CSS features unsupported by Cobalt 23.lts.6.
+  for (const forbidden of [
+    'var(',
+    ':is(',
+    ':where(',
+    ':has(',
+    'color-mix(',
+    'oklch(',
+    'backdrop-filter'
+  ]) {
+    assert.equal(
+      withoutComments.includes(forbidden),
+      false,
+      `Cobalt 23-incompatible CSS token found: ${forbidden}`
+    );
+  }
+
+  // Must not target video playback, subtitles, progress bars, or preview tiles.
+  for (const excluded of [
+    'WEB_PAGE_TYPE_WATCH',
+    'WEB_PAGE_TYPE_SHORTS',
+    'html5-video-player',
+    'ytlr-player__player-container-player',
+    'caption-window',
+    'ytlr-progress-bar',
+    'ytlr-multi-markers-player-bar-renderer',
+    'ytlr-transport-controls-renderer',
+    'ytlr-tile-renderer',
+    'ytLrWatchDefaultShadow',
+    'ytLrWatchDefault2025Shadow'
+  ]) {
+    assert.equal(
+      withoutComments.includes(excluded),
+      false,
+      `playback or preview selector must not be themed: ${excluded}`
+    );
+  }
+});
+
+test('UI menu and entrypoint wire oledBlackTheme setting', () => {
+  const uiSource = readFileSync(new URL('../src/ui.js', import.meta.url), 'utf8');
+  const enSource = readFileSync(
+    new URL('../src/languages/en.js', import.meta.url),
+    'utf8'
+  );
+  const mainSource = readFileSync(
+    new URL('../src/adblock-main.js', import.meta.url),
+    'utf8'
+  );
+
+  assert.match(uiSource, /'__oled_black_theme'/);
+  assert.match(uiSource, /configRead\('oledBlackTheme'\)/);
+  assert.match(uiSource, /callbackConfig\('oledBlackTheme'\)/);
+  assert.match(enSource, /oledBlackTheme:\s*'Pure black OLED menus'/);
+  assert.match(mainSource, /userScriptStartOledBlackTheme\(\)/);
+});
