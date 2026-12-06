@@ -11,6 +11,7 @@ export default {
     sponsorblock: 'SponsorBlock aktivieren',
     ryd: 'Dislike-Zahlen anzeigen',
     shorts: 'YouTube Shorts blockieren',
+    oledBlackTheme: 'Tiefschwarze OLED-Menüs',
     sponsor: 'Sponsor-Segmente überspringen',
     intro: 'Intro überspringen',
     outro: 'Outro überspringen',

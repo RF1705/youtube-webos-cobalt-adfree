@@ -132,6 +132,12 @@ fi
 cp "$repo_root/assets/icon.png" "$package_root/icon.png"
 cp "$repo_root/assets/largeIcon.png" "$package_root/largeIcon.png"
 chmod +x "$package_root/cobalt"
+# Writable Cobalt storage home for Developer Mode installs, where the jail's
+# HOME (/media/developer) is not writable by the app user. Packaged as
+# root:5000 0775 like every other directory; see get_home_directory.cc.
+mkdir -p "$package_root/storage"
+printf '%s\n' "Cobalt storage (cookies, sign-in) when HOME is not writable." \
+  > "$package_root/storage/README.txt"
 
 # Final guard on the exact package tree, not only the source/output directories.
 # Missing system font metadata makes Cobalt abort during Skia initialization.

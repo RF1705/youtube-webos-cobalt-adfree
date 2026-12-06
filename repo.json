@@ -7,17 +7,17 @@
       "iconUri": "https://raw.githubusercontent.com/RF1705/youtube-webos-cobalt-adfree/main/assets/largeIcon.png",
       "manifest": {
         "id": "youtube.leanback.v4",
-        "version": "2.0.2",
+        "version": "2.0.3",
         "type": "native",
         "title": "YouTube Cobalt AdFree",
         "iconUri": "https://raw.githubusercontent.com/RF1705/youtube-webos-cobalt-adfree/main/assets/largeIcon.png",
         "sourceUrl": "https://github.com/RF1705/youtube-webos-cobalt-adfree",
         "rootRequired": false,
-        "ipkUrl": "https://github.com/RF1705/youtube-webos-cobalt-adfree/releases/download/v2.0.2/youtube.leanback.v4_2.0.2_arm.ipk",
+        "ipkUrl": "https://github.com/RF1705/youtube-webos-cobalt-adfree/releases/download/v2.0.3/youtube.leanback.v4_2.0.3_arm.ipk",
         "ipkHash": {
-          "sha256": "1a1e8a0b875747e9af5e5145bd4bb8659661b19d8a51732dbf4684980103fd2e"
+          "sha256": "06a83908dbdc5202f4bf4a3ef49d6975fe11a954a8a5066f49b7439be3dc5465"
         },
-        "ipkSize": 14759592
+        "ipkSize": 14761050
       }
     }
   ]

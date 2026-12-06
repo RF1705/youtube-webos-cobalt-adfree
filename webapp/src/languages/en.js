@@ -11,6 +11,7 @@ export default {
     sponsorblock: 'Enable SponsorBlock',
     ryd: 'Show dislike counts',
     shorts: 'Block YouTube Shorts',
+    oledBlackTheme: 'Pure black OLED menus',
     qualityPreference: 'Quality preference',
     qualityAuto: 'Auto',
     qualityMax: 'Highest available',
