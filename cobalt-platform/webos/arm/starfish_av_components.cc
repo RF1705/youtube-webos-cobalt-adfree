@@ -1161,8 +1161,13 @@ class Owner : public player::JobQueue::JobOwner {
     bool audio_ok = false, video_ok = false;
     {
       Guard guard(mutex_);
-      if (state_.generation() != session.generation || state_.ended() ||
+      if (state_.generation() != session.generation ||
           rate_ != rate || paused != (paused_ || rate_ == 0)) return false;
+      if (state_.ended() || session.ended.load()) {
+        input.paused = true;
+        session.rate_transition.Decide(input);
+        return true;
+      }
       input.revision = request_revision_;
       position = current_;
       input.input_drained = audio_eos_ && video_eos_ && !session.replaying &&
@@ -1192,8 +1197,13 @@ class Owner : public player::JobQueue::JobOwner {
     if (loaded && !paused && rate > 0 && std::fabs(rate - session.rate) > 0.0001) {
       {
         Guard guard(mutex_);
-        if (state_.generation() != session.generation || state_.ended() ||
+        if (state_.generation() != session.generation ||
             rate_ != rate || paused != (paused_ || rate_ == 0)) return false;
+        if (state_.ended() || session.ended.load()) {
+          input.paused = true;
+          session.rate_transition.Decide(input);
+          return true;
+        }
       }
       const auto payload = FormatString("{\"playRate\":%.4f,\"audioOutput\":true}", rate);
       if (session.api->SetPlayRate(payload.c_str())) {
@@ -1223,6 +1233,7 @@ class Owner : public player::JobQueue::JobOwner {
       Guard guard(mutex_);
       if (state_.generation() != session.generation || request_revision_ != input.revision ||
           rate_ != rate || paused_ || stopping_) return false;
+      if (state_.ended() || session.ended.load()) return true;
       TraceEssential("rate-transition-unavailable generation=%llu requested=%.6g applied=%.6g audio_covered=%d video_covered=%d frames=%llu",
                      static_cast<unsigned long long>(session.generation), rate, session.rate,
                      audio_ok, video_ok,
@@ -1241,6 +1252,7 @@ class Owner : public player::JobQueue::JobOwner {
       Guard guard(mutex_);
       if (state_.generation() != session.generation || request_revision_ != input.revision ||
           rate_ != rate || paused_ || stopping_ || !error_.empty()) return false;
+      if (state_.ended() || session.ended.load()) return true;
       // Only a Normal reload needs owning snapshots; it starts a new pipeline.
       if (!session.audio_history.Snapshot(position, &audio) ||
           !session.video_history.Snapshot(position, &video)) return false;
@@ -1308,7 +1320,8 @@ class Owner : public player::JobQueue::JobOwner {
     if (session.initial_play_pending && loaded && !paused && session.audio_fed &&
         session.video_fed && std::fabs(rate - session.rate) < 0.0001)
       session.initial_play_pending = false;
-    if (paused && session.playing) {
+    const bool ended = session.ended.load();
+    if (paused && !ended && session.playing) {
       if (!session.api->Pause()) { FailSession(session, "shared Pause rejected"); return; }
       session.playing = false;
       // Pause stops the decoder, but Play restores the previous trick speed
@@ -1317,7 +1330,7 @@ class Owner : public player::JobQueue::JobOwner {
       // instead of playing the old speed while the app reports the new one.
       Trace("paused generation=%llu", static_cast<unsigned long long>(session.generation));
       ApplicationSdl::Get()->SetVideoPaused(true);
-    } else if (!paused && !session.initial_play_pending &&
+    } else if (!paused && !ended && !session.initial_play_pending &&
                session.audio_fed && session.video_fed &&
                ((!session.playing && now - session.last_play_attempt >= 250000) ||
                 (loaded && !session.was_loaded))) {
@@ -1370,7 +1383,7 @@ class Owner : public player::JobQueue::JobOwner {
       session.next_rate_trace = now + kSecond;
     }
     // Devel-only drift diagnostics: one snapshot per 10 s of playback.
-    if (!paused && now >= session.next_position_trace) {
+    if (!paused && !ended && now >= session.next_position_trace) {
       const bool first = session.next_position_trace == 0;
       session.next_position_trace = now + 10 * kSecond;
       if (!first) RateSnapshot(session, "position");
@@ -1440,17 +1453,33 @@ class Owner : public player::JobQueue::JobOwner {
     }
     if (session.ended.load()) {
       bool newly_ended = false;
+      bool valid_eos = false;
       {
         Guard guard(mutex_);
-        if (state_.generation() == session.generation && !state_.ended()) {
-          newly_ended = state_.NativeEnded(session.generation);
-          if (!newly_ended)
-            FailLocked("unexpected shared native EOS before input drain");
+        if (state_.generation() == session.generation) {
+          if (!state_.ended()) {
+            newly_ended = state_.NativeEnded(session.generation);
+            if (!newly_ended)
+              FailLocked("unexpected shared native EOS before input drain");
+          }
+          valid_eos = state_.ended();
         }
       }
       if (newly_ended)
         TraceEssential("native-eos generation=%llu",
               static_cast<unsigned long long>(session.generation));
+      if (valid_eos && session.playing) {
+        // Starfish/uMediaServer keeps its fullscreen playback inhibit active
+        // until Pause() or Unload() leaves the native PLAYING state.
+        const bool paused_native = session.api->Pause();
+        session.playing = false;
+        {
+          Guard guard(mutex_);
+          if (state_.generation() == session.generation) playing_ = false;
+        }
+        Trace("eos-paused generation=%llu accepted=%d",
+              static_cast<unsigned long long>(session.generation), paused_native);
+      }
       ApplicationSdl::Get()->SetVideoPaused(true);
     } else if (!paused && now - session.last_progress > 20 * kSecond) {
       RateSnapshot(session, "stall");

@@ -561,10 +561,18 @@ void TestRateAtDrainedEos() {
   owner.state_.WriteEos(session.generation,Stream::kVideo);
   owner.Step(session);
   assert(session.api->rate_calls==1 && session.rate==1.75 && owner.error_.empty());
-  assert(session.api->eos_calls==1);
+  assert(session.api->eos_calls==1 && session.playing);
   NativeSession::Callback(PF_EVENT_TYPE_STR_STATE_UPDATE__ENDOFSTREAM,0,nullptr,&session);
   owner.Step(session);
   assert(owner.state_.ended() && owner.error_.empty());
+  assert(!session.playing && !owner.playing_ && session.api->calls.back()=="pause");
+  const auto calls_at_eos = session.api->calls.size();
+  // Cobalt's HTMLMediaElement pauses (rate 0) upon EOS and idles on Up Next.
+  owner.Rate(0); owner.Pause(true);
+  now_us += 600 * kSecond;
+  owner.Step(session);
+  assert(!session.playing && !owner.playing_ && owner.error_.empty());
+  assert(session.api->calls.size() == calls_at_eos);
 }
 
 void TestLoadOmitsFixedFrameRate() {

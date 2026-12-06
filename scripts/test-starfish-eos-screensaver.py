@@ -1,0 +1,937 @@
+#!/usr/bin/env python3
+"""Host regression tests for webOS screensaver and Starfish A/V EOS transitions.
+
+Compiles the real ApplicationSdl exported-window/screensaver methods alongside
+the real Starfish A/V Owner lifecycle methods (Start, Step, Close, Seek, Pause,
+Rate, Eos, Bounds) against deterministic SDL/ACB/Starfish stubs.
+"""
+
+import os
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+AV_SOURCE = (REPO_ROOT / 'cobalt-platform/webos/arm/starfish_av_components.cc').read_text()
+SDL_SOURCE = (REPO_ROOT / 'cobalt-platform/webos/arm/application_sdl.cc').read_text()
+
+
+def sanitize_cpp(text: str) -> str:
+    """Blank comments and string/char literals while preserving character offsets."""
+    def blank(match):
+        return ''.join('\n' if ch == '\n' else ' ' for ch in match.group(0))
+
+    pattern = r"""//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'"""
+    return re.sub(pattern, blank, text, flags=re.S)
+
+
+AV_CLEAN = sanitize_cpp(AV_SOURCE)
+SDL_CLEAN = sanitize_cpp(SDL_SOURCE)
+
+
+def extract_method(source: str, clean: str, signature: str) -> str:
+    start = source.index(signature)
+    opening = clean.index('{', start)
+    depth, end = 1, opening + 1
+    while depth:
+        depth += (clean[end] == '{') - (clean[end] == '}')
+        end += 1
+    return source[start:end]
+
+
+def av_method(signature: str) -> str:
+    return extract_method(AV_SOURCE, AV_CLEAN, signature)
+
+
+def sdl_method(signature: str) -> str:
+    return extract_method(SDL_SOURCE, SDL_CLEAN, signature)
+
+
+SESSION_BLOCK = AV_SOURCE[
+    AV_SOURCE.index('struct NativeSession {') : AV_SOURCE.index('\nclass Owner ')
+]
+
+SLACK_MATCH = re.search(
+    r'constexpr SbTime kStarfishPositionSlackUs = (\d+);', AV_SOURCE
+)
+assert SLACK_MATCH, 'kStarfishPositionSlackUs not found in starfish_av_components.cc'
+
+FIXTURE = r'''
+#include <algorithm>
+#include <atomic>
+#include <cassert>
+#include <chrono>
+#include <cmath>
+#include <condition_variable>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <deque>
+#include <memory>
+#include <mutex>
+#include <sstream>
+#include <string>
+#include <thread>
+#include <utility>
+#include <vector>
+
+#include "starfish_av_session_state.h"
+#include "starfish_rate_replay.h"
+#include "starfish_rate_transition.h"
+#include "starfish_video_configuration.h"
+
+using namespace starboard::shared::webos;
+
+using SbTime = int64_t;
+using SbPlayer = void*;
+using SbWindow = void*;
+constexpr SbWindow kSbWindowInvalid = nullptr;
+inline bool SbWindowIsValid(SbWindow w) { return w != kSbWindowInvalid; }
+constexpr SbTime kSecond = 1000000;
+constexpr SbTime kStarfishPositionSlackUs = POSITION_SLACK_US;
+
+SbTime g_now_us = 1000000;
+SbTime SbTimeGetMonotonicNow() { return g_now_us; }
+
+// Minimal SDL2 + webOS + ACB stubs modeling SDL_video.c suspend_screensaver.
+using SDL_bool = int;
+constexpr SDL_bool SDL_FALSE = 0;
+constexpr SDL_bool SDL_TRUE = 1;
+constexpr int SDL_WEBOS_EXPORED_WINDOW_TYPE_VIDEO = 0;
+struct SDL_Rect { int x, y, w, h; };
+
+struct SdlStubState {
+  SDL_bool suspend_screensaver = SDL_FALSE;  // SDL_HINT_VIDEO_ALLOW_SCREENSAVER=1
+  int disable_calls = 0;
+  int enable_calls = 0;
+  int created_windows = 0;
+  int destroyed_windows = 0;
+  bool force_foreign_missing = false;
+  std::string last_error;
+};
+
+SdlStubState g_sdl;
+
+void ResetSdlStub() { g_sdl = SdlStubState{}; }
+
+SDL_bool SDL_IsScreenSaverEnabled() {
+  return g_sdl.suspend_screensaver ? SDL_FALSE : SDL_TRUE;
+}
+void SDL_DisableScreenSaver() {
+  ++g_sdl.disable_calls;
+  if (!g_sdl.suspend_screensaver) g_sdl.suspend_screensaver = SDL_TRUE;
+}
+void SDL_EnableScreenSaver() {
+  ++g_sdl.enable_calls;
+  if (g_sdl.suspend_screensaver) g_sdl.suspend_screensaver = SDL_FALSE;
+}
+const char* SDL_GetError() { return g_sdl.last_error.c_str(); }
+const char* SDL_webOSCreateExportedWindow(int) {
+  if (g_sdl.force_foreign_missing) {
+    g_sdl.last_error =
+        "Failed creating exported window: wl_webos_foreign is not available";
+    return nullptr;
+  }
+  ++g_sdl.created_windows;
+  return "exported_window_1";
+}
+void SDL_webOSDestroyExportedWindow(const char*) { ++g_sdl.destroyed_windows; }
+
+// Minimal ACB stubs for ApplicationSdl's webOS 4 fallback path.
+enum AcbAPI_PlayerType { PLAYER_TYPE_MSE = 0 };
+enum AcbAPI_SinkType { SINK_TYPE_MAIN = 0 };
+enum AcbAPI_AppState { APPSTATE_FOREGROUND = 0 };
+enum AcbAPI_PlayState {
+  PLAYSTATE_UNLOADED = 0,
+  PLAYSTATE_LOADED = 1,
+  PLAYSTATE_PLAYING = 2,
+  PLAYSTATE_PAUSED = 3,
+};
+using AcbCallbackFn = void (*)(long, long, long, long, long, const char*);
+
+struct AcbStubState {
+  long next_id = 10;
+  int current_play_state = -1;
+  std::vector<int> play_states;
+  std::string media_id;
+};
+AcbStubState g_acb;
+void ResetAcbStub() { g_acb = AcbStubState{}; }
+
+struct AcbApi {
+  long (*create)();
+  bool (*initialize)(long, AcbAPI_PlayerType, const char*, AcbCallbackFn);
+  int (*set_media_id)(long, const char*);
+  int (*set_media_video_data)(long, const char*, long*);
+  int (*set_sink_type)(long, AcbAPI_SinkType);
+  int (*set_state)(long, AcbAPI_AppState, AcbAPI_PlayState, long*);
+  int (*set_display_window)(long, long, long, long, long, bool, long*);
+  void (*finalize)(long);
+  void (*destroy)(long);
+};
+
+void AcbCallback(long, long, long, long, long, const char*) {}
+const char* AppId() { return "youtube.leanback.v4"; }
+
+const AcbApi* GetAcbApi() {
+  static const AcbApi api = {
+      []() -> long { return ++g_acb.next_id; },
+      [](long, AcbAPI_PlayerType, const char*, AcbCallbackFn) { return true; },
+      [](long, const char* id) { g_acb.media_id = id ? id : ""; return 1; },
+      [](long, const char*, long*) { return 1; },
+      [](long, AcbAPI_SinkType) { return 1; },
+      [](long, AcbAPI_AppState, AcbAPI_PlayState play_state, long*) {
+        g_acb.current_play_state = play_state;
+        g_acb.play_states.push_back(play_state);
+        return 1;
+      },
+      [](long, long, long, long, long, bool, long*) { return 1; },
+      [](long) {},
+      [](long) {},
+  };
+  return &api;
+}
+
+struct StubLogSink {
+  template <typename T>
+  StubLogSink& operator<<(const T&) { return *this; }
+};
+#define SB_LOG(level) StubLogSink()
+
+enum {
+  PF_EVENT_TYPE_FRAMEREADY = 1,
+  PF_EVENT_TYPE_STR_VIDEO_INFO = 2,
+  PF_EVENT_TYPE_STR_STATE_UPDATE__LOADCOMPLETED = 3,
+  PF_EVENT_TYPE_STR_STATE_UPDATE__UNLOADCOMPLETED = 4,
+  PF_EVENT_TYPE_STR_STATE_UPDATE__ENDOFSTREAM = 5,
+  PF_EVENT_TYPE_INT_ERROR = 6,
+  PF_EVENT_TYPE_STR_ERROR = 7,
+};
+
+template <typename T>
+using scoped_refptr = std::shared_ptr<T>;
+
+namespace filter {
+struct VideoFrame {};
+}  // namespace filter
+
+class Mutex {
+ public:
+  void Acquire() { m_.lock(); }
+  void Release() { m_.unlock(); }
+ private:
+  std::mutex m_;
+};
+class ScopedLock {
+ public:
+  explicit ScopedLock(Mutex& m) : m_(m) { m_.Acquire(); }
+  ~ScopedLock() { m_.Release(); }
+ private:
+  Mutex& m_;
+};
+
+class ApplicationSdl {
+ public:
+  static ApplicationSdl* Get() {
+    static ApplicationSdl instance;
+    return &instance;
+  }
+  void ResetForTest() {
+    sdl_initialized_ = true;
+    window_ = reinterpret_cast<SbWindow>(0x1);
+    exported_window_id_.clear();
+    acb_video_ = false;
+    acb_id_ = 0;
+    acb_loaded_ = false;
+    acb_paused_ = true;
+    acb_play_state_ = -1;
+    acb_window_ = {0, 0, 0, 0};
+    acb_applied_window_ = {0, 0, 0, 0};
+    exported_geometry_valid_ = false;
+    exported_video_clients_ = 0;
+    video_screen_saver_inhibited_ = false;
+    frame_bounds_calls_ = 0;
+    last_bounds_ = {0, 0, 0, 0};
+  }
+
+  const std::string& GetExportedWindowId() const { return exported_window_id_; }
+  int exported_video_clients() const { return exported_video_clients_; }
+  bool video_screen_saver_inhibited() const { return video_screen_saver_inhibited_; }
+  int frame_bounds_calls() const { return frame_bounds_calls_; }
+  SDL_Rect last_bounds() const { return last_bounds_; }
+
+  bool AcquireExportedVideoWindow();
+  void ReleaseExportedVideoWindow();
+  void SetVideoPaused(bool paused);
+  void SetVideoResolution(int, int) {}
+  void ConfigureFullscreenVideo() {}
+  void SetStarfishMediaId(const char* media_id);
+  void OnStarfishEvent(int type, const char* str_value);
+  void HandleFrame(SbPlayer, const scoped_refptr<filter::VideoFrame>&,
+                   int, int x, int y, int width, int height) {
+    ++frame_bounds_calls_;
+    last_bounds_ = {x, y, width, height};
+  }
+
+ private:
+  bool CreateAcbLocked();
+  void DestroyAcbLocked();
+  void ApplyAcbWindowLocked();
+  void ApplyAcbPlayStateLocked();
+
+  bool sdl_initialized_ = true;
+  SbWindow window_ = reinterpret_cast<SbWindow>(0x1);
+  std::string exported_window_id_;
+  bool acb_video_ = false;
+  long acb_id_ = 0;
+  bool acb_loaded_ = false;
+  bool acb_paused_ = true;
+  int acb_play_state_ = -1;
+  SDL_Rect acb_window_{0, 0, 0, 0};
+  SDL_Rect acb_applied_window_{0, 0, 0, 0};
+  Mutex exported_geometry_mutex_;
+  bool exported_geometry_valid_ = false;
+  int exported_video_clients_ = 0;
+  bool video_screen_saver_inhibited_ = false;
+  int frame_bounds_calls_ = 0;
+  SDL_Rect last_bounds_{0, 0, 0, 0};
+};
+
+SDL_ACQUIRE
+SDL_RELEASE
+SDL_SET_PAUSED
+SDL_CREATE_ACB
+SDL_DESTROY_ACB
+SDL_APPLY_ACB_WINDOW
+SDL_SET_MEDIA_ID
+SDL_ON_STARFISH_EVENT
+SDL_APPLY_ACB_PLAY_STATE
+
+using Guard = std::lock_guard<std::mutex>;
+std::atomic<int> lease{1};
+std::atomic<int> aac_shared_failures{0};
+
+enum SbMediaVideoCodec {
+  kSbMediaVideoCodecH264,
+  kSbMediaVideoCodecVp9,
+  kSbMediaVideoCodecAv1,
+  kSbMediaVideoCodecNone
+};
+using SbMediaTransferId = int;
+constexpr int kSbMediaTransferIdSmpteSt2084 = 16;
+constexpr int kSbMediaTransferIdAribStdB67 = 18;
+
+struct VideoInfo {
+  int frame_width = 1920, frame_height = 1080;
+  bool is_key_frame = false;
+  struct { int transfer = 1, bits_per_channel = 8; } color_metadata;
+};
+using SbMediaVideoSampleInfo = VideoInfo;
+struct Buffer {
+  VideoInfo info;
+  int64_t ts = 0;
+  const VideoInfo& video_sample_info() const { return info; }
+  const void* data() const { return this; }
+  int64_t timestamp() const { return ts; }
+};
+using State = StarfishAvSessionState<std::shared_ptr<Buffer>>;
+using Stream = State::Stream;
+
+HDR_TRANSFER
+CODEC_NAME
+VIDEO_SUPPORTED
+
+std::string Base64(const uint8_t*, size_t) { return "test-opus-header"; }
+bool RateReplayEnabled() { return true; }
+template <typename... Args>
+std::string FormatString(const char* format, Args... args) {
+  char buffer[2048];
+  std::snprintf(buffer, sizeof(buffer), format, args...);
+  return buffer;
+}
+void Trace(const char*, ...) {}
+void TraceEssential(const char*, ...) {}
+void TraceRate(const char*, ...) {}
+
+struct StarfishMediaAPIs {
+  enum class NativeState { kUnloaded, kLoaded, kPlaying, kPaused };
+  using CallbackFn = void (*)(int, int64_t, const char*, void*);
+
+  NativeState native_state = NativeState::kUnloaded;
+  CallbackFn callback = nullptr;
+  void* callback_ctx = nullptr;
+  bool reject_rate = false;
+  bool reject_pause = false;
+  bool auto_complete_unload = true;
+  int play_calls = 0;
+  int pause_calls = 0;
+  int unload_calls = 0;
+  int eos_calls = 0;
+  int rate_calls = 0;
+  int background_calls = 0;
+  std::vector<std::string> calls;
+
+  static NativeState& LastDestroyedOrActiveState() {
+    static NativeState state = NativeState::kUnloaded;
+    return state;
+  }
+
+  void notifyForeground() {}
+  void notifyBackground() { ++background_calls; }
+  const char* getMediaID() const { return "starfish-media-1"; }
+
+  bool Load(const char*, CallbackFn cb, void* ctx) {
+    callback = cb;
+    callback_ctx = ctx;
+    native_state = NativeState::kLoaded;
+    LastDestroyedOrActiveState() = native_state;
+    calls.push_back("load");
+    return true;
+  }
+  std::string Feed(const char*) { return "Ok"; }
+  bool Play() {
+    ++play_calls;
+    calls.push_back("play");
+    native_state = NativeState::kPlaying;
+    LastDestroyedOrActiveState() = native_state;
+    return true;
+  }
+  bool Pause() {
+    ++pause_calls;
+    calls.push_back("pause");
+    if (reject_pause) return false;
+    native_state = NativeState::kPaused;
+    LastDestroyedOrActiveState() = native_state;
+    return true;
+  }
+  bool SetPlayRate(const char*) {
+    ++rate_calls;
+    calls.push_back("rate");
+    return !reject_rate;
+  }
+  bool setHdrInfo(const char*) { return true; }
+  bool setVolume(const char*) { return true; }
+  bool pushEOS() {
+    ++eos_calls;
+    calls.push_back("eos");
+    return true;
+  }
+  bool Unload() {
+    ++unload_calls;
+    calls.push_back("unload");
+    native_state = NativeState::kUnloaded;
+    LastDestroyedOrActiveState() = native_state;
+    if (auto_complete_unload && callback) {
+      callback(PF_EVENT_TYPE_STR_STATE_UPDATE__UNLOADCOMPLETED, 0, nullptr,
+               callback_ctx);
+    }
+    return true;
+  }
+};
+
+SESSION
+
+struct Owner {
+  SbPlayer player_ = reinterpret_cast<SbPlayer>(0x1);
+  mutable std::mutex mutex_;
+  SharedAudioSelection audio_ = [] {
+    SharedAudioSelection audio;
+    std::memcpy(audio.opus.header.data(), "OpusHead", 8);
+    audio.opus.header[8] = 1;
+    audio.opus.header[9] = 2;
+    return audio;
+  }();
+  SbMediaVideoCodec video_codec_ = kSbMediaVideoCodecAv1;
+  int mode_ = 3;
+  State state_{{256, 1024 * 1024}, {kStarfishSeekHoldPackets, 32 * 1024 * 1024}};
+  std::condition_variable wake_;
+  StarfishVideoConfiguration queued_video_configuration_;
+  StarfishSeekRetarget<State> retarget_;
+  bool stopping_ = false, paused_ = true, playing_ = false;
+  bool audio_eos_ = false, video_eos_ = false, first_audio_ = false, first_video_ = false;
+  bool audio_origin_ = false, ready_ = false, preroll_sent_ = false, end_sent_ = false;
+  bool snapped_ = false;
+  uint64_t request_revision_ = 0;
+  std::unique_ptr<RateReload> pending_reload_;
+  bool window_prearmed_ = false;
+  bool error_sent_ = false, have_frame_ = false, bounds_dirty_ = true;
+  bool video_hdr_ = false;
+  SbTime target_ = 0, current_ = 0, first_audio_pts_ = 0, first_video_pts_ = 0, frame_time_ = 0;
+  SbTime input_wait_started_ = 0;
+  int width_ = 1920, height_ = 1080, z_ = 0, x_ = 0, y_ = 0;
+  int bounds_width_ = 1920, bounds_height_ = 1080;
+  int window_width_ = 0, window_height_ = 0;
+  unsigned video_bits_ = 8;
+  double rate_ = 1, applied_rate_ = 1, volume_ = 1;
+  std::string error_;
+  std::string hdr_payload_;
+
+  void ReleasePrearmedWindowOnTeardown() {
+    bool release_window;
+    {
+      Guard guard(mutex_);
+      release_window = window_prearmed_;
+      window_prearmed_ = false;
+    }
+    if (release_window) ApplicationSdl::Get()->ReleaseExportedVideoWindow();
+  }
+
+  bool Current(uint64_t generation) const {
+    Guard guard(mutex_);
+    return !stopping_ && error_.empty() && state_.generation() == generation;
+  }
+  void FailLocked(const std::string& error) {
+    if (error_.empty()) error_ = error;
+  }
+  void Fail(const std::string& error) {
+    Guard guard(mutex_);
+    FailLocked(error);
+  }
+  void FailSession(const NativeSession& session, const std::string& error) {
+    Guard guard(mutex_);
+    if (state_.generation() == session.generation) FailLocked(error);
+  }
+
+  AV_CLOSE
+  AV_SESSION_START
+  AV_PREARM
+  AV_ACQUIRE_SEEK
+  AV_SYNC_FIRST
+  AV_TRACE_RETARGET
+  AV_START
+  AV_FEED
+  AV_SNAPSHOT
+  AV_UPDATE_RATE
+  AV_STEP
+  AV_EOS
+  AV_SEEK
+  AV_PAUSE
+  AV_RATE
+  AV_TIME
+  AV_BOUNDS
+  AV_TAKE_RELOAD
+};
+
+State::Packet MakePacket(int64_t pts_us, bool key = false) {
+  auto b = std::make_shared<Buffer>();
+  b->info.is_key_frame = key;
+  b->ts = pts_us;
+  return {b, 120, pts_us, key};
+}
+
+std::unique_ptr<NativeSession> CreateLoadedSession(Owner& owner,
+                                                   int64_t target_us = 0) {
+  owner.Seek(target_us);
+  const uint64_t gen = owner.state_.generation();
+  assert(owner.state_.Enqueue(
+             gen, Stream::kAudio,
+             {MakePacket(target_us), MakePacket(target_us + 100000),
+              MakePacket(target_us + 500000)}) ==
+         State::EnqueueResult::kAccepted);
+  assert(owner.state_.Enqueue(
+             gen, Stream::kVideo,
+             {MakePacket(target_us, true), MakePacket(target_us + 100000),
+              MakePacket(target_us + 500000)}) ==
+         State::EnqueueResult::kAccepted);
+  owner.first_audio_ = owner.first_video_ = true;
+  owner.audio_origin_ = (target_us == 0);
+  owner.first_audio_pts_ = target_us;
+  owner.first_video_pts_ = target_us;
+  owner.video_bits_ = 8;
+  assert(owner.AcquireSeekStart(gen));
+  auto session = owner.Start(gen);
+  assert(session != nullptr);
+  NativeSession::Callback(PF_EVENT_TYPE_STR_STATE_UPDATE__LOADCOMPLETED, 0,
+                          nullptr, session.get());
+  return session;
+}
+
+void ResetAll() {
+  g_now_us = 1000000;
+  lease.store(1);
+  aac_shared_failures.store(0);
+  ResetSdlStub();
+  ResetAcbStub();
+  ApplicationSdl::Get()->ResetForTest();
+  StarfishMediaAPIs::LastDestroyedOrActiveState() =
+      StarfishMediaAPIs::NativeState::kUnloaded;
+}
+
+// webOS only starts the TV screen saver when BOTH:
+//   1. SDL's registered wakelock allows it (SDL_IsScreenSaverEnabled()), and
+//   2. Starfish/uMediaServer is not holding an active PLAYING pipeline.
+bool WebosScreenSaverCanActivate(const NativeSession* session) {
+  const bool sdl_allows = SDL_IsScreenSaverEnabled() == SDL_TRUE;
+  const bool starfish_playing =
+      session && session->api &&
+      session->api->native_state == StarfishMediaAPIs::NativeState::kPlaying;
+  return sdl_allows && !starfish_playing;
+}
+
+void TestActivePauseResumeEosAutoplayOff() {
+  for (double active_rate : {1.0, 1.75}) {
+    ResetAll();
+    // Pre-playback / Home screen: screen saver starts allowed.
+    assert(SDL_IsScreenSaverEnabled() == SDL_TRUE);
+    assert(WebosScreenSaverCanActivate(nullptr));
+
+    Owner owner;
+    auto session = CreateLoadedSession(owner);
+    // Start() acquired the exported window and immediately paused it before
+    // Play(), so preroll while paused never blocks the screen saver.
+    assert(ApplicationSdl::Get()->exported_video_clients() == 1);
+    assert(SDL_IsScreenSaverEnabled() == SDL_TRUE);
+    assert(session->api->native_state == StarfishMediaAPIs::NativeState::kLoaded);
+    assert(WebosScreenSaverCanActivate(session.get()));
+
+    // 1. Active playback: screen saver MUST be inhibited.
+    owner.Pause(false);
+    owner.Rate(active_rate);
+    owner.Step(*session);
+    g_now_us += 16667;
+    NativeSession::Callback(PF_EVENT_TYPE_FRAMEREADY, 100000000, nullptr,
+                            session.get());
+    owner.Step(*session);
+    assert(session->playing);
+    assert(session->api->native_state == StarfishMediaAPIs::NativeState::kPlaying);
+    assert(SDL_IsScreenSaverEnabled() == SDL_FALSE);
+    assert(ApplicationSdl::Get()->video_screen_saver_inhibited());
+    assert(!WebosScreenSaverCanActivate(session.get()));
+    {
+      bool playing = false, eos = true, underflow = true;
+      double rate = 0;
+      owner.Time(&playing, &eos, &underflow, &rate);
+      assert(playing && !eos && std::fabs(rate - active_rate) < 0.0001);
+    }
+
+    // 2. Mid-video Pause: both SDL wakelock and Starfish native pipeline pause.
+    owner.Pause(true);
+    owner.Rate(0);
+    g_now_us += 10000;
+    owner.Step(*session);
+    assert(!session->playing);
+    assert(session->api->native_state == StarfishMediaAPIs::NativeState::kPaused);
+    assert(SDL_IsScreenSaverEnabled() == SDL_TRUE);
+    assert(WebosScreenSaverCanActivate(session.get()));
+
+    // 3. Resume playback: screen saver is inhibited again.
+    g_now_us += kSecond;
+    owner.Rate(active_rate);
+    owner.Pause(false);
+    owner.Step(*session);
+    assert(session->playing);
+    assert(session->api->native_state == StarfishMediaAPIs::NativeState::kPlaying);
+    assert(SDL_IsScreenSaverEnabled() == SDL_FALSE);
+    assert(!WebosScreenSaverCanActivate(session.get()));
+
+    // 4. Stream drains and finishes (EOS) with YouTube Autoplay OFF.
+    // First, pushEOS is submitted while still actively playing.
+    owner.Eos(Stream::kAudio);
+    owner.Eos(Stream::kVideo);
+    g_now_us += 10000;
+    owner.Step(*session);
+    assert(session->api->eos_calls == 1);
+    assert(session->playing);
+    assert(!WebosScreenSaverCanActivate(session.get()));
+
+    // Starfish emits ENDOFSTREAM before Cobalt's HTMLMediaElement receives
+    // OnEnded and calls Pause()/SetPlaybackRate(0).
+    const int pause_calls_before_eos = session->api->pause_calls;
+    const int play_calls_before_eos = session->api->play_calls;
+    NativeSession::Callback(PF_EVENT_TYPE_STR_STATE_UPDATE__ENDOFSTREAM, 0,
+                            nullptr, session.get());
+    g_now_us += 10000;
+    owner.Step(*session);
+
+    assert(owner.state_.ended());
+    assert(owner.error_.empty());
+    assert(!session->playing);
+    assert(session->api->pause_calls == pause_calls_before_eos + 1);
+    assert(session->api->play_calls == play_calls_before_eos);
+    assert(session->api->native_state == StarfishMediaAPIs::NativeState::kPaused);
+    assert(SDL_IsScreenSaverEnabled() == SDL_TRUE);
+    assert(WebosScreenSaverCanActivate(session.get()));
+
+    // Next, Cobalt's HTMLMediaElement::TimeChanged(true) sets rate=0 / paused
+    // and YouTube leaves the "Up next" screen displayed for 30 minutes.
+    owner.Rate(0);
+    owner.Pause(true);
+    const int bounds_before = ApplicationSdl::Get()->frame_bounds_calls();
+    owner.Bounds(0, 0, 0, 1920, 1080);
+
+    for (int i = 0; i < 60; ++i) {
+      g_now_us += 30 * kSecond;
+      owner.Step(*session);
+      assert(owner.error_.empty());
+      assert(!session->playing);
+      assert(session->api->pause_calls == pause_calls_before_eos + 1);
+      assert(session->api->play_calls == play_calls_before_eos);
+      assert(WebosScreenSaverCanActivate(session.get()));
+    }
+    // Step() was not short-circuited after EOS, so post-EOS bounds applied too.
+    assert(ApplicationSdl::Get()->frame_bounds_calls() == bounds_before + 1);
+    {
+      bool playing = true, eos = false, underflow = true;
+      double rate = -1;
+      owner.Time(&playing, &eos, &underflow, &rate);
+      assert(!playing && eos && !underflow && rate == 0);
+    }
+
+    // 5. Player teardown (~Owner): unloads session and releases exported window.
+    assert(owner.Close(session));
+    owner.ReleasePrearmedWindowOnTeardown();
+    assert(ApplicationSdl::Get()->exported_video_clients() == 0);
+    assert(g_sdl.created_windows == 1 && g_sdl.destroyed_windows == 1);
+    assert(SDL_IsScreenSaverEnabled() == SDL_TRUE);
+  }
+}
+
+void TestEosWithoutClientPauseNeverReplaysOrStalls() {
+  // Even if no Rate(0) or Pause(true) ever arrives after ENDOFSTREAM, the
+  // ended session must pause natively once, never re-issue Play() after the
+  // 250 ms retry interval, and never trigger the 20 s stall watchdog.
+  ResetAll();
+  Owner owner;
+  auto session = CreateLoadedSession(owner);
+  owner.Pause(false);
+  owner.Rate(1.0);
+  owner.Step(*session);
+  assert(session->playing && !WebosScreenSaverCanActivate(session.get()));
+
+  owner.Eos(Stream::kAudio);
+  owner.Eos(Stream::kVideo);
+  owner.Step(*session);
+  NativeSession::Callback(PF_EVENT_TYPE_STR_STATE_UPDATE__ENDOFSTREAM, 0,
+                          nullptr, session.get());
+  owner.Step(*session);
+  assert(WebosScreenSaverCanActivate(session.get()));
+  const int play_calls = session->api->play_calls;
+  const int pause_calls = session->api->pause_calls;
+
+  for (int i = 0; i < 10; ++i) {
+    g_now_us += 5 * kSecond;
+    owner.Step(*session);
+    assert(owner.error_.empty());
+    assert(!session->playing);
+    assert(session->api->play_calls == play_calls);
+    assert(session->api->pause_calls == pause_calls);
+    assert(WebosScreenSaverCanActivate(session.get()));
+  }
+
+  assert(owner.Close(session));
+  owner.ReleasePrearmedWindowOnTeardown();
+}
+
+void TestFirmwareRejectingPauseAtEosDoesNotFailCompletedPlayback() {
+  // Mid-stream Pause rejection IS a real error.
+  {
+    ResetAll();
+    Owner mid;
+    auto mid_session = CreateLoadedSession(mid);
+    mid.Pause(false);
+    mid.Rate(1.0);
+    mid.Step(*mid_session);
+    mid_session->api->reject_pause = true;
+    mid.Pause(true);
+    mid.Step(*mid_session);
+    assert(mid.error_ == "shared Pause rejected");
+    assert(mid.Close(mid_session));
+    mid.ReleasePrearmedWindowOnTeardown();
+  }
+
+  // At valid EOS, firmware that already considers EOS non-playing may reject
+  // Pause(); that must still re-enable SDL screensaver without failing EOS.
+  ResetAll();
+  Owner eos_owner;
+  auto eos_session = CreateLoadedSession(eos_owner);
+  eos_owner.Pause(false);
+  eos_owner.Rate(1.0);
+  eos_owner.Step(*eos_session);
+  eos_owner.Eos(Stream::kAudio);
+  eos_owner.Eos(Stream::kVideo);
+  eos_owner.Step(*eos_session);
+  eos_session->api->reject_pause = true;
+  NativeSession::Callback(PF_EVENT_TYPE_STR_STATE_UPDATE__ENDOFSTREAM, 0,
+                          nullptr, eos_session.get());
+  eos_owner.Step(*eos_session);
+  assert(eos_owner.state_.ended());
+  assert(eos_owner.error_.empty());
+  assert(!eos_session->playing);
+  assert(SDL_IsScreenSaverEnabled() == SDL_TRUE);
+  eos_owner.Rate(0);
+  eos_owner.Pause(true);
+  g_now_us += 30 * kSecond;
+  eos_owner.Step(*eos_session);
+  assert(eos_owner.error_.empty());
+  assert(SDL_IsScreenSaverEnabled() == SDL_TRUE);
+  assert(eos_owner.Close(eos_session));
+  eos_owner.ReleasePrearmedWindowOnTeardown();
+}
+
+void TestDeferredRateTransitionOnDrainedTailClearsAtEos() {
+  ResetAll();
+  Owner owner;
+  auto session = CreateLoadedSession(owner);
+  owner.Pause(false);
+  owner.Rate(1.0);
+  owner.Step(*session);
+  NativeSession::Callback(PF_EVENT_TYPE_FRAMEREADY, 300000000, nullptr,
+                          session.get());
+  session->frame_count.store(5);
+  owner.Step(*session);
+
+  owner.Eos(Stream::kAudio);
+  owner.Eos(Stream::kVideo);
+  owner.Step(*session);
+  assert(session->api->eos_calls == 1);
+
+  // Request a rate change that firmware rejects on the drained tail.
+  session->api->reject_rate = true;
+  owner.Rate(1.5);
+  g_now_us += 10000;
+  owner.Step(*session);
+  assert(session->rate_transition.waiting());
+  assert(owner.error_.empty());
+
+  // Native EOS arrives: rate_transition resets cleanly, no 5 s failure fires,
+  // and screensaver inhibition is released.
+  NativeSession::Callback(PF_EVENT_TYPE_STR_STATE_UPDATE__ENDOFSTREAM, 0,
+                          nullptr, session.get());
+  g_now_us += 10 * kSecond;
+  owner.Step(*session);
+  assert(!session->rate_transition.waiting());
+  assert(owner.state_.ended() && owner.error_.empty());
+  assert(WebosScreenSaverCanActivate(session.get()));
+
+  assert(owner.Close(session));
+  owner.ReleasePrearmedWindowOnTeardown();
+}
+
+void TestReplayAfterEosAndWebos4AcbPath() {
+  ResetAll();
+  g_sdl.force_foreign_missing = true;  // exercise webOS 4 ACB path too
+
+  Owner owner;
+  auto session = CreateLoadedSession(owner);
+  assert(ApplicationSdl::Get()->exported_video_clients() == 1);
+  assert(SDL_IsScreenSaverEnabled() == SDL_TRUE);
+
+  owner.Pause(false);
+  owner.Rate(1.0);
+  owner.Step(*session);
+  assert(SDL_IsScreenSaverEnabled() == SDL_FALSE);
+  assert(g_acb.current_play_state == PLAYSTATE_PLAYING);
+  assert(!WebosScreenSaverCanActivate(session.get()));
+
+  // Finish video -> EOS on "Up next" screen.
+  owner.Eos(Stream::kAudio);
+  owner.Eos(Stream::kVideo);
+  owner.Step(*session);
+  NativeSession::Callback(PF_EVENT_TYPE_STR_STATE_UPDATE__ENDOFSTREAM, 0,
+                          nullptr, session.get());
+  owner.Step(*session);
+  owner.Rate(0);
+  owner.Pause(true);
+  owner.Step(*session);
+  assert(WebosScreenSaverCanActivate(session.get()));
+  assert(g_acb.current_play_state == PLAYSTATE_PAUSED);
+
+  // User presses Replay -> Seek(0) replaces session via pre-armed window.
+  assert(owner.Close(session));
+  assert(owner.window_prearmed_);
+  assert(ApplicationSdl::Get()->exported_video_clients() == 1);
+
+  auto replayed = CreateLoadedSession(owner, 0);
+  assert(!owner.window_prearmed_);
+  assert(ApplicationSdl::Get()->exported_video_clients() == 1);
+  owner.Rate(1.0);
+  owner.Pause(false);
+  g_now_us += kSecond;
+  owner.Step(*replayed);
+  assert(replayed->playing);
+  assert(!WebosScreenSaverCanActivate(replayed.get()));
+  assert(g_acb.current_play_state == PLAYSTATE_PLAYING);
+
+  // Teardown releases ACB client and enables screensaver.
+  assert(owner.Close(replayed));
+  owner.ReleasePrearmedWindowOnTeardown();
+  assert(ApplicationSdl::Get()->exported_video_clients() == 0);
+  assert(g_acb.current_play_state == PLAYSTATE_UNLOADED);
+  assert(SDL_IsScreenSaverEnabled() == SDL_TRUE);
+}
+
+int main() {
+  TestActivePauseResumeEosAutoplayOff();
+  TestEosWithoutClientPauseNeverReplaysOrStalls();
+  TestFirmwareRejectingPauseAtEosDoesNotFailCompletedPlayback();
+  TestDeferredRateTransitionOnDrainedTailClearsAtEos();
+  TestReplayAfterEosAndWebos4AcbPath();
+  std::puts("Starfish EOS and webOS screensaver state regressions passed");
+  return 0;
+}
+'''
+
+REPLACEMENTS = {
+    'SDL_ACQUIRE': sdl_method('bool ApplicationSdl::AcquireExportedVideoWindow()'),
+    'SDL_RELEASE': sdl_method('void ApplicationSdl::ReleaseExportedVideoWindow()'),
+    'SDL_SET_PAUSED': sdl_method('void ApplicationSdl::SetVideoPaused(bool paused)'),
+    'SDL_CREATE_ACB': sdl_method('bool ApplicationSdl::CreateAcbLocked()'),
+    'SDL_DESTROY_ACB': sdl_method('void ApplicationSdl::DestroyAcbLocked()'),
+    'SDL_APPLY_ACB_WINDOW': sdl_method('void ApplicationSdl::ApplyAcbWindowLocked()'),
+    'SDL_SET_MEDIA_ID': sdl_method('void ApplicationSdl::SetStarfishMediaId(const char* media_id)'),
+    'SDL_ON_STARFISH_EVENT': sdl_method('void ApplicationSdl::OnStarfishEvent(int type, const char* str_value)'),
+    'SDL_APPLY_ACB_PLAY_STATE': sdl_method('void ApplicationSdl::ApplyAcbPlayStateLocked()'),
+    'HDR_TRANSFER': av_method('bool IsHdrTransfer('),
+    'CODEC_NAME': av_method('const char* CodecName('),
+    'VIDEO_SUPPORTED': av_method('bool IsVideoConfigurationSupported('),
+    'SESSION': SESSION_BLOCK,
+    'AV_CLOSE': av_method('  bool Close(std::unique_ptr<NativeSession>& session)'),
+    'AV_SESSION_START': av_method('  SbTime SessionStart() const'),
+    'AV_PREARM': av_method('  bool PrearmVideoWindow()'),
+    'AV_ACQUIRE_SEEK': av_method('  bool AcquireSeekStart(uint64_t generation)'),
+    'AV_SYNC_FIRST': av_method('  void SyncRetargetedFirstPackets()'),
+    'AV_TRACE_RETARGET': av_method('  void TraceRetarget(uint64_t generation, bool snapped)'),
+    'AV_START': av_method('  std::unique_ptr<NativeSession> Start('),
+    'AV_FEED': av_method('  void Feed(NativeSession& session, Stream stream)'),
+    'AV_SNAPSHOT': av_method('  void RateSnapshot(NativeSession& session, const char* reason)'),
+    'AV_UPDATE_RATE': av_method('  bool UpdatePlaybackRate('),
+    'AV_STEP': av_method('  void Step(NativeSession& session)'),
+    'AV_EOS': av_method('  void Eos(Stream stream)'),
+    'AV_SEEK': av_method('  void Seek(SbTime target)'),
+    'AV_PAUSE': av_method('  void Pause(bool paused)'),
+    'AV_RATE': av_method('  void Rate(double rate)'),
+    'AV_TIME': av_method('  SbTime Time('),
+    'AV_BOUNDS': av_method('  void Bounds('),
+    'AV_TAKE_RELOAD': av_method('  std::unique_ptr<RateReload> TakeRateReload('),
+}
+
+code = FIXTURE.replace('POSITION_SLACK_US', SLACK_MATCH.group(1))
+for marker, body in REPLACEMENTS.items():
+    pattern = rf'(?m)^([ \t]*){re.escape(marker)}$'
+    assert re.search(pattern, code), f'Missing placeholder {marker}'
+    code = re.sub(pattern, lambda m, b=body: b, code, count=1)
+
+with tempfile.TemporaryDirectory(prefix='ytaf-eos-screensaver-') as temp_dir:
+    temp_path = Path(temp_dir)
+    source_file = temp_path / 'test_eos_screensaver.cc'
+    binary_file = temp_path / 'test_eos_screensaver'
+    source_file.write_text(code)
+    subprocess.run(
+        [
+            os.environ.get('CXX', 'c++'),
+            '-std=c++14',
+            '-Wall',
+            '-Wextra',
+            '-Werror',
+            '-pthread',
+            '-fsanitize=undefined',
+            '-fno-sanitize-recover=all',
+            '-I' + str(REPO_ROOT / 'cobalt-platform/webos/arm'),
+            str(source_file),
+            '-o',
+            str(binary_file),
+        ],
+        check=True,
+    )
+    subprocess.run([str(binary_file)], check=True)
