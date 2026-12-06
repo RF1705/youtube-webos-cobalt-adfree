@@ -4,6 +4,7 @@ static_library("starboard_platform") {
   sources = [
     "application_sdl.cc",
     "application_sdl.h",
+    "get_home_directory.cc",
     "launch_parameters.cc",
     "launch_parameters.h",
     "main.cc",

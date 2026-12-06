@@ -40,6 +40,7 @@ common_flags=(
 
 for source in \
   application_sdl.cc \
+  get_home_directory.cc \
   main.cc \
   player_set_bounds.cc \
   system_raise_platform_error.cc \

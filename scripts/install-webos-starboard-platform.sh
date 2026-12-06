@@ -203,6 +203,13 @@ if ! grep -q 'webOS retries connection errors asynchronously' \
   git -C "$cobalt_root" apply "$platform_error_patch"
 fi
 
+storage_home_patch="$repo_root/cobalt-platform/cobalt-23.lts.6-webos-storage-home.patch"
+if ! grep -q 'webOS supplies a storage home' \
+  "$cobalt_root/starboard/linux/shared/BUILD.gn"; then
+  git -C "$cobalt_root" apply --check "$storage_home_patch"
+  git -C "$cobalt_root" apply "$storage_home_patch"
+fi
+
 webos4_av1_gate_patch="$repo_root/cobalt-platform/cobalt-23.lts.6-webos4-av1-gate.patch"
 if ! grep -q 'WebOsMajorVersion' "$cobalt_root/starboard/linux/shared/media_is_video_supported.cc"; then
   git -C "$cobalt_root" apply --check "$webos4_av1_gate_patch"
