@@ -1,0 +1,99 @@
+/*
+ * Opt-in pure black (#000000) OLED menu theme.
+ *
+ * All rules are gated by html.ytaf-oled-black so default appearance is
+ * untouched when the setting is disabled. Selectors and values are kept
+ * strictly compatible with Cobalt 23.lts.6 (no CSS custom properties, no
+ * :is()/:where()/:has(), no backdrop-filter, and standard hex/rgba color
+ * syntax only).
+ *
+ * Every YouTube DOM selector is strictly scoped under non-playback page
+ * classes (body.WEB_PAGE_TYPE_BROWSE, body.WEB_PAGE_TYPE_SEARCH,
+ * body.WEB_PAGE_TYPE_SETTINGS, body.WEB_PAGE_TYPE_ACCOUNT_SELECTOR) so zero
+ * YouTube elements are painted during WEB_PAGE_TYPE_WATCH or
+ * WEB_PAGE_TYPE_SHORTS (protecting Cobalt's hardware video punch-through).
+ *
+ * Uses background-color (never background: shorthand) on YouTube surfaces
+ * so channel banner and hero background-image artwork is preserved.
+ */
+
+/* Non-playback YouTube TVHTML5 page roots and outer containers */
+html.ytaf-oled-black body.WEB_PAGE_TYPE_BROWSE,
+html.ytaf-oled-black body.WEB_PAGE_TYPE_SEARCH,
+html.ytaf-oled-black body.WEB_PAGE_TYPE_SETTINGS,
+html.ytaf-oled-black body.WEB_PAGE_TYPE_ACCOUNT_SELECTOR,
+html.ytaf-oled-black body.WEB_PAGE_TYPE_BROWSE #container,
+html.ytaf-oled-black body.WEB_PAGE_TYPE_SEARCH #container,
+html.ytaf-oled-black body.WEB_PAGE_TYPE_SETTINGS #container,
+html.ytaf-oled-black body.WEB_PAGE_TYPE_ACCOUNT_SELECTOR #container {
+  background-color: #000000 !important;
+}
+
+/* Browse, search, settings, and account-selection surfaces (preserve background-image for channel banners) */
+html.ytaf-oled-black body.WEB_PAGE_TYPE_BROWSE ytlr-surface-page,
+html.ytaf-oled-black body.WEB_PAGE_TYPE_SEARCH ytlr-surface-page,
+html.ytaf-oled-black body.WEB_PAGE_TYPE_SETTINGS ytlr-surface-page,
+html.ytaf-oled-black body.WEB_PAGE_TYPE_ACCOUNT_SELECTOR ytlr-surface-page,
+html.ytaf-oled-black body.WEB_PAGE_TYPE_BROWSE ytlr-browse-page,
+html.ytaf-oled-black body.WEB_PAGE_TYPE_SEARCH ytlr-search-page,
+html.ytaf-oled-black body.WEB_PAGE_TYPE_SEARCH ytlr-search-container,
+html.ytaf-oled-black body.WEB_PAGE_TYPE_SETTINGS ytlr-settings-page,
+html.ytaf-oled-black body.WEB_PAGE_TYPE_SETTINGS ytlr-settings-container,
+html.ytaf-oled-black body.WEB_PAGE_TYPE_SETTINGS ytlr-setting-category-collection-renderer,
+html.ytaf-oled-black body.WEB_PAGE_TYPE_ACCOUNT_SELECTOR ytlr-account-selector {
+  background-color: #000000 !important;
+}
+
+/*
+ * While an inline preview video plays on Browse/Search, clear sibling surface
+ * backgrounds stacked above Cobalt's hardware <video> punch-through plane so
+ * the preview video shows cleanly while body.WEB_PAGE_TYPE_* keeps #000000
+ * around the cards.
+ */
+html.ytaf-oled-black.ytaf-oled-preview-playing body.WEB_PAGE_TYPE_BROWSE #container,
+html.ytaf-oled-black.ytaf-oled-preview-playing body.WEB_PAGE_TYPE_SEARCH #container,
+html.ytaf-oled-black.ytaf-oled-preview-playing body.WEB_PAGE_TYPE_BROWSE ytlr-surface-page,
+html.ytaf-oled-black.ytaf-oled-preview-playing body.WEB_PAGE_TYPE_SEARCH ytlr-surface-page,
+html.ytaf-oled-black.ytaf-oled-preview-playing body.WEB_PAGE_TYPE_BROWSE ytlr-browse-page,
+html.ytaf-oled-black.ytaf-oled-preview-playing body.WEB_PAGE_TYPE_SEARCH ytlr-search-page,
+html.ytaf-oled-black.ytaf-oled-preview-playing body.WEB_PAGE_TYPE_SEARCH ytlr-search-container {
+  background-color: transparent !important;
+}
+
+/* Remove dark-gray sidebar edge gradient without clipping adjacent video cards */
+html.ytaf-oled-black body.WEB_PAGE_TYPE_BROWSE .ytLrGuideResponseGradient,
+html.ytaf-oled-black body.WEB_PAGE_TYPE_SEARCH .ytLrGuideResponseGradient,
+html.ytaf-oled-black body.WEB_PAGE_TYPE_SETTINGS .ytLrGuideResponseGradient {
+  background-color: transparent !important;
+  background-image: none !important;
+}
+
+/* App settings menu and toast notifications */
+html.ytaf-oled-black .ytaf-ui-container {
+  background-color: #000000 !important;
+  background-image: none !important;
+  border-color: rgba(255, 255, 255, 0.24) !important;
+  box-shadow: none !important;
+}
+
+html.ytaf-oled-black .ytaf-ui-container div.center {
+  background-color: #000000 !important;
+  background-image: none !important;
+  box-shadow: 0 12px 0 #000000 !important;
+}
+
+html.ytaf-oled-black .ytaf-ui-container .toggler-wrapper,
+html.ytaf-oled-black .ytaf-ui-container .choice-wrapper {
+  background-color: #000000 !important;
+}
+
+html.ytaf-oled-black .ytaf-ui-container .toggler-wrapper.ytaf-focused,
+html.ytaf-oled-black .ytaf-ui-container .choice-wrapper.ytaf-focused {
+  background-color: rgba(68, 204, 102, 0.16) !important;
+  border-color: rgba(68, 204, 102, 0.9) !important;
+}
+
+html.ytaf-oled-black .ytaf-notification-container .message {
+  background-color: #000000 !important;
+  box-shadow: none !important;
+}

@@ -16,7 +16,8 @@ const defaultConfig = {
   enableAutoLogin: true,
   enableReturnYouTubeDislike: true,
   enableShorts: true,
-  qualityPreference: 'auto'
+  qualityPreference: 'auto',
+  oledBlackTheme: false
 };
 
 let localConfig = window.__ytafConfigState;

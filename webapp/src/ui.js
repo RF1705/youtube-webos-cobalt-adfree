@@ -316,6 +316,14 @@ export function userScriptStartUI() {
   );
   uiContainer.appendChild(
     checkboxTools.add(
+      '__oled_black_theme',
+      text('oledBlackTheme'),
+      configRead('oledBlackTheme'),
+      callbackConfig('oledBlackTheme')
+    )
+  );
+  uiContainer.appendChild(
+    checkboxTools.add(
       '__sponsorblock',
       text('sponsorblock'),
       configRead('enableSponsorBlock'),

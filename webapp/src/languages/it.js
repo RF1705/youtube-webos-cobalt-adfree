@@ -11,6 +11,7 @@ export default {
     sponsorblock: 'Attiva SponsorBlock',
     ryd: 'Mostra numero di non mi piace',
     shorts: 'Blocca YouTube Shorts',
+    oledBlackTheme: 'Menu OLED nero puro',
     sponsor: 'Salta segmenti sponsor',
     intro: 'Salta intro',
     outro: 'Salta outro',
