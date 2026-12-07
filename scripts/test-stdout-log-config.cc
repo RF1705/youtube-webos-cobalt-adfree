@@ -5,6 +5,7 @@
 #include <unistd.h>
 
 #include <cassert>
+#include <cerrno>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -16,7 +17,9 @@ namespace {
 
 using starboard::shared::webos::ConfigureProcessLogStreams;
 using starboard::shared::webos::PersistentStdoutLogMarkerPath;
+using starboard::shared::webos::ProcessLogStreamResult;
 using starboard::shared::webos::ReadConfiguredStdoutLogEnabled;
+using starboard::shared::webos::TrimLogFileIfOversized;
 
 struct ScopedEnv {
   explicit ScopedEnv(const char* name) : name_(name) {
@@ -67,7 +70,9 @@ void RunRedirectionChild(const std::string& log_path,
     const bool capture = ReadConfiguredStdoutLogEnabled(
         volatile_marker.c_str(), persistent_marker.c_str(), &source);
     if (capture != expect_stdout_captured) _exit(10);
-    if (!ConfigureProcessLogStreams(log_path.c_str(), capture)) _exit(11);
+    const ProcessLogStreamResult res =
+        ConfigureProcessLogStreams(log_path.c_str(), capture);
+    if (!res.stdout_ok || !res.stderr_ok) _exit(11);
 
     if (!expect_stdout_captured) {
       struct stat null_stat{};
@@ -213,6 +218,195 @@ void TestStreamRedirection(const std::string& tmp_dir) {
   ::unlink(enabled_log.c_str());
 }
 
+void TestStreamRedirectionFailures(const std::string& tmp_dir) {
+  const std::string missing_log = tmp_dir + "/no-such-dir/cobalt.log";
+  const std::string valid_log = tmp_dir + "/stderr-only.log";
+  const std::string missing_null = tmp_dir + "/no-such-dir/null";
+
+  // Case A: empty log_path fails with EINVAL without touching streams.
+  {
+    const ProcessLogStreamResult res = ConfigureProcessLogStreams("", false);
+    assert(!res.stdout_ok && !res.stderr_ok);
+    assert(res.stdout_errno == EINVAL && res.stderr_errno == EINVAL);
+  }
+
+  // Case B: missing parent directory with capture_stdout=false ->
+  // stdout (/dev/null) succeeds, stderr fails with ENOENT.
+  std::fflush(stdout);
+  std::fflush(stderr);
+  pid_t pid = ::fork();
+  assert(pid >= 0);
+  if (pid == 0) {
+    const ProcessLogStreamResult res =
+        ConfigureProcessLogStreams(missing_log.c_str(), false);
+    if (!res.stdout_ok || res.stderr_ok) _exit(20);
+    if (res.stderr_errno != ENOENT) _exit(21);
+    _exit(0);
+  }
+  int status = 0;
+  assert(::waitpid(pid, &status, 0) == pid);
+  assert(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+
+  // Case C: missing parent directory with capture_stdout=true ->
+  // both stdout and stderr fail with ENOENT.
+  std::fflush(stdout);
+  std::fflush(stderr);
+  pid = ::fork();
+  assert(pid >= 0);
+  if (pid == 0) {
+    const ProcessLogStreamResult res =
+        ConfigureProcessLogStreams(missing_log.c_str(), true);
+    if (res.stdout_ok || res.stderr_ok) _exit(22);
+    if (res.stdout_errno != ENOENT || res.stderr_errno != ENOENT) _exit(23);
+    _exit(0);
+  }
+  assert(::waitpid(pid, &status, 0) == pid);
+  assert(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+
+  // Case D: stdout redirect fails while stderr succeeds -> reported cleanly,
+  // and warning can be logged on stderr.
+  std::fflush(stdout);
+  std::fflush(stderr);
+  pid = ::fork();
+  assert(pid >= 0);
+  if (pid == 0) {
+    const ProcessLogStreamResult res = ConfigureProcessLogStreams(
+        valid_log.c_str(), false, missing_null.c_str());
+    if (res.stdout_ok || !res.stderr_ok) _exit(24);
+    if (res.stdout_errno != ENOENT) _exit(25);
+    std::fprintf(stderr,
+                 "[YTAF log] warning: failed to redirect stdout (errno=%d)\n",
+                 res.stdout_errno);
+    std::fflush(stderr);
+    _exit(0);
+  }
+  assert(::waitpid(pid, &status, 0) == pid);
+  assert(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+  const std::string contents = ReadFile(valid_log);
+  assert(contents.find("failed to redirect stdout") != std::string::npos);
+  ::unlink(valid_log.c_str());
+}
+
+void RunRotationChild(const std::string& log_path, bool capture_stdout) {
+  std::fflush(stdout);
+  std::fflush(stderr);
+  const pid_t pid = ::fork();
+  assert(pid >= 0);
+  if (pid == 0) {
+    constexpr off_t kMaxBytes = 4096;
+    constexpr off_t kRetainedBytes = 2048;
+
+    const ProcessLogStreamResult res =
+        ConfigureProcessLogStreams(log_path.c_str(), capture_stdout);
+    if (!res.stdout_ok || !res.stderr_ok) _exit(30);
+
+    // Emit > kMaxBytes of distinguishable records.
+    for (int i = 0; i < 120; ++i) {
+      std::fprintf(stderr, "[YTAF rot] stderr-rec-%04d-padding-0123456789\n",
+                   i);
+      std::printf("stdout-rec-%04d-padding-0123456789\n", i);
+    }
+
+    if (capture_stdout) flockfile(stdout);
+    flockfile(stderr);
+    if (capture_stdout) std::fflush(stdout);
+    std::fflush(stderr);
+
+    struct stat st{};
+    if (::stat(log_path.c_str(), &st) != 0 || st.st_size < kMaxBytes) _exit(31);
+    if (!TrimLogFileIfOversized(log_path.c_str(), st.st_size, kMaxBytes,
+                                kRetainedBytes)) {
+      _exit(32);
+    }
+    if (::stat(log_path.c_str(), &st) != 0 || st.st_size != kRetainedBytes) {
+      _exit(33);
+    }
+
+    funlockfile(stderr);
+    if (capture_stdout) funlockfile(stdout);
+
+    // Subsequent writes must continue appending cleanly after truncation.
+    std::fprintf(stderr, "[YTAF rot] post-trim-stderr-sentinel\n");
+    std::printf("post-trim-stdout-sentinel\n");
+    if (capture_stdout) std::fflush(stdout);
+    std::fflush(stderr);
+    _exit(0);
+  }
+
+  int status = 0;
+  assert(::waitpid(pid, &status, 0) == pid);
+  assert(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+}
+
+void TestLogTrimmingAndRotation(const std::string& tmp_dir) {
+  // Default mode (stdout discarded): trim keeps newest stderr tail, discards
+  // stdout, and appends cleanly after trim.
+  const std::string default_log = tmp_dir + "/rotate-default.log";
+  RunRotationChild(default_log, false);
+  const std::string default_contents = ReadFile(default_log);
+  assert(default_contents.find("stderr-rec-0000") == std::string::npos);
+  assert(default_contents.find("stderr-rec-0119") != std::string::npos);
+  assert(default_contents.find("post-trim-stderr-sentinel") !=
+         std::string::npos);
+  assert(default_contents.find("stdout-rec-") == std::string::npos);
+  assert(default_contents.find("post-trim-stdout-sentinel") ==
+         std::string::npos);
+  ::unlink(default_log.c_str());
+
+  // Opt-in mode (stdout captured): trim keeps newest tail of combined log and
+  // appends both stdout and stderr cleanly after trim.
+  const std::string captured_log = tmp_dir + "/rotate-captured.log";
+  RunRotationChild(captured_log, true);
+  const std::string captured_contents = ReadFile(captured_log);
+  assert(captured_contents.find("stderr-rec-0000") == std::string::npos);
+  assert(captured_contents.find("stderr-rec-0119") != std::string::npos);
+  assert(captured_contents.find("stdout-rec-0119") != std::string::npos);
+  assert(captured_contents.find("post-trim-stderr-sentinel") !=
+         std::string::npos);
+  assert(captured_contents.find("post-trim-stdout-sentinel") !=
+         std::string::npos);
+  ::unlink(captured_log.c_str());
+}
+
+void TestBufferedStderrBehavior(const std::string& tmp_dir) {
+  const std::string buffered_log = tmp_dir + "/buffered-stderr.log";
+  std::fflush(stdout);
+  std::fflush(stderr);
+  const pid_t pid = ::fork();
+  assert(pid >= 0);
+  if (pid == 0) {
+    const ProcessLogStreamResult res =
+        ConfigureProcessLogStreams(buffered_log.c_str(), false);
+    if (!res.stdout_ok || !res.stderr_ok) _exit(40);
+
+    // Simulate non-fatal SbLog writes (no per-line fflush): small writes must
+    // remain buffered in the 256 KiB _IOFBF buffer.
+    std::fprintf(stderr, "buffered-sblog-info-line\n");
+    std::fprintf(stderr, "buffered-sblog-warning-line\n");
+    std::fprintf(stderr, "buffered-sblog-error-line\n");
+
+    struct stat before_flush{};
+    if (::stat(buffered_log.c_str(), &before_flush) != 0) _exit(41);
+    if (before_flush.st_size != 0) _exit(42);
+
+    // Simulate trimmer-thread flush, SbLogFlush(), or kSbLogPriorityFatal.
+    std::fflush(stderr);
+    struct stat after_flush{};
+    if (::stat(buffered_log.c_str(), &after_flush) != 0) _exit(43);
+    if (after_flush.st_size == 0) _exit(44);
+    _exit(0);
+  }
+
+  int status = 0;
+  assert(::waitpid(pid, &status, 0) == pid);
+  assert(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+  const std::string contents = ReadFile(buffered_log);
+  assert(contents.find("buffered-sblog-info-line") != std::string::npos);
+  assert(contents.find("buffered-sblog-warning-line") != std::string::npos);
+  assert(contents.find("buffered-sblog-error-line") != std::string::npos);
+  ::unlink(buffered_log.c_str());
+}
+
 }  // namespace
 
 int main() {
@@ -223,6 +417,9 @@ int main() {
 
   TestMarkerConfigAndPrecedence(tmp_dir);
   TestStreamRedirection(tmp_dir);
+  TestStreamRedirectionFailures(tmp_dir);
+  TestLogTrimmingAndRotation(tmp_dir);
+  TestBufferedStderrBehavior(tmp_dir);
 
   ::rmdir((tmp_dir + "/home/.cache").c_str());
   ::rmdir((tmp_dir + "/home").c_str());
