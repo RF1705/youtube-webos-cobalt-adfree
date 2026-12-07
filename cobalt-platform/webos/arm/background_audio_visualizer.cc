@@ -1,13 +1,15 @@
 #include "starboard/webos/arm/background_audio_visualizer.h"
 
 #include <GLES2/gl2.h>
-#include <opus/include/opus.h>
+#include "third_party/opus/include/opus.h"
 
 #include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <cmath>
+#include <utility>
 #include <deque>
 #include <mutex>
 #include <thread>
