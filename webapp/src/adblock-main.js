@@ -17,6 +17,7 @@ import { userScriptStartReturnYouTubeDislike } from './returnyoutubedislike.js';
 import { resetAutoLogin } from './auto-login.js';
 import { installQualityPreference } from './quality-preference.mjs';
 import { userScriptStartOledBlackTheme } from './oled-black-theme.js';
+import { userScriptStartEndscreenCards } from './endscreen-cards.js';
 
 console.info('[ytaf] adblock-main.js LOADED, all imports successful');
 
@@ -111,6 +112,7 @@ export async function startUserScript() {
     userScriptStartShortsBlockUI();
     userScriptStartSponsoredQrCodeUI();
     userScriptStartOledBlackTheme();
+    userScriptStartEndscreenCards();
     if (
       installQualityPreference(window, () =>
         configRead('qualityPreference')

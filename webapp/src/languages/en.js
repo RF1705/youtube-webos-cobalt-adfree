@@ -12,6 +12,7 @@ export default {
     ryd: 'Show dislike counts',
     shorts: 'Block YouTube Shorts',
     oledBlackTheme: 'Pure black OLED menus',
+    hideEndscreenCards: 'Hide endscreen cards',
     qualityPreference: 'Quality preference',
     qualityAuto: 'Auto',
     qualityMax: 'Highest available',
