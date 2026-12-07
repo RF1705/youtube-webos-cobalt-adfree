@@ -12,6 +12,7 @@ export default {
     ryd: 'Dislike-Zahlen anzeigen',
     shorts: 'YouTube Shorts blockieren',
     oledBlackTheme: 'Tiefschwarze OLED-Menüs',
+    hideEndscreenCards: 'Abspannkarten ausblenden',
     sponsor: 'Sponsor-Segmente überspringen',
     intro: 'Intro überspringen',
     outro: 'Outro überspringen',

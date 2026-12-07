@@ -12,6 +12,7 @@ export default {
     ryd: 'Mostra numero di non mi piace',
     shorts: 'Blocca YouTube Shorts',
     oledBlackTheme: 'Menu OLED nero puro',
+    hideEndscreenCards: 'Nascondi schede finali',
     sponsor: 'Salta segmenti sponsor',
     intro: 'Salta intro',
     outro: 'Salta outro',

@@ -1,0 +1,16 @@
+/*
+ * Opt-in live-toggle fallback for already-loaded videos on YouTube TVHTML5
+ * (Cobalt 23.lts.6). Primary removal happens at JSON.parse time in
+ * adblock-preload.js so Leanback never creates ghost focusable endscreen nodes.
+ *
+ * Cobalt 23.lts.6 safe: simple descendant selectors only; never touches video
+ * punch-through, captions, transport controls, progress bars, or post-video
+ * Up Next / autoplay overlays.
+ */
+html.ytaf-hide-endscreen-cards ytlr-endscreen-renderer,
+html.ytaf-hide-endscreen-cards ytlr-endscreen-element-renderer,
+html.ytaf-hide-endscreen-cards .ytp-ce-element {
+  display: none !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
+}

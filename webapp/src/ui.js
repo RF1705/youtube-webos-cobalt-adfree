@@ -324,6 +324,14 @@ export function userScriptStartUI() {
   );
   uiContainer.appendChild(
     checkboxTools.add(
+      '__hide_endscreen_cards',
+      text('hideEndscreenCards'),
+      configRead('hideEndscreenCards'),
+      callbackConfig('hideEndscreenCards')
+    )
+  );
+  uiContainer.appendChild(
+    checkboxTools.add(
       '__sponsorblock',
       text('sponsorblock'),
       configRead('enableSponsorBlock'),
