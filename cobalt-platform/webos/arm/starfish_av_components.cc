@@ -21,6 +21,7 @@
 #include "starboard/shared/starboard/player/job_queue.h"
 #include "starboard/shared/starboard/player/filter/video_frame_internal.h"
 #include "starboard/webos/arm/application_sdl.h"
+#include "starboard/webos/arm/background_audio_visualizer.h"
 #include "starboard/webos/arm/shared_av_experiment.h"
 #include "starboard/webos/arm/starfish_audio_timing.h"
 #include "starboard/webos/arm/starfish_av_session_state.h"
@@ -365,6 +366,7 @@ class Owner : public player::JobQueue::JobOwner {
         // The video budget covers one held GOP during a seek retarget; normal
         // playback keeps the much smaller CanAccept() thresholds.
         state_({256, 1024 * 1024}, {kStarfishSeekHoldPackets, 32 * 1024 * 1024}) {
+    BackgroundAudioSource(true);
     api_thread_ = std::thread([this] { Run(); });
     Schedule([this] { PollWorker(); }, kPoll);
   }
@@ -373,6 +375,7 @@ class Owner : public player::JobQueue::JobOwner {
     { Guard guard(mutex_); stopping_ = true; }
     wake_.notify_one();
     api_thread_.join();
+    BackgroundAudioSource(false);
     bool release_window;
     {
       Guard guard(mutex_);
@@ -545,6 +548,7 @@ class Owner : public player::JobQueue::JobOwner {
     TraceRate("seek generation=%llu target_us=%lld requested_rate=%.6g",
               static_cast<unsigned long long>(state_.generation()),
               static_cast<long long>(target), rate_);
+    BackgroundAudioReset();
     target_ = current_ = target;
     applied_rate_ = 1;
     input_wait_started_ = SbTimeGetMonotonicNow();
@@ -567,6 +571,7 @@ class Owner : public player::JobQueue::JobOwner {
     Guard guard(mutex_);
     if (paused_ != paused) ++request_revision_;
     paused_ = paused;
+    if (paused) BackgroundAudioClock(current_, false);
     wake_.notify_one();
   }
   void Rate(double rate) {
@@ -581,6 +586,7 @@ class Owner : public player::JobQueue::JobOwner {
                   static_cast<long long>(current_), RateReplayEnabled());
       }
       rate_ = rate;
+      if (rate == 0) BackgroundAudioClock(current_, false);
     }
     wake_.notify_one();
   }
@@ -841,6 +847,7 @@ class Owner : public player::JobQueue::JobOwner {
           return nullptr;
         }
       }
+      BackgroundAudioReset();
       current_ = target;
       applied_rate_ = 1;
       playing_ = have_frame_ = false;
@@ -1042,6 +1049,16 @@ class Owner : public player::JobQueue::JobOwner {
             history.Accept(ticket.packet, stream == Stream::kVideo &&
                            ticket.packet.buffer->video_sample_info().is_key_frame, current_);
           }
+        }
+        if (result == State::FeedResult::kAccepted && stream == Stream::kAudio &&
+            BackgroundAudioActive()) {
+          // Best-effort copy only after Starfish accepts the packet. Never
+          // decode on this thread, and never affect native Feed accounting.
+          BackgroundAudioPacket(audio_.is_opus,
+              audio_.is_opus ? audio_.opus.header[9] : audio_.aac.channels,
+              audio_.aac.asc.data(), audio_.aac.asc.size(),
+              ticket.packet.buffer->data(), ticket.packet.bytes,
+              ticket.packet.pts_us);
         }
         if (result == State::FeedResult::kError) FailLocked("shared Starfish Feed rejected");
         queued_packets = state_.queued_packets(stream);
@@ -1427,6 +1444,8 @@ class Owner : public player::JobQueue::JobOwner {
         }
         have_frame_ = true; frame_time_ = now;
       }
+      BackgroundAudioClock(current_, session.playing && !paused &&
+                           !state_.ended() && error_.empty());
       submit_eos = !session.replaying && state_.ReadyToSubmitEos();
     }
     if (submit_eos) {
