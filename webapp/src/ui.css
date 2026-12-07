@@ -31,6 +31,10 @@
 }
 
 .ytaf-ui-container div.center {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
   position: relative;
   z-index: 2;
   text-align: left;
@@ -48,11 +52,26 @@
 }
 
 .ytaf-ui-container div.center h1 {
+  flex: 1 1 auto;
+  min-width: 0;
   margin: 0;
   text-align: left;
   font-size: 1.04rem;
   font-weight: 700;
   line-height: 1.15;
+}
+
+.ytaf-ui-container .ytaf-ui-version {
+  flex-shrink: 0;
+  margin-left: auto;
+  font-size: 0.68rem;
+  font-weight: 500;
+  line-height: 1.15;
+  color: rgba(255, 255, 255, 0.58);
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  text-align: right;
+  user-select: none;
 }
 
 .ytaf-ui-container div.blockquote {
