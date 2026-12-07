@@ -105,6 +105,17 @@ function requestJSON(url, timeout, onSuccess, onFailure) {
     xhr.open('GET', url);
     xhr.timeout = timeout;
     xhr.send();
+
+    return {
+        abort() {
+            clearTimeout(watchdog);
+            try {
+                xhr.abort();
+            } catch (err) {
+                // Some Cobalt XHR implementations throw if aborting a blocked request.
+            }
+        }
+    };
 }
 
 function findDislikeButton() {
@@ -180,6 +191,7 @@ function setReturnYouTubeDislikeCssActive(active) {
 }
 
 class ReturnYouTubeDislike {
+    destroyed = false;
     videoID = null;
     dislikes = 'n/a';
     votesLoaded = false;
@@ -187,6 +199,7 @@ class ReturnYouTubeDislike {
     fetchError = '';
     lastStatus = 'n/a';
     lastBody = '';
+    votesRequest = null;
     dislikeButton = null;
     dislikeButtonObserver = null;
     domObserver = null;
@@ -194,6 +207,7 @@ class ReturnYouTubeDislike {
     retryTimers = [];
     refreshTimer = null;
     domRefreshTimer = null;
+    activateRefreshTimer = null;
     isUpdatingButton = false;
     optimisticDisliked = false;
     lastLocalToggleAt = 0;
@@ -202,6 +216,7 @@ class ReturnYouTubeDislike {
     labelTypography = null;
 
     init(videoID) {
+        this.destroyed = false;
         setReturnYouTubeDislikeCssActive(true);
         this.videoID = videoID;
         this.votesLoaded = false;
@@ -222,7 +237,16 @@ class ReturnYouTubeDislike {
     }
 
     fetchVotes() {
-        if (!this.videoID) return;
+        if (this.destroyed || !this.videoID) return;
+
+        if (this.votesRequest) {
+            try {
+                this.votesRequest.abort?.();
+            } catch (err) {
+                // Ignore abort errors on superseded requests.
+            }
+            this.votesRequest = null;
+        }
 
         this.votesLoaded = false;
         this.dislikes = 'n/a';
@@ -232,10 +256,12 @@ class ReturnYouTubeDislike {
         this.lastBody = '';
 
         const url = `${RYD_API}?videoId=${encodeURIComponent(this.videoID)}`;
-        requestJSON(
+        this.votesRequest = requestJSON(
             url,
             8000,
             (results, status = 200, body = '') => {
+                this.votesRequest = null;
+                if (this.destroyed) return;
                 this.votesLoaded = true;
                 this.fetchStatus = 'votes-loaded';
                 this.fetchError = '';
@@ -248,6 +274,8 @@ class ReturnYouTubeDislike {
                 this.scheduleRefresh(400);
             },
             (err, status = 'n/a', body = '') => {
+                this.votesRequest = null;
+                if (this.destroyed) return;
                 this.votesLoaded = true;
                 this.fetchStatus = 'fetch-error';
                 this.fetchError = err?.message || String(err);
@@ -260,9 +288,12 @@ class ReturnYouTubeDislike {
     }
 
     scheduleInitialRefreshes() {
+        if (this.destroyed) return;
         this.clearRetryTimers();
         BUTTON_RETRY_DELAYS.forEach((delay) => {
-            this.retryTimers.push(setTimeout(() => this.refresh(), delay));
+            this.retryTimers.push(setTimeout(() => {
+                if (!this.destroyed) this.refresh();
+            }, delay));
         });
     }
 
@@ -272,21 +303,24 @@ class ReturnYouTubeDislike {
     }
 
     scheduleRefresh(delay) {
+        if (this.destroyed) return;
         if (this.refreshTimer) clearTimeout(this.refreshTimer);
         this.refreshTimer = setTimeout(() => {
             this.refreshTimer = null;
+            if (this.destroyed) return;
             this.refresh();
         }, delay);
     }
 
     observePageChanges() {
-        if (this.domObserver || !document.body) return;
+        if (this.destroyed || this.domObserver || !document.body) return;
 
         this.domObserver = new MutationObserver(() => {
-            if (this.domRefreshTimer) return;
+            if (this.destroyed || this.domRefreshTimer) return;
 
             this.domRefreshTimer = setTimeout(() => {
                 this.domRefreshTimer = null;
+                if (this.destroyed) return;
                 this.refresh();
             }, 250);
         });
@@ -298,11 +332,13 @@ class ReturnYouTubeDislike {
     }
 
     refresh() {
+        if (this.destroyed) return;
         this.updateDislikeButton();
         this.updateDescriptionDislikes();
     }
 
     updateDislikeButton() {
+        if (this.destroyed) return;
         const button = this.dislikeButton && document.contains(this.dislikeButton)
             ? this.dislikeButton
             : findDislikeButton();
@@ -314,6 +350,7 @@ class ReturnYouTubeDislike {
     }
 
     bindDislikeButton(button) {
+        if (this.destroyed || !button) return;
         if (this.dislikeButton === button && this.dislikeButtonObserver) return;
 
         if (this.dislikeButtonObserver) {
@@ -322,7 +359,9 @@ class ReturnYouTubeDislike {
         }
 
         this.dislikeButton = button;
-        this.dislikeButtonObserver = new MutationObserver(() => this.applyDislikeCount());
+        this.dislikeButtonObserver = new MutationObserver(() => {
+            if (!this.destroyed) this.applyDislikeCount();
+        });
         this.dislikeButtonObserver.observe(button, {
             childList: true,
             characterData: true,
@@ -331,7 +370,7 @@ class ReturnYouTubeDislike {
     }
 
     applyDislikeCount() {
-        if (this.isUpdatingButton || !this.dislikeButton) return;
+        if (this.destroyed || this.isUpdatingButton || !this.dislikeButton) return;
 
         const label = findDislikeLabel(this.dislikeButton);
         if (!label) return;
@@ -371,6 +410,7 @@ class ReturnYouTubeDislike {
     }
 
     handleGlobalActivate(evt) {
+        if (this.destroyed) return;
         const menuOpen = document.querySelector('.ytaf-ui-container')?.style?.display !== 'none';
         const focusInsideMenu = menuOpen && (
             document.activeElement === document.querySelector('.ytaf-ui-container') ||
@@ -404,10 +444,18 @@ class ReturnYouTubeDislike {
         // The description panel is created after Enter/click. A delayed refresh is
         // cheaper than observing the whole document permanently.
         this.scheduleRefresh(250);
-        setTimeout(() => this.refresh(), 900);
+        if (this.activateRefreshTimer) {
+            clearTimeout(this.activateRefreshTimer);
+        }
+        this.activateRefreshTimer = setTimeout(() => {
+            this.activateRefreshTimer = null;
+            if (this.destroyed) return;
+            this.refresh();
+        }, 900);
     }
 
     handleDislikeToggle() {
+        if (this.destroyed) return;
         const now = Date.now();
         if (now - this.lastLocalToggleAt < 300) return;
         this.lastLocalToggleAt = now;
@@ -480,6 +528,7 @@ class ReturnYouTubeDislike {
     }
 
     updateDescriptionDislikes() {
+        if (this.destroyed) return;
         const dislikeCount = Number(this.dislikes);
         if (!Number.isFinite(dislikeCount)) {
             this.descriptionStatus = 'waiting-for-votes';
@@ -595,8 +644,18 @@ class ReturnYouTubeDislike {
     }
 
     destroy() {
+        this.destroyed = true;
         setReturnYouTubeDislikeCssActive(false);
         this.clearRetryTimers();
+
+        if (this.votesRequest) {
+            try {
+                this.votesRequest.abort?.();
+            } catch (err) {
+                // Some Cobalt XHR implementations throw if aborting a blocked request.
+            }
+            this.votesRequest = null;
+        }
 
         if (this.refreshTimer) {
             clearTimeout(this.refreshTimer);
@@ -606,6 +665,11 @@ class ReturnYouTubeDislike {
         if (this.domRefreshTimer) {
             clearTimeout(this.domRefreshTimer);
             this.domRefreshTimer = null;
+        }
+
+        if (this.activateRefreshTimer) {
+            clearTimeout(this.activateRefreshTimer);
+            this.activateRefreshTimer = null;
         }
 
         if (this.globalActivateHandler) {
