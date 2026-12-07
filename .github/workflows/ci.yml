@@ -108,6 +108,11 @@ jobs:
           ref: 716f4394641d53f0d79c9ddac3fa93b03a49f278
           path: workdir/fdk-aac-test
 
+      - name: Install native visualizer host dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libopus-dev libgles-dev
+
       - name: Test loader and actual AAC decoding
         run: |
           git -C workdir/cobalt-aac-test apply --check "$GITHUB_WORKSPACE/cobalt-platform/cobalt-23.lts.6-webos-bundled-aac.patch"
@@ -116,6 +121,11 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON -DBUILD_PROGRAMS=OFF
           cmake --build "$RUNNER_TEMP/fdk-aac-host" --parallel 4
           python3 scripts/test-fdk-aac-decoder.py workdir/cobalt-aac-test \
+            --library "$RUNNER_TEMP/fdk-aac-host/libfdk-aac.so"
+
+      - name: Test visualizer with real Opus and raw AAC decoding
+        run: |
+          python3 scripts/test-background-audio-decoders.py workdir/cobalt-aac-test \
             --library "$RUNNER_TEMP/fdk-aac-host/libfdk-aac.so"
 
       - name: Test AAC packaging and artifact retention
