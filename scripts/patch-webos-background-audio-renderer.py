@@ -31,13 +31,6 @@ patch("cobalt/renderer/backend/egl/graphics_context.cc", [
      '                                  surface->GetSize().height());\n'
      '#endif\n'
      '    EGL_CALL_SIMPLE(eglSwapBuffers(display_, surface->GetSurface()));'),
-    ('  } else {\n    surface->set_cleared_on_swap(false);\n  }\n}',
-     '  } else {\n    surface->set_cleared_on_swap(false);\n  }\n'
-     '#if defined(STARBOARD_WEBOS)\n'
-     '  // The overlay overwrote the app framebuffer. Do not reuse its pixels\n'
-     '  // for partial redraws, especially on the first frame after exit.\n'
-     '  // (The flag is set in the window swap branch below.)\n'
-     '#endif\n}'),
     ('      return;\n    }\n  }\n\n  surface->increment_swap_count();',
      '      return;\n    }\n'
      '#if defined(STARBOARD_WEBOS)\n'
