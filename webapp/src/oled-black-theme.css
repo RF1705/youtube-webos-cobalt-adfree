@@ -82,6 +82,10 @@ html.ytaf-oled-black .ytaf-ui-container div.center {
   box-shadow: 0 12px 0 #000000 !important;
 }
 
+html.ytaf-oled-black .ytaf-ui-container .ytaf-ui-version {
+  color: rgba(255, 255, 255, 0.62) !important;
+}
+
 html.ytaf-oled-black .ytaf-ui-container .toggler-wrapper,
 html.ytaf-oled-black .ytaf-ui-container .choice-wrapper {
   background-color: #000000 !important;

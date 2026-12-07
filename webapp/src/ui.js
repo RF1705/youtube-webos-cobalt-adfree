@@ -1,4 +1,4 @@
-/*global navigate*/
+/*global navigate, __YTAF_APP_VERSION__*/
 
 // import './spatial-navigation-polyfill.js';
 import './navigation-checkbox.js';
@@ -14,6 +14,7 @@ import {
   isSubtitleShortcut,
   toggleSubtitles
 } from './subtitle-shortcut.js';
+import { createSettingsHeader } from './ui-header.mjs';
 
 let lastTabIndex = 0;
 
@@ -246,11 +247,15 @@ export function userScriptStartUI() {
     };
   };
 
-  const divTitle = document.createElement('div');
-  divTitle.classList.add('center');
-  const title = document.createElement('h1');
-  title.textContent = text('title');
-  divTitle.appendChild(title);
+  const appVersion =
+    typeof __YTAF_APP_VERSION__ !== 'undefined' && __YTAF_APP_VERSION__
+      ? String(__YTAF_APP_VERSION__)
+      : '';
+  const divTitle = createSettingsHeader({
+    doc: document,
+    titleText: text('title'),
+    version: appVersion
+  });
   uiContainer.appendChild(divTitle);
 
   uiContainer.appendChild(

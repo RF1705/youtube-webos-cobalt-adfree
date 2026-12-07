@@ -17,9 +17,11 @@ function truthy(value) {
   return ['1', 'true', 'yes', 'on'].includes(String(value || '').toLowerCase());
 }
 
-module.exports = (env) => {
+module.exports = async (env = {}) => {
   cleanOutputDir();
   const enableDebugOverlay = truthy(process.env.YTAF_DEBUG || env.debug || env.ytafDebug);
+  const { resolveAppVersion } = await import('./src/app-version.mjs');
+  const appVersion = resolveAppVersion({ webappDir: __dirname });
 
   return [
     {
@@ -89,7 +91,8 @@ module.exports = (env) => {
       },
       plugins: [
         new webpack.DefinePlugin({
-          __YTAF_DEBUG__: JSON.stringify(enableDebugOverlay)
+          __YTAF_DEBUG__: JSON.stringify(enableDebugOverlay),
+          __YTAF_APP_VERSION__: JSON.stringify(appVersion)
         }),
         new MiniCssExtractPlugin({
           chunkFilename: '[id].css'
