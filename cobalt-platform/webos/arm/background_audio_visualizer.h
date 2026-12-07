@@ -26,6 +26,6 @@ void StopBackgroundAudioVisualizer();
 
 // Called only by the Cobalt rasterizer thread with its display context current.
 extern "C" bool SbWebOSBackgroundAudioNeedsFrame();
-extern "C" void SbWebOSDrawBackgroundAudio(int width, int height);
+extern "C" bool SbWebOSDrawBackgroundAudio(int width, int height);
 
 #endif
