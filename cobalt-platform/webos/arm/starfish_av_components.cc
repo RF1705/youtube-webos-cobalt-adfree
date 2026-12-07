@@ -269,6 +269,7 @@ struct NativeSession {
 
   using Replay = StarfishRateReplay<State::Packet>;
   Replay audio_history{1024, 1024 * 1024, false};
+  uint32_t visualizer_revision = 0;
   Replay video_history{2048, 16 * 1024 * 1024, true};
   std::deque<Replay::Entry> audio_replay, video_replay;
   bool replaying = false;
@@ -976,7 +977,27 @@ class Owner : public player::JobQueue::JobOwner {
     return session;
   }
 
+  void TapVisualizerAudio(const State::Packet& packet) {
+    BackgroundAudioPacket(audio_.is_opus,
+        audio_.is_opus ? audio_.opus.header[9] : audio_.aac.channels,
+        audio_.aac.asc.data(), audio_.aac.asc.size(),
+        packet.buffer->data(), packet.bytes, packet.pts_us);
+  }
+
   void Feed(NativeSession& session, Stream stream) {
+    if (stream == Stream::kAudio) {
+      const uint32_t revision = BackgroundAudioRevision();
+      if (revision && session.visualizer_revision != revision) {
+        Guard guard(mutex_);
+        if (state_.generation() != session.generation) return;
+        session.visualizer_revision = revision;
+        // Prime with already accepted compressed audio near presentation time.
+        // This is a bounded copy, without changing replay or native feed state.
+        session.audio_history.VisitAudio(current_, 512, [this, revision](const State::Packet& packet) {
+          if (BackgroundAudioRevision() == revision) TapVisualizerAudio(packet);
+        });
+      }
+    }
     for (unsigned i = 0; i < 8 && Current(session.generation); ++i) {
       State::FeedTicket ticket{};
       auto& replay = stream == Stream::kAudio ? session.audio_replay : session.video_replay;
@@ -1051,14 +1072,11 @@ class Owner : public player::JobQueue::JobOwner {
           }
         }
         if (result == State::FeedResult::kAccepted && stream == Stream::kAudio &&
-            BackgroundAudioActive()) {
+            BackgroundAudioActive() &&
+            BackgroundAudioRevision() == session.visualizer_revision) {
           // Best-effort copy only after Starfish accepts the packet. Never
           // decode on this thread, and never affect native Feed accounting.
-          BackgroundAudioPacket(audio_.is_opus,
-              audio_.is_opus ? audio_.opus.header[9] : audio_.aac.channels,
-              audio_.aac.asc.data(), audio_.aac.asc.size(),
-              ticket.packet.buffer->data(), ticket.packet.bytes,
-              ticket.packet.pts_us);
+          TapVisualizerAudio(ticket.packet);
         }
         if (result == State::FeedResult::kError) FailLocked("shared Starfish Feed rejected");
         queued_packets = state_.queued_packets(stream);
