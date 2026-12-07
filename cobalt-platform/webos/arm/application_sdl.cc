@@ -4,11 +4,14 @@
 #include <SDL2/SDL_webOS.h>
 #include <appswitching-control-block/AcbAPI.h>
 #include <dlfcn.h>
+#include <json-c/json.h>
+#include <luna-service2/lunaservice.h>
 #include <starfish-media-pipeline/StarfishMediaAPIs.h>
 
 #include <EGL/egl.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -21,6 +24,7 @@
 #include "starboard/webos/arm/sdl_key_input.h"
 #include "starboard/webos/arm/sdl_wheel_input.h"
 #include "starboard/webos/arm/launch_parameters.h"
+#include "starboard/webos/arm/lg_native_bus.h"
 #include "starboard/webos/arm/system_platform_error.h"
 #include "starboard/webos/arm/window_internal.h"
 
@@ -28,6 +32,155 @@ namespace starboard {
 namespace shared {
 namespace webos {
 namespace {
+
+// Issue #143: native panel power, with input owned by the SDL event thread.
+// Luna callbacks run on libhelpers' dispatch thread; only the observed state
+// crosses threads. In particular, a dispatched request is not a power state.
+constexpr char kScreenOffUri[] =
+    "luna://com.webos.service.tvpower/power/turnOffScreen";
+constexpr char kScreenOnUri[] =
+    "luna://com.webos.service.tvpower/power/turnOnScreen";
+constexpr char kPowerStateUri[] =
+    "luna://com.webos.service.tvpower/power/getPowerState";
+constexpr Uint32 kBlueLongPressMs = 700;
+constexpr Uint32 kScreenOffDelayMs = 150;
+enum class PanelState { kUnknown, kActive, kOff };
+std::atomic<PanelState> background_panel{PanelState::kUnknown};
+LSMessageToken background_subscription = LSMESSAGE_TOKEN_INVALID;
+bool background_blue_held = false;
+bool background_blue_was_off = false;
+Uint32 background_blue_down = 0;
+bool background_off_pending = false;
+Uint32 background_off_due = 0;
+
+bool ScreenPowerReply(LSHandle*, LSMessage* message, void*) {
+  const char* payload = LSMessageGetPayload(message);
+  SB_LOG(INFO) << "[background-audio] tvpower reply: "
+               << (payload ? payload : "(empty)");
+  // The subscription is authoritative. Never overwrite a newer wake event
+  // with an older one-shot command response.
+  return true;
+}
+
+bool PowerStateReply(LSHandle*, LSMessage* message, void*) {
+  const char* payload = LSMessageGetPayload(message);
+  json_object* object = payload ? json_tokener_parse(payload) : nullptr;
+  PanelState state = PanelState::kUnknown;
+  json_object* result = nullptr;
+  json_object* value = nullptr;
+  if (object && json_object_object_get_ex(object, "returnValue", &result) &&
+      json_object_get_boolean(result) &&
+      json_object_object_get_ex(object, "state", &value) &&
+      json_object_is_type(value, json_type_string)) {
+    const char* name = json_object_get_string(value);
+    if (std::strcmp(name, "Screen Off") == 0) {
+      state = PanelState::kOff;
+    } else if (std::strcmp(name, "Active") == 0 ||
+               std::strcmp(name, "Screen Saver") == 0) {
+      state = PanelState::kActive;
+    }
+  }
+  if (object) json_object_put(object);
+  background_panel.store(state);
+  SB_LOG(INFO) << "[background-audio] tvpower state: "
+               << (payload ? payload : "(empty)");
+  return true;
+}
+
+void SubscribeScreenPower() {
+  if (background_subscription != LSMESSAGE_TOKEN_INVALID) return;
+  LSHandle* bus = LgNativeAppBus();
+  if (!bus) return;
+  LSError error;
+  LSErrorInit(&error);
+  if (!LSCall(bus, kPowerStateUri, "{\"subscribe\":true}", PowerStateReply,
+              nullptr, &background_subscription, &error)) {
+    background_subscription = LSMESSAGE_TOKEN_INVALID;
+    SB_LOG(WARNING) << "[background-audio] state subscription failed: "
+                    << (error.message ? error.message : "unknown error");
+  }
+  LSErrorFree(&error);
+}
+
+void RequestScreenPower(bool turn_off) {
+  LSHandle* bus = LgNativeAppBus();
+  if (!bus) {
+    SB_LOG(WARNING) << "[background-audio] no app Luna bus available";
+    return;
+  }
+  LSError error;
+  LSErrorInit(&error);
+  LSMessageToken token = LSMESSAGE_TOKEN_INVALID;
+  if (!LSCallOneReply(bus, turn_off ? kScreenOffUri : kScreenOnUri, "{}",
+                      ScreenPowerReply, nullptr, &token, &error)) {
+    SB_LOG(WARNING) << "[background-audio] tvpower call failed: "
+                    << (error.message ? error.message : "unknown error");
+  } else {
+    SB_LOG(INFO) << "[background-audio] tvpower request sent: "
+                 << (turn_off ? "off" : "on");
+  }
+  LSErrorFree(&error);
+}
+
+void CancelBackgroundGesture() {
+  background_blue_held = false;
+  background_off_pending = false;
+}
+
+void ShutdownBackgroundAudio() {
+  CancelBackgroundGesture();
+  if (background_panel.exchange(PanelState::kUnknown) == PanelState::kOff)
+    RequestScreenPower(false);
+  if (background_subscription != LSMESSAGE_TOKEN_INVALID) {
+    LSHandle* bus = LgNativeAppBus();
+    if (bus) {
+      LSError error;
+      LSErrorInit(&error);
+      LSCallCancel(bus, background_subscription, &error);
+      LSErrorFree(&error);
+    }
+    background_subscription = LSMESSAGE_TOKEN_INVALID;
+  }
+}
+
+void ProcessBackgroundDeadline() {
+  if (background_off_pending &&
+      SDL_TICKS_PASSED(SDL_GetTicks(), background_off_due)) {
+    background_off_pending = false;
+    RequestScreenPower(true);
+  }
+}
+
+bool HandleBackgroundBlue(const SDL_KeyboardEvent& key) {
+  if (SdlKeyToSbKey(key.keysym) != kSbKeyBlue) return false;
+  if (key.type == SDL_KEYDOWN) {
+    if (!key.repeat && !background_blue_held) {
+      SubscribeScreenPower();
+      background_off_pending = false;
+      background_blue_held = true;
+      background_blue_down = SDL_GetTicks();
+      background_blue_was_off = background_panel.load() == PanelState::kOff;
+    }
+    return true;
+  }
+  if (!background_blue_held) return true;
+  background_blue_held = false;
+  const Uint32 elapsed = SDL_GetTicks() - background_blue_down;
+  if (background_blue_was_off ||
+      background_panel.load() == PanelState::kOff) {
+    // webOS normally wakes on input itself. Only ask if still observed off.
+    if (background_panel.load() == PanelState::kOff) RequestScreenPower(false);
+  } else if (elapsed >= kBlueLongPressMs) {
+    // Starfish's shared A/V backend feeds compressed AAC/Opus to hardware.
+    // No PCM is available here. Do not reroute audio or fake a spectrum.
+    SB_LOG(INFO) << "[background-audio] long press: visualizer PCM source unavailable";
+  } else {
+    // Let webOS finish processing the key release before turning the panel off.
+    background_off_due = SDL_GetTicks() + kScreenOffDelayMs;
+    background_off_pending = true;
+  }
+  return true;
+}
 
 unsigned int SdlModifiersToSbModifiers(SDL_Keymod modifiers) {
   unsigned int result = kSbKeyModifiersNone;
@@ -148,6 +301,7 @@ void ApplicationSdl::Initialize() {
 }
 
 void ApplicationSdl::Teardown() {
+  ShutdownBackgroundAudio();
   ShutdownPlatformErrorRetry();
   if (SbWindowIsValid(window_)) {
     DestroyWindow(window_);
@@ -557,6 +711,7 @@ bool ApplicationSdl::MayHaveSystemEvents() {
 
 ApplicationSdl::Event* ApplicationSdl::WaitForSystemEventWithTimeout(
     SbTime time) {
+  ProcessBackgroundDeadline();
   SDL_Event event;
   int timeout_ms = 0;
   if (time > 0) {
@@ -564,7 +719,14 @@ ApplicationSdl::Event* ApplicationSdl::WaitForSystemEventWithTimeout(
                                 kSbTimeMillisecond;
     timeout_ms = static_cast<int>(std::min<SbTime>(milliseconds, 1000));
   }
+  if (background_off_pending) {
+    const Uint32 now = SDL_GetTicks();
+    const int remaining = SDL_TICKS_PASSED(now, background_off_due)
+                              ? 0 : static_cast<int>(background_off_due - now);
+    timeout_ms = std::min(timeout_ms, remaining);
+  }
   if (!SDL_WaitEventTimeout(&event, timeout_ms)) {
+    ProcessBackgroundDeadline();
     return nullptr;
   }
   return TranslateEvent(event);
@@ -599,6 +761,7 @@ ApplicationSdl::Event* ApplicationSdl::TranslateEvent(const SDL_Event& event) {
     return nullptr;
   }
   if (event.type == SDL_APP_WILLENTERBACKGROUND) {
+    CancelBackgroundGesture();
     Blur(nullptr, nullptr);
     return nullptr;
   }
@@ -620,6 +783,10 @@ ApplicationSdl::Event* ApplicationSdl::TranslateEvent(const SDL_Event& event) {
   }
 
   if (event.type == SDL_KEYDOWN || event.type == SDL_KEYUP) {
+    if (HandleBackgroundBlue(event.key)) return nullptr;
+    if (event.type == SDL_KEYDOWN) CancelBackgroundGesture();
+    // Native webOS wakes the panel for non-volume/power input. Always forward
+    // delivered keys instead of consuming one on the basis of a stale flag.
     SbInputData* data = new SbInputData();
     std::memset(data, 0, sizeof(*data));
     data->window = window_;
@@ -639,6 +806,9 @@ ApplicationSdl::Event* ApplicationSdl::TranslateEvent(const SDL_Event& event) {
 
   if (event.type == SDL_MOUSEMOTION || event.type == SDL_MOUSEBUTTONDOWN ||
       event.type == SDL_MOUSEBUTTONUP || event.type == SDL_MOUSEWHEEL) {
+    if (event.type == SDL_MOUSEBUTTONDOWN || event.type == SDL_MOUSEWHEEL ||
+        (event.type == SDL_MOUSEMOTION && (event.motion.xrel || event.motion.yrel)))
+      CancelBackgroundGesture();
     SbInputData* data = new SbInputData();
     std::memset(data, 0, sizeof(*data));
     data->window = window_;
