@@ -17,6 +17,7 @@ void BackgroundAudioPacket(bool opus, unsigned channels,
                            const uint8_t* config, size_t config_size,
                            const uint8_t* data, size_t size, int64_t pts_us);
 bool BackgroundAudioActive();
+uint32_t BackgroundAudioRevision();
 bool ToggleBackgroundAudioVisualizer();
 void StopBackgroundAudioVisualizer();
 
