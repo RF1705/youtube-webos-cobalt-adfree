@@ -8,7 +8,8 @@ export default {
     filler: 'Saltar relleno/desvíos', hook: 'Saltar gancho/saludo',
     subtitleOn: 'Subtítulos: ACTIVADOS', subtitleOff: 'Subtítulos: DESACTIVADOS',
     subtitleUnavailable: 'Subtítulos no disponibles',
-    openHint: 'Pulsa [VERDE] para los extras de YouTube'
+    openHint: 'Pulsa [VERDE] para los extras de YouTube',
+    playbackSpeed: 'Velocidad de reproducción: {rate}x'
   },
   sponsorBlock: {
     sponsor: 'patrocinador', intro: 'introducción', outro: 'final', interaction: 'interacción',

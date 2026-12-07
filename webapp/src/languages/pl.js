@@ -8,7 +8,8 @@ export default {
     filler: 'Pomiń wypełniacze/dygresje', hook: 'Pomiń wstęp/powitanie',
     subtitleOn: 'Napisy: WŁĄCZONE', subtitleOff: 'Napisy: WYŁĄCZONE',
     subtitleUnavailable: 'Napisy niedostępne',
-    openHint: 'Naciśnij [ZIELONY], aby otworzyć dodatki YouTube'
+    openHint: 'Naciśnij [ZIELONY], aby otworzyć dodatki YouTube',
+    playbackSpeed: 'Prędkość odtwarzania: {rate}x'
   },
   sponsorBlock: {
     sponsor: 'sponsor', intro: 'intro', outro: 'zakończenie', interaction: 'interakcja',

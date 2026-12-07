@@ -24,7 +24,8 @@ export default {
     subtitleOn: 'Sottotitoli: ATTIVI',
     subtitleOff: 'Sottotitoli: DISATTIVI',
     subtitleUnavailable: 'Sottotitoli non disponibili',
-    openHint: 'Premi [VERDE] per gli extra di YouTube'
+    openHint: 'Premi [VERDE] per gli extra di YouTube',
+    playbackSpeed: 'Velocità di riproduzione: {rate}x'
   },
   sponsorBlock: {
     sponsor: 'sponsor',
