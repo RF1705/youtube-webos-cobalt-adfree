@@ -27,7 +27,8 @@ export default {
     subtitleOn: 'Subtitles: ON',
     subtitleOff: 'Subtitles: OFF',
     subtitleUnavailable: 'Subtitles unavailable',
-    openHint: 'Press [GREEN] for YouTube extras'
+    openHint: 'Press [GREEN] for YouTube extras',
+    playbackSpeed: 'Playback speed: {rate}x'
   },
   sponsorBlock: {
     sponsor: 'sponsor',

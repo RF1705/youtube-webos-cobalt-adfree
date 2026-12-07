@@ -123,7 +123,11 @@ export function userScriptStartUI() {
     if (nextRate === currentRate) return true;
 
     video.playbackRate = nextRate;
-    showNotification(`Playback speed: ${nextRate}x`, 1800, 'green');
+    showNotification(
+      text('playbackSpeed').replace('{rate}', String(nextRate)),
+      1800,
+      'green'
+    );
     return true;
   }
 

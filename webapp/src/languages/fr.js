@@ -9,7 +9,8 @@ export default {
     filler: 'Ignorer les digressions', hook: 'Ignorer l’accroche/la salutation',
     subtitleOn: 'Sous-titres : ACTIVÉS', subtitleOff: 'Sous-titres : DÉSACTIVÉS',
     subtitleUnavailable: 'Sous-titres indisponibles',
-    openHint: 'Appuyez sur [VERT] pour les extras YouTube'
+    openHint: 'Appuyez sur [VERT] pour les extras YouTube',
+    playbackSpeed: 'Vitesse de lecture : {rate}x'
   },
   sponsorBlock: {
     sponsor: 'sponsor', intro: 'introduction', outro: 'conclusion', interaction: 'interaction',
