@@ -21,36 +21,38 @@ playback changes. No change to audio/video playback or app permissions.
   after native wake may be ambiguous when notifications are unavailable;
   test on each device. Native tvpower permissions remain device-dependent.
 
-## Long press / visualizer
+## Long press / visualizer (experimental)
 
-The gesture dispatcher distinguishes a hold of at least 700 ms on release
-from a short press. It logs the visualizer request, but does **not** currently
-show a visualization or switch playback mode.
+Hold Blue for at least 700 ms and release to toggle the visualizer. Short
+Blue still requests native Screen Off after its delay. Other navigation
+or pointer input exits the visualizer; volume/power keys do not explicitly
+exit it. Backgrounding or ending the shared player releases analysis state.
+The decoder runs independently of the Starfish pipeline and never outputs
+sound or changes playback rate, routing, codec selection or timestamps.
 
-The shared Starfish A/V implementation receives compressed AAC or Opus
-packets, not decoded PCM. Do not route an active HTMLMediaElement through
-Web Audio just to test visualization: it may mute hardware playback and
-LG's browser does not support createMediaElementSource. A fake animation,
-microphone capture or global audio capture is not a substitute for an
-app-local spectrum.
-
-The isolated BackgroundAudioSpectrum implementation now analyzes 2048
-real mono PCM samples using a Hann-windowed FFT, producing 24 logarithmic
-frequency bands with normalized dBFS levels. Host tests cover silence,
-known low/high tones, amplitude and invalid input. It is not yet attached
-to the player or renderer.
-
-Remaining integration experiment:
-1. Reuse an existing software decoder on a bounded, best-effort copy of
-   this app's unencrypted audio packets (AAC/Opus), separate from playback.
-   Verify codec support, seek/reset handling and CPU cost. Do not change
-   Starfish timestamps, feeding, routing or decode mode.
-2. Pass decoded PCM to BackgroundAudioSpectrum and publish low-rate spectrum
-   snapshots. Align with playback time and stop on pause/seek/exit.
-3. Render a dim moving spectrum; explicitly handle the native exported
-   video plane, which can remain visible under an HTML overlay. Restore
-   video geometry and input on exit, and disable cleanly on unsupported
-   paths. Validate on real hardware before enabling this mode.
+- Existing Cobalt libopus decodes mono/stereo mapping-family-0 Opus.
+- The already bundled FDK-AAC loader decodes raw AAC-LC access units using
+  the two-byte AudioSpecificConfig. No new runtime libraries are packaged.
+- Only accepted, unencrypted audio packets from the shared Starfish A/V
+  path are copied. The queue is capped at 512 packets / 2 MiB; lock
+  contention or overflow drops analysis packets, not playback packets.
+  On activation a bounded, non-mutating visit of the existing replay history
+  primes the queue. The analysis thread sleeps while disabled and releases
+  its decoder on reset/deactivation.
+- Decode against the native media clock (80 ms lead, discard packets more
+  than 250 ms late). Paused/stale output is silent, and seeks/reloads reset
+  analysis. Clock alignment is approximate, not sample-accurate.
+- 2048-sample mono PCM, Hann-windowed FFT, 24 logarithmic bands, dBFS.
+- Render a black opaque background and dim moving bars immediately before
+  Cobalt's existing display EGL swap. Force a refresh approximately every
+  40 ms (25 fps target), plus a final UI redraw on exit. Restore GL state
+  and mark the overwritten framebuffer invalid for partial redraw.
+- The native video plane is deliberately left alone: opaque alpha should
+  cover a normal punch-out plane below the UI, but this depends on LG's
+  compositor and must be confirmed on each supported hardware generation.
+- Legacy/DRM/non-shared media paths do not provide this tap and long press
+  is unavailable there. No fake spectrum, microphone, system audio capture,
+  second audio output, or privilege escalation is used.
 
 ## Hardware test matrix
 
@@ -63,8 +65,13 @@ Remaining integration experiment:
   no stale wake request produces -102.
 - Test Blue while off, rapid repeats, a canceled gesture, missing keyup,
   focus changes, app exit, playback transitions and a rejected subscription.
-- Hold Blue for >=700 ms and release: no short-press screen-off request;
-  log the long-press action. No visualizer is displayed yet.
+- Hold Blue for >=700 ms and release during eligible Opus or AAC playback:
+  spectrum appears, audio stays uninterrupted, no short-press screen-off
+  request, video plane is fully covered. Check pause/resume, seeking, rate
+  changes, another long press, navigation, volume, pointer movement, and
+  whether the original UI and native video restore immediately.
+- Repeat on the legacy backend: long press must be a no-op, not mute or
+  obscure playback. Measure CPU load and check A/V stability on older TVs.
 - Capture logs tagged [background-audio] and note webOS version/model,
   rooted status, and whether getPowerState subscription actually delivers
   both Screen Off and Active.
@@ -80,5 +87,8 @@ c++ -std=c++14 -Wall -Wextra -Werror -I cobalt-platform/webos/arm \
 /tmp/background-audio-test
 ```
 
-This tests timing, repeat filtering, wake state, cancellation and tick wrap;
-it is not an SDL/Luna integration or hardware test.
+This tests timing, repeat filtering, wake state, cancellation and tick wrap.
+The spectrum unit test and test-background-audio-decoders.py additionally
+exercise the actual analysis worker using real Opus and raw AAC packets.
+CI builds FDK-AAC from the pinned source for the latter. These host tests
+are not a Cobalt ARM cross-build or an SDL/Luna/GL/compositor hardware test.
