@@ -5,6 +5,10 @@ import test from 'node:test';
 import * as filters from '../src/shorts-response-filter.mjs';
 import * as adFilters from '../src/ad-response-filter.mjs';
 import { stripSponsoredQrCodePopups } from '../src/sponsored-qr-code-block.mjs';
+import {
+  HIDE_ENDSCREEN_CARDS_CONFIG_KEY,
+  stripEndscreenCards
+} from '../src/endscreen-cards-block.mjs';
 
 const source = readFileSync(new URL('../src/adblock-preload.js', import.meta.url), 'utf8');
 const normal = { tileRenderer: { onSelectCommand: { watchEndpoint: { videoId: 'normal' } } } };
@@ -17,6 +21,8 @@ function parser(enabled = false, downstream = false) {
     ...filters,
     ...adFilters,
     stripSponsoredQrCodePopups,
+    HIDE_ENDSCREEN_CARDS_CONFIG_KEY,
+    stripEndscreenCards,
     configRead: (key) => key === 'enableShorts' ? enabled : key === 'enableAdBlock',
     document: { querySelector: () => null },
     window: {},
