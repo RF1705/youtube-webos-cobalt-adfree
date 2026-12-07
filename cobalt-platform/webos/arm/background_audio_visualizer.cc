@@ -332,8 +332,8 @@ bool NeedsFrame() {
   return false;
 }
 
-void Draw(int width, int height) {
-  if (!active.load() || width <= 0 || height <= 0) return;
+bool Draw(int width, int height) {
+  if (!active.load() || width <= 0 || height <= 0) return false;
   const auto levels = GetAnalysis().Snapshot();
   // Draw on the default display framebuffer immediately before EGL swap.
   // Opaque alpha covers the transparent native punch-out region on TVs
@@ -376,6 +376,7 @@ void Draw(int width, int height) {
   if (!scissor_enabled) glDisable(GL_SCISSOR_TEST);
   glColorMask(mask[0], mask[1], mask[2], mask[3]);
   glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(framebuffer));
+  return true;
 }
 
 }  // namespace webos
@@ -385,6 +386,6 @@ void Draw(int width, int height) {
 extern "C" bool SbWebOSBackgroundAudioNeedsFrame() {
   return starboard::shared::webos::NeedsFrame();
 }
-extern "C" void SbWebOSDrawBackgroundAudio(int width, int height) {
-  starboard::shared::webos::Draw(width, height);
+extern "C" bool SbWebOSDrawBackgroundAudio(int width, int height) {
+  return starboard::shared::webos::Draw(width, height);
 }
