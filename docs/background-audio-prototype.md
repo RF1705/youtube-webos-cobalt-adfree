@@ -34,12 +34,18 @@ LG's browser does not support createMediaElementSource. A fake animation,
 microphone capture or global audio capture is not a substitute for an
 app-local spectrum.
 
-Proposed next experiment:
+The isolated BackgroundAudioSpectrum implementation now analyzes 2048
+real mono PCM samples using a Hann-windowed FFT, producing 24 logarithmic
+frequency bands with normalized dBFS levels. Host tests cover silence,
+known low/high tones, amplitude and invalid input. It is not yet attached
+to the player or renderer.
+
+Remaining integration experiment:
 1. Reuse an existing software decoder on a bounded, best-effort copy of
    this app's unencrypted audio packets (AAC/Opus), separate from playback.
    Verify codec support, seek/reset handling and CPU cost. Do not change
    Starfish timestamps, feeding, routing or decode mode.
-2. Analyze PCM with a small windowed FFT and publish low-rate spectrum
+2. Pass decoded PCM to BackgroundAudioSpectrum and publish low-rate spectrum
    snapshots. Align with playback time and stop on pause/seek/exit.
 3. Render a dim moving spectrum; explicitly handle the native exported
    video plane, which can remain visible under an HTML overlay. Restore
