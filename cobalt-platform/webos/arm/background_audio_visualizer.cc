@@ -34,6 +34,7 @@ constexpr int64_t kMaxLateUs = 250000;
 std::atomic<bool> active{false};
 std::atomic<bool> source{false};
 std::atomic<bool> redraw{false};
+std::atomic<uint32_t> revision{1};
 
 struct Packet {
   bool opus;
@@ -279,6 +280,7 @@ bool ToggleBackgroundAudioVisualizer() {
     return false;
   }
   GetAnalysis().Reset();
+  revision.fetch_add(1);
   active.store(true);
   if (!source.load()) {
     StopBackgroundAudioVisualizer();
@@ -297,7 +299,14 @@ void StopBackgroundAudioVisualizer() {
 }
 
 void BackgroundAudioReset() {
-  if (active.load()) GetAnalysis().Reset();
+  if (active.load()) {
+    GetAnalysis().Reset();
+    revision.fetch_add(1);
+  }
+}
+
+uint32_t BackgroundAudioRevision() {
+  return active.load() ? revision.load() : 0;
 }
 
 void BackgroundAudioClock(int64_t pts_us, bool playing) {
