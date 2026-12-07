@@ -64,10 +64,12 @@ FIXTURE = r'''
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
+#include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <sstream>
@@ -350,9 +352,32 @@ std::string FormatString(const char* format, Args... args) {
   std::snprintf(buffer, sizeof(buffer), format, args...);
   return buffer;
 }
-void Trace(const char*, ...) {}
-void TraceEssential(const char*, ...) {}
+std::vector<std::string> g_traces;
+void Trace(const char* format, ...) {
+  char buffer[1024];
+  va_list args;
+  va_start(args, format);
+  std::vsnprintf(buffer, sizeof(buffer), format, args);
+  va_end(args);
+  g_traces.emplace_back(buffer);
+}
+void TraceEssential(const char* format, ...) {
+  char buffer[1024];
+  va_list args;
+  va_start(args, format);
+  std::vsnprintf(buffer, sizeof(buffer), format, args);
+  va_end(args);
+  g_traces.emplace_back(buffer);
+}
 void TraceRate(const char*, ...) {}
+
+bool HasTracePrefix(const char* prefix) {
+  const size_t len = std::strlen(prefix);
+  for (const auto& entry : g_traces) {
+    if (entry.compare(0, len, prefix) == 0) return true;
+  }
+  return false;
+}
 
 struct StarfishMediaAPIs {
   enum class NativeState { kUnloaded, kLoaded, kPlaying, kPaused };
@@ -363,7 +388,9 @@ struct StarfishMediaAPIs {
   void* callback_ctx = nullptr;
   bool reject_rate = false;
   bool reject_pause = false;
+  int reject_pauses_remaining = 0;
   bool auto_complete_unload = true;
+  std::function<void()> on_pause_hook;
   int play_calls = 0;
   int pause_calls = 0;
   int unload_calls = 0;
@@ -375,6 +402,14 @@ struct StarfishMediaAPIs {
   static NativeState& LastDestroyedOrActiveState() {
     static NativeState state = NativeState::kUnloaded;
     return state;
+  }
+  static int& TotalUnloadCalls() {
+    static int count = 0;
+    return count;
+  }
+  static int& TotalPauseCalls() {
+    static int count = 0;
+    return count;
   }
 
   void notifyForeground() {}
@@ -399,8 +434,14 @@ struct StarfishMediaAPIs {
   }
   bool Pause() {
     ++pause_calls;
+    ++TotalPauseCalls();
     calls.push_back("pause");
+    if (on_pause_hook) on_pause_hook();
     if (reject_pause) return false;
+    if (reject_pauses_remaining > 0) {
+      --reject_pauses_remaining;
+      return false;
+    }
     native_state = NativeState::kPaused;
     LastDestroyedOrActiveState() = native_state;
     return true;
@@ -419,6 +460,7 @@ struct StarfishMediaAPIs {
   }
   bool Unload() {
     ++unload_calls;
+    ++TotalUnloadCalls();
     calls.push_back("unload");
     native_state = NativeState::kUnloaded;
     LastDestroyedOrActiveState() = native_state;
@@ -551,11 +593,14 @@ void ResetAll() {
   g_now_us = 1000000;
   lease.store(1);
   aac_shared_failures.store(0);
+  g_traces.clear();
   ResetSdlStub();
   ResetAcbStub();
   ApplicationSdl::Get()->ResetForTest();
   StarfishMediaAPIs::LastDestroyedOrActiveState() =
       StarfishMediaAPIs::NativeState::kUnloaded;
+  StarfishMediaAPIs::TotalUnloadCalls() = 0;
+  StarfishMediaAPIs::TotalPauseCalls() = 0;
 }
 
 // webOS only starts the TV screen saver when BOTH:
@@ -564,8 +609,13 @@ void ResetAll() {
 bool WebosScreenSaverCanActivate(const NativeSession* session) {
   const bool sdl_allows = SDL_IsScreenSaverEnabled() == SDL_TRUE;
   const bool starfish_playing =
-      session && session->api &&
-      session->api->native_state == StarfishMediaAPIs::NativeState::kPlaying;
+      session
+          ? (session->api
+                 ? session->api->native_state ==
+                       StarfishMediaAPIs::NativeState::kPlaying
+                 : StarfishMediaAPIs::LastDestroyedOrActiveState() ==
+                       StarfishMediaAPIs::NativeState::kPlaying)
+          : false;
   return sdl_allows && !starfish_playing;
 }
 
@@ -723,8 +773,8 @@ void TestEosWithoutClientPauseNeverReplaysOrStalls() {
   owner.ReleasePrearmedWindowOnTeardown();
 }
 
-void TestFirmwareRejectingPauseAtEosDoesNotFailCompletedPlayback() {
-  // Mid-stream Pause rejection IS a real error.
+void TestTransientPauseRejectionAtEosRetriesBounded() {
+  // Mid-stream Pause rejection IS still a fatal decode error.
   {
     ResetAll();
     Owner mid;
@@ -740,33 +790,384 @@ void TestFirmwareRejectingPauseAtEosDoesNotFailCompletedPlayback() {
     mid.ReleasePrearmedWindowOnTeardown();
   }
 
-  // At valid EOS, firmware that already considers EOS non-playing may reject
-  // Pause(); that must still re-enable SDL screensaver without failing EOS.
+  // Transient Pause() rejections at valid EOS (1 failure -> succeeds on #2,
+  // and 2 failures -> succeeds on #3): session.playing and owner.playing_ must
+  // remain true until Pause() is actually accepted after the bounded 250 ms
+  // retry interval, then clear and allow the webOS screen saver.
+  for (int transient_failures : {1, 2}) {
+    ResetAll();
+    Owner owner;
+    auto session = CreateLoadedSession(owner);
+    owner.Pause(false);
+    owner.Rate(1.0);
+    owner.Step(*session);
+    assert(session->playing && owner.playing_);
+
+    owner.Eos(Stream::kAudio);
+    owner.Eos(Stream::kVideo);
+    owner.Step(*session);
+    assert(session->api->eos_calls == 1);
+
+    session->api->reject_pauses_remaining = transient_failures;
+    NativeSession::Callback(PF_EVENT_TYPE_STR_STATE_UPDATE__ENDOFSTREAM, 0,
+                            nullptr, session.get());
+    g_now_us += 10000;
+    owner.Step(*session);
+
+    // Attempt 1 failed: session.playing and owner.playing_ MUST stay true,
+    // no fallback Unload yet, and screensaver stays inhibited while retrying.
+    assert(owner.state_.ended());
+    assert(owner.error_.empty());
+    assert(session->eos_pause_attempts == 1);
+    assert(session->api->pause_calls == 1);
+    assert(session->playing && owner.playing_);
+    assert(!session->native_unloaded && session->api != nullptr);
+    assert(SDL_IsScreenSaverEnabled() == SDL_FALSE);
+    assert(!WebosScreenSaverCanActivate(session.get()));
+    assert(HasTracePrefix("eos-pause-retry "));
+
+    // Even after Cobalt calls Rate(0)/Pause(true), ticks before the 250 ms
+    // retry interval do not spam Pause() or falsely clear playing_.
+    owner.Rate(0);
+    owner.Pause(true);
+    g_now_us += 100000;  // +100 ms (< 250 ms)
+    owner.Step(*session);
+    assert(session->api->pause_calls == 1);
+    assert(session->playing && owner.playing_);
+    assert(owner.error_.empty());
+
+    if (transient_failures == 2) {
+      // Advance past first 250 ms retry interval: attempt 2 also fails.
+      g_now_us += 150000;  // +250 ms total
+      owner.Step(*session);
+      assert(session->eos_pause_attempts == 2);
+      assert(session->api->pause_calls == 2);
+      assert(session->playing && owner.playing_);
+      assert(!session->native_unloaded && session->api != nullptr);
+      assert(SDL_IsScreenSaverEnabled() == SDL_FALSE);
+      assert(!WebosScreenSaverCanActivate(session.get()));
+      assert(owner.error_.empty());
+    }
+
+    // Next 250 ms retry succeeds: playing state clears and screensaver unlocks.
+    g_now_us += NativeSession::kEosPauseRetryIntervalUs;
+    owner.Step(*session);
+    const unsigned expected_attempts = static_cast<unsigned>(transient_failures + 1);
+    assert(session->eos_pause_attempts == expected_attempts);
+    assert(session->api->pause_calls == static_cast<int>(expected_attempts));
+    assert(!session->playing && !owner.playing_);
+    assert(!session->native_unloaded && session->api != nullptr);
+    assert(session->api->native_state == StarfishMediaAPIs::NativeState::kPaused);
+    assert(SDL_IsScreenSaverEnabled() == SDL_TRUE);
+    assert(WebosScreenSaverCanActivate(session.get()));
+    assert(HasTracePrefix("eos-paused "));
+    assert(owner.error_.empty());
+
+    // Subsequent idle ticks do not issue further Pause/Play/Unload calls.
+    g_now_us += 60 * kSecond;
+    owner.Step(*session);
+    assert(session->api->pause_calls == static_cast<int>(expected_attempts));
+    assert(StarfishMediaAPIs::TotalUnloadCalls() == 0);
+    assert(WebosScreenSaverCanActivate(session.get()));
+
+    assert(owner.Close(session));
+    assert(StarfishMediaAPIs::TotalUnloadCalls() == 1);
+    owner.ReleasePrearmedWindowOnTeardown();
+    assert(SDL_IsScreenSaverEnabled() == SDL_TRUE);
+  }
+}
+
+void TestPersistentPauseRejectionAtEosFallsBackToSafeUnload() {
   ResetAll();
-  Owner eos_owner;
-  auto eos_session = CreateLoadedSession(eos_owner);
-  eos_owner.Pause(false);
-  eos_owner.Rate(1.0);
-  eos_owner.Step(*eos_session);
-  eos_owner.Eos(Stream::kAudio);
-  eos_owner.Eos(Stream::kVideo);
-  eos_owner.Step(*eos_session);
-  eos_session->api->reject_pause = true;
+  Owner owner;
+  auto session = CreateLoadedSession(owner);
+  owner.Pause(false);
+  owner.Rate(1.0);
+  owner.Step(*session);
+  assert(session->playing && owner.playing_);
+
+  owner.Eos(Stream::kAudio);
+  owner.Eos(Stream::kVideo);
+  owner.Step(*session);
+
+  session->api->reject_pause = true;
   NativeSession::Callback(PF_EVENT_TYPE_STR_STATE_UPDATE__ENDOFSTREAM, 0,
-                          nullptr, eos_session.get());
-  eos_owner.Step(*eos_session);
-  assert(eos_owner.state_.ended());
-  assert(eos_owner.error_.empty());
-  assert(!eos_session->playing);
+                          nullptr, session.get());
+
+  // Attempt 1 (t = +0 ms): rejected -> still playing.
+  g_now_us += 10000;
+  owner.Step(*session);
+  assert(session->eos_pause_attempts == 1);
+  assert(session->playing && owner.playing_);
+  assert(StarfishMediaAPIs::TotalUnloadCalls() == 0);
+  assert(!WebosScreenSaverCanActivate(session.get()));
+
+  // Attempt 2 (t = +250 ms): rejected -> still playing.
+  owner.Rate(0);
+  owner.Pause(true);
+  g_now_us += NativeSession::kEosPauseRetryIntervalUs;
+  owner.Step(*session);
+  assert(session->eos_pause_attempts == 2);
+  assert(session->playing && owner.playing_);
+  assert(StarfishMediaAPIs::TotalUnloadCalls() == 0);
+  assert(!WebosScreenSaverCanActivate(session.get()));
+
+  // Attempt 3 (t = +500 ms): rejected -> retry budget exhausted, safe fallback
+  // unloads the ended native session without setting owner.error_.
+  g_now_us += NativeSession::kEosPauseRetryIntervalUs;
+  owner.Step(*session);
+  assert(session->eos_pause_attempts == NativeSession::kMaxEosPauseAttempts);
+  assert(StarfishMediaAPIs::TotalPauseCalls() ==
+         static_cast<int>(NativeSession::kMaxEosPauseAttempts));
+  assert(StarfishMediaAPIs::TotalUnloadCalls() == 1);
+  assert(session->native_unloaded);
+  assert(!session->loaded.load());
+  assert(session->api == nullptr);
+  assert(!session->playing && !owner.playing_);
+  assert(owner.state_.ended());
+  assert(owner.error_.empty());
+  assert(StarfishMediaAPIs::LastDestroyedOrActiveState() ==
+         StarfishMediaAPIs::NativeState::kUnloaded);
   assert(SDL_IsScreenSaverEnabled() == SDL_TRUE);
-  eos_owner.Rate(0);
-  eos_owner.Pause(true);
-  g_now_us += 30 * kSecond;
-  eos_owner.Step(*eos_session);
-  assert(eos_owner.error_.empty());
+  assert(WebosScreenSaverCanActivate(session.get()));
+  assert(HasTracePrefix("eos-pause-fallback-unload "));
+
+  // Idling on the "Up next" screen and updating video bounds after fallback
+  // unload must stay error-free and never touch a null native API.
+  const int bounds_before = ApplicationSdl::Get()->frame_bounds_calls();
+  owner.Bounds(0, 0, 0, 1280, 720);
+  for (int i = 0; i < 10; ++i) {
+    g_now_us += 30 * kSecond;
+    owner.Step(*session);
+    assert(owner.error_.empty());
+    assert(!session->playing && !owner.playing_);
+    assert(WebosScreenSaverCanActivate(session.get()));
+  }
+  assert(ApplicationSdl::Get()->frame_bounds_calls() == bounds_before + 1);
+
+  // Close() on an already-unloaded fallback session must NOT double-unload or
+  // block on UNLOADCOMPLETED, and must hand the pre-armed window to Replay.
+  assert(owner.Close(session));
+  assert(StarfishMediaAPIs::TotalUnloadCalls() == 1);
+  assert(owner.window_prearmed_);
+  assert(ApplicationSdl::Get()->exported_video_clients() == 1);
+
+  // Replay Seek(0) after fallback unload acquires the pre-armed window and
+  // plays normally, inhibiting the screensaver again.
+  auto replayed = CreateLoadedSession(owner, 0);
+  assert(!owner.window_prearmed_);
+  assert(ApplicationSdl::Get()->exported_video_clients() == 1);
+  owner.Rate(1.0);
+  owner.Pause(false);
+  g_now_us += kSecond;
+  owner.Step(*replayed);
+  assert(replayed->playing && owner.playing_);
+  assert(SDL_IsScreenSaverEnabled() == SDL_FALSE);
+  assert(!WebosScreenSaverCanActivate(replayed.get()));
+
+  // Final teardown unloads the replayed session and releases the window.
+  assert(owner.Close(replayed));
+  assert(StarfishMediaAPIs::TotalUnloadCalls() == 2);
+  owner.ReleasePrearmedWindowOnTeardown();
+  assert(ApplicationSdl::Get()->exported_video_clients() == 0);
+  assert(g_sdl.created_windows == 1 && g_sdl.destroyed_windows == 1);
   assert(SDL_IsScreenSaverEnabled() == SDL_TRUE);
-  assert(eos_owner.Close(eos_session));
-  eos_owner.ReleasePrearmedWindowOnTeardown();
+}
+
+void TestStaleGenerationAroundEosDoesNotAffectActiveSession() {
+  // 1. Late ENDOFSTREAM callback & Step() from a superseded generation after
+  // Seek() / autoplay already moved Owner to a new active generation.
+  {
+    ResetAll();
+    Owner owner;
+    auto stale_session = CreateLoadedSession(owner, 0);
+    owner.Pause(false);
+    owner.Rate(1.0);
+    owner.Step(*stale_session);
+    owner.Eos(Stream::kAudio);
+    owner.Eos(Stream::kVideo);
+    owner.Step(*stale_session);
+    assert(stale_session->api->eos_calls == 1);
+
+    // Seek advances state_.generation() and starts a new active session.
+    auto active_session = CreateLoadedSession(owner, 5 * kSecond);
+    assert(active_session->generation > stale_session->generation);
+    owner.Pause(false);
+    owner.Rate(1.0);
+    g_now_us += kSecond;
+    owner.Step(*active_session);
+    assert(active_session->playing && owner.playing_);
+    assert(SDL_IsScreenSaverEnabled() == SDL_FALSE);
+    assert(!WebosScreenSaverCanActivate(active_session.get()));
+
+    // Late ENDOFSTREAM arrives on stale_session and Step(*stale_session) runs.
+    const int stale_pauses = stale_session->api->pause_calls;
+    NativeSession::Callback(PF_EVENT_TYPE_STR_STATE_UPDATE__ENDOFSTREAM, 0,
+                            nullptr, stale_session.get());
+    owner.Step(*stale_session);
+
+    // Active generation MUST stay playing with screensaver inhibited and !ended.
+    assert(!owner.state_.ended());
+    assert(owner.error_.empty());
+    assert(active_session->playing && owner.playing_);
+    assert(stale_session->api->pause_calls == stale_pauses);
+    assert(SDL_IsScreenSaverEnabled() == SDL_FALSE);
+    assert(!WebosScreenSaverCanActivate(active_session.get()));
+
+    assert(owner.Close(stale_session));
+    // Close(stale_session) handed its window ref; release that extra ref so
+    // active_session remains the sole owner before teardown.
+    owner.window_prearmed_ = false;
+    ApplicationSdl::Get()->ReleaseExportedVideoWindow();
+    assert(owner.Close(active_session));
+    owner.ReleasePrearmedWindowOnTeardown();
+    assert(ApplicationSdl::Get()->exported_video_clients() == 0);
+  }
+
+  // 2. Concurrent Seek() occurring mid-Pause() during valid EOS handling must
+  // not overwrite playing_ or SetVideoPaused(true) for the new generation.
+  {
+    ResetAll();
+    Owner owner;
+    auto gen1 = CreateLoadedSession(owner, 0);
+    owner.Pause(false);
+    owner.Rate(1.0);
+    owner.Step(*gen1);
+    owner.Eos(Stream::kAudio);
+    owner.Eos(Stream::kVideo);
+    owner.Step(*gen1);
+
+    gen1->api->on_pause_hook = [&]() {
+      // Simulate player thread issuing Seek() + active play state concurrently
+      // while api_thread_ is inside synchronous vendor Pause().
+      owner.Seek(10 * kSecond);
+      owner.playing_ = true;
+      ApplicationSdl::Get()->SetVideoPaused(false);
+    };
+
+    NativeSession::Callback(PF_EVENT_TYPE_STR_STATE_UPDATE__ENDOFSTREAM, 0,
+                            nullptr, gen1.get());
+    g_now_us += 10000;
+    owner.Step(*gen1);
+
+    assert(owner.state_.generation() != gen1->generation);
+    assert(!owner.state_.ended());
+    assert(owner.playing_);
+    assert(SDL_IsScreenSaverEnabled() == SDL_FALSE);
+
+    assert(owner.Close(gen1));
+    owner.ReleasePrearmedWindowOnTeardown();
+    assert(SDL_IsScreenSaverEnabled() == SDL_TRUE);
+  }
+}
+
+void TestSeekReplayAndAutoplayReplacementAroundEos() {
+  // 1. Seek/replay arriving while an EOS Pause() retry is still pending.
+  {
+    ResetAll();
+    Owner owner;
+    auto gen1 = CreateLoadedSession(owner, 0);
+    owner.Pause(false);
+    owner.Rate(1.0);
+    owner.Step(*gen1);
+    owner.Eos(Stream::kAudio);
+    owner.Eos(Stream::kVideo);
+    owner.Step(*gen1);
+
+    gen1->api->reject_pauses_remaining = 2;
+    NativeSession::Callback(PF_EVENT_TYPE_STR_STATE_UPDATE__ENDOFSTREAM, 0,
+                            nullptr, gen1.get());
+    g_now_us += 10000;
+    owner.Step(*gen1);
+    // Retry is pending (attempt 1 failed, gen1->playing is still true).
+    assert(gen1->eos_pause_attempts == 1 && gen1->playing);
+
+    // User immediately seeks/replays before the 250 ms retry timer fires.
+    assert(owner.Close(gen1));
+    assert(owner.window_prearmed_);
+    auto gen2 = CreateLoadedSession(owner, 2 * kSecond);
+    assert(!owner.window_prearmed_);
+    assert(ApplicationSdl::Get()->exported_video_clients() == 1);
+    owner.Pause(false);
+    owner.Rate(1.25);
+    g_now_us += kSecond;
+    owner.Step(*gen2);
+    assert(gen2->playing && owner.playing_);
+    assert(SDL_IsScreenSaverEnabled() == SDL_FALSE);
+    assert(!WebosScreenSaverCanActivate(gen2.get()));
+
+    // gen2 later reaches EOS normally -> screensaver unlocks.
+    owner.Eos(Stream::kAudio);
+    owner.Eos(Stream::kVideo);
+    owner.Step(*gen2);
+    NativeSession::Callback(PF_EVENT_TYPE_STR_STATE_UPDATE__ENDOFSTREAM, 0,
+                            nullptr, gen2.get());
+    g_now_us += 10000;
+    owner.Step(*gen2);
+    assert(!gen2->playing && !owner.playing_);
+    assert(WebosScreenSaverCanActivate(gen2.get()));
+
+    assert(owner.Close(gen2));
+    owner.ReleasePrearmedWindowOnTeardown();
+    assert(ApplicationSdl::Get()->exported_video_clients() == 0);
+  }
+
+  // 2. Autoplay-style player replacement (teardown of ended Owner 1 while retry
+  // is pending, followed immediately by new Owner 2 playing next video and then
+  // finishing with Autoplay toggled off).
+  {
+    ResetAll();
+    {
+      Owner first_video;
+      auto s1 = CreateLoadedSession(first_video, 0);
+      first_video.Pause(false);
+      first_video.Rate(1.0);
+      first_video.Step(*s1);
+      first_video.Eos(Stream::kAudio);
+      first_video.Eos(Stream::kVideo);
+      first_video.Step(*s1);
+      s1->api->reject_pause = true;
+      NativeSession::Callback(PF_EVENT_TYPE_STR_STATE_UPDATE__ENDOFSTREAM, 0,
+                              nullptr, s1.get());
+      g_now_us += 10000;
+      first_video.Step(*s1);
+      assert(s1->playing && s1->eos_pause_attempts == 1);
+
+      // Autoplay tears down first player right at EOS.
+      assert(first_video.Close(s1));
+      first_video.ReleasePrearmedWindowOnTeardown();
+    }
+    assert(ApplicationSdl::Get()->exported_video_clients() == 0);
+    assert(SDL_IsScreenSaverEnabled() == SDL_TRUE);
+
+    // Next video starts in a fresh Owner.
+    Owner second_video;
+    auto s2 = CreateLoadedSession(second_video, 0);
+    second_video.Pause(false);
+    second_video.Rate(1.0);
+    g_now_us += kSecond;
+    second_video.Step(*s2);
+    assert(s2->playing && second_video.playing_);
+    assert(ApplicationSdl::Get()->exported_video_clients() == 1);
+    assert(SDL_IsScreenSaverEnabled() == SDL_FALSE);
+    assert(!WebosScreenSaverCanActivate(s2.get()));
+
+    // Second video ends with Autoplay now off -> screensaver activates.
+    second_video.Eos(Stream::kAudio);
+    second_video.Eos(Stream::kVideo);
+    second_video.Step(*s2);
+    NativeSession::Callback(PF_EVENT_TYPE_STR_STATE_UPDATE__ENDOFSTREAM, 0,
+                            nullptr, s2.get());
+    g_now_us += 10000;
+    second_video.Step(*s2);
+    assert(!s2->playing && !second_video.playing_);
+    assert(WebosScreenSaverCanActivate(s2.get()));
+
+    assert(second_video.Close(s2));
+    second_video.ReleasePrearmedWindowOnTeardown();
+    assert(ApplicationSdl::Get()->exported_video_clients() == 0);
+    assert(SDL_IsScreenSaverEnabled() == SDL_TRUE);
+  }
 }
 
 void TestDeferredRateTransitionOnDrainedTailClearsAtEos() {
@@ -864,7 +1265,10 @@ void TestReplayAfterEosAndWebos4AcbPath() {
 int main() {
   TestActivePauseResumeEosAutoplayOff();
   TestEosWithoutClientPauseNeverReplaysOrStalls();
-  TestFirmwareRejectingPauseAtEosDoesNotFailCompletedPlayback();
+  TestTransientPauseRejectionAtEosRetriesBounded();
+  TestPersistentPauseRejectionAtEosFallsBackToSafeUnload();
+  TestStaleGenerationAroundEosDoesNotAffectActiveSession();
+  TestSeekReplayAndAutoplayReplacementAroundEos();
   TestDeferredRateTransitionOnDrainedTailClearsAtEos();
   TestReplayAfterEosAndWebos4AcbPath();
   std::puts("Starfish EOS and webOS screensaver state regressions passed");

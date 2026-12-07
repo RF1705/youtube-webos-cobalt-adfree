@@ -42,6 +42,7 @@ fixture = r'''
 #include <algorithm>
 #include <atomic>
 #include <cassert>
+#include <chrono>
 #include <cmath>
 #include <condition_variable>
 #include <cstdio>
@@ -51,6 +52,7 @@ fixture = r'''
 #include <memory>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 #include "starfish_av_session_state.h"
 #include "starfish_rate_replay.h"
@@ -116,10 +118,13 @@ struct StarfishMediaAPIs {
   int rate_calls=0, eos_calls=0, fed_before_rate=-1;
   std::string last_rate;
   std::string load_payload;
+  void (*callback)(int,int64_t,const char*,void*) = nullptr;
+  void* callback_ctx = nullptr;
   void notifyForeground() {}
+  void notifyBackground() {}
   std::string getMediaID() { return "test-media"; }
-  bool Load(const char* payload, void (*)(int,int64_t,const char*,void*), void*) {
-    load_payload=payload;
+  bool Load(const char* payload, void (*cb)(int,int64_t,const char*,void*), void* ctx) {
+    load_payload=payload; callback=cb; callback_ctx=ctx;
     return true;
   }
   std::string Feed(const char* payload) {
@@ -144,6 +149,11 @@ struct StarfishMediaAPIs {
   bool setHdrInfo(const char*) { return true; }
   bool setVolume(const char*) { return true; }
   bool pushEOS() { ++eos_calls; return true; }
+  bool Unload() {
+    calls.push_back("unload");
+    if (callback) callback(PF_EVENT_TYPE_STR_STATE_UPDATE__UNLOADCOMPLETED, 0, nullptr, callback_ctx);
+    return true;
+  }
 };
 SESSION
 struct Owner {
