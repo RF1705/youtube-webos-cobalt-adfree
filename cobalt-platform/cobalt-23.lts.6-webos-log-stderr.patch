@@ -1,0 +1,15 @@
+--- a/starboard/linux/shared/BUILD.gn
++++ b/starboard/linux/shared/BUILD.gn
+@@ -435,6 +435,12 @@
+     sources -= [ "//starboard/linux/shared/system_get_device_type.cc" ]
+   }
+ 
++  # webOS routes all Starboard log levels to stderr so stdout can be discarded
++  # by default without losing SB_LOG(INFO/WARNING) diagnostics.
++  if (target_platform == "webos-arm") {
++    sources -= [ "//starboard/shared/posix/log.cc" ]
++  }
++
+   sources += common_player_sources
+ 
+   sources -= [ "//starboard/shared/starboard/player/player_set_bounds.cc" ]

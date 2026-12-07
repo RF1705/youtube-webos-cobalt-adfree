@@ -41,6 +41,7 @@ common_flags=(
 for source in \
   application_sdl.cc \
   get_home_directory.cc \
+  log.cc \
   main.cc \
   player_set_bounds.cc \
   system_get_device_type.cc \

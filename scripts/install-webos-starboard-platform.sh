@@ -229,4 +229,10 @@ if ! grep -q '~SignalHandlerThread' "$cobalt_root/starboard/shared/signal/suspen
   git -C "$cobalt_root" apply "$signal_thread_join_patch"
 fi
 
+log_stderr_patch="$repo_root/cobalt-platform/cobalt-23.lts.6-webos-log-stderr.patch"
+if ! grep -q 'routes all Starboard log levels to stderr' "$cobalt_root/starboard/linux/shared/BUILD.gn"; then
+  git -C "$cobalt_root" apply --check "$log_stderr_patch"
+  git -C "$cobalt_root" apply "$log_stderr_patch"
+fi
+
 echo "Installed webos-arm Starboard platform into: $platform_target"
