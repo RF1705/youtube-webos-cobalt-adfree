@@ -21,6 +21,10 @@ jobs:
             -fno-sanitize-recover=all -I cobalt-platform/webos/arm \
             scripts/test-background-audio-gesture.cc -o "$RUNNER_TEMP/background-audio"
           "$RUNNER_TEMP/background-audio"
+          c++ -std=c++14 -Wall -Wextra -Werror -fsanitize=undefined \
+            -fno-sanitize-recover=all -I cobalt-platform/webos/arm \
+            scripts/test-background-audio-spectrum.cc -o "$RUNNER_TEMP/background-spectrum"
+          "$RUNNER_TEMP/background-spectrum"
 
   starfish-rate-replay-test:
     runs-on: ubuntu-latest
