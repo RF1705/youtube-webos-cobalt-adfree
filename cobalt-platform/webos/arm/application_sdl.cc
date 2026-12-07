@@ -22,6 +22,7 @@
 #include "starboard/key.h"
 #include "starboard/shared/starboard/audio_sink/audio_sink_internal.h"
 #include "starboard/webos/arm/background_audio_gesture.h"
+#include "starboard/webos/arm/background_audio_visualizer.h"
 #include "starboard/webos/arm/sdl_key_input.h"
 #include "starboard/webos/arm/sdl_wheel_input.h"
 #include "starboard/webos/arm/launch_parameters.h"
@@ -123,6 +124,7 @@ void CancelBackgroundGesture() {
 }
 
 void ShutdownBackgroundAudio() {
+  StopBackgroundAudioVisualizer();
   CancelBackgroundGesture();
   if (background_requested_off &&
       background_panel.load() == PanelState::kOff) RequestScreenPower(false);
@@ -143,6 +145,7 @@ void ShutdownBackgroundAudio() {
 void ProcessBackgroundDeadline() {
   if (background_gesture.Poll(SDL_GetTicks()) ==
       BackgroundAudioGesture::Action::kScreenOff) {
+    StopBackgroundAudioVisualizer();
     background_requested_off = true;
     RequestScreenPower(true);
   }
@@ -163,9 +166,7 @@ bool HandleBackgroundBlue(const SDL_KeyboardEvent& key) {
       background_requested_off = false;
       break;
     case BackgroundAudioGesture::Action::kLongPress:
-      // Starfish's shared A/V backend feeds compressed AAC/Opus to hardware.
-      // No PCM is available here. Do not reroute audio or fake a spectrum.
-      SB_LOG(INFO) << "[background-audio] long press: visualizer PCM source unavailable";
+      ToggleBackgroundAudioVisualizer();
       break;
     default:
       break;
@@ -750,6 +751,7 @@ ApplicationSdl::Event* ApplicationSdl::TranslateEvent(const SDL_Event& event) {
     return nullptr;
   }
   if (event.type == SDL_APP_WILLENTERBACKGROUND) {
+    StopBackgroundAudioVisualizer();
     CancelBackgroundGesture();
     Blur(nullptr, nullptr);
     return nullptr;
@@ -773,7 +775,13 @@ ApplicationSdl::Event* ApplicationSdl::TranslateEvent(const SDL_Event& event) {
 
   if (event.type == SDL_KEYDOWN || event.type == SDL_KEYUP) {
     if (HandleBackgroundBlue(event.key)) return nullptr;
-    if (event.type == SDL_KEYDOWN) CancelBackgroundGesture();
+    if (event.type == SDL_KEYDOWN) {
+      CancelBackgroundGesture();
+      const auto scan = event.key.keysym.scancode;
+      if (scan != SDL_SCANCODE_VOLUMEUP && scan != SDL_SCANCODE_VOLUMEDOWN &&
+          scan != SDL_SCANCODE_MUTE && scan != SDL_SCANCODE_AUDIOMUTE &&
+          scan != SDL_SCANCODE_POWER) StopBackgroundAudioVisualizer();
+    }
     // Native webOS wakes the panel for non-volume/power input. Always forward
     // delivered keys instead of consuming one on the basis of a stale flag.
     SbInputData* data = new SbInputData();
@@ -796,8 +804,10 @@ ApplicationSdl::Event* ApplicationSdl::TranslateEvent(const SDL_Event& event) {
   if (event.type == SDL_MOUSEMOTION || event.type == SDL_MOUSEBUTTONDOWN ||
       event.type == SDL_MOUSEBUTTONUP || event.type == SDL_MOUSEWHEEL) {
     if (event.type == SDL_MOUSEBUTTONDOWN || event.type == SDL_MOUSEWHEEL ||
-        (event.type == SDL_MOUSEMOTION && (event.motion.xrel || event.motion.yrel)))
+        (event.type == SDL_MOUSEMOTION && (event.motion.xrel || event.motion.yrel))) {
       CancelBackgroundGesture();
+      StopBackgroundAudioVisualizer();
+    }
     SbInputData* data = new SbInputData();
     std::memset(data, 0, sizeof(*data));
     data->window = window_;
