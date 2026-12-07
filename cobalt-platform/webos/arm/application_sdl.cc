@@ -21,6 +21,7 @@
 #include "starboard/input.h"
 #include "starboard/key.h"
 #include "starboard/shared/starboard/audio_sink/audio_sink_internal.h"
+#include "starboard/webos/arm/background_audio_gesture.h"
 #include "starboard/webos/arm/sdl_key_input.h"
 #include "starboard/webos/arm/sdl_wheel_input.h"
 #include "starboard/webos/arm/launch_parameters.h"
@@ -42,16 +43,11 @@ constexpr char kScreenOnUri[] =
     "luna://com.webos.service.tvpower/power/turnOnScreen";
 constexpr char kPowerStateUri[] =
     "luna://com.webos.service.tvpower/power/getPowerState";
-constexpr Uint32 kBlueLongPressMs = 700;
-constexpr Uint32 kScreenOffDelayMs = 150;
 enum class PanelState { kUnknown, kActive, kOff };
 std::atomic<PanelState> background_panel{PanelState::kUnknown};
 LSMessageToken background_subscription = LSMESSAGE_TOKEN_INVALID;
-bool background_blue_held = false;
-bool background_blue_was_off = false;
-Uint32 background_blue_down = 0;
-bool background_off_pending = false;
-Uint32 background_off_due = 0;
+BackgroundAudioGesture background_gesture;
+bool background_requested_off = false;
 
 bool ScreenPowerReply(LSHandle*, LSMessage* message, void*) {
   const char* payload = LSMessageGetPayload(message);
@@ -123,14 +119,15 @@ void RequestScreenPower(bool turn_off) {
 }
 
 void CancelBackgroundGesture() {
-  background_blue_held = false;
-  background_off_pending = false;
+  background_gesture.Cancel();
 }
 
 void ShutdownBackgroundAudio() {
   CancelBackgroundGesture();
-  if (background_panel.exchange(PanelState::kUnknown) == PanelState::kOff)
-    RequestScreenPower(false);
+  if (background_requested_off &&
+      background_panel.load() == PanelState::kOff) RequestScreenPower(false);
+  background_requested_off = false;
+  background_panel.store(PanelState::kUnknown);
   if (background_subscription != LSMESSAGE_TOKEN_INVALID) {
     LSHandle* bus = LgNativeAppBus();
     if (bus) {
@@ -144,40 +141,34 @@ void ShutdownBackgroundAudio() {
 }
 
 void ProcessBackgroundDeadline() {
-  if (background_off_pending &&
-      SDL_TICKS_PASSED(SDL_GetTicks(), background_off_due)) {
-    background_off_pending = false;
+  if (background_gesture.Poll(SDL_GetTicks()) ==
+      BackgroundAudioGesture::Action::kScreenOff) {
+    background_requested_off = true;
     RequestScreenPower(true);
   }
 }
 
 bool HandleBackgroundBlue(const SDL_KeyboardEvent& key) {
   if (SdlKeyToSbKey(key.keysym) != kSbKeyBlue) return false;
+  const bool off = background_panel.load() == PanelState::kOff;
   if (key.type == SDL_KEYDOWN) {
-    if (!key.repeat && !background_blue_held) {
-      SubscribeScreenPower();
-      background_off_pending = false;
-      background_blue_held = true;
-      background_blue_down = SDL_GetTicks();
-      background_blue_was_off = background_panel.load() == PanelState::kOff;
-    }
+    if (!key.repeat) SubscribeScreenPower();
+    background_gesture.Press(SDL_GetTicks(), key.repeat != 0, off);
     return true;
   }
-  if (!background_blue_held) return true;
-  background_blue_held = false;
-  const Uint32 elapsed = SDL_GetTicks() - background_blue_down;
-  if (background_blue_was_off ||
-      background_panel.load() == PanelState::kOff) {
-    // webOS normally wakes on input itself. Only ask if still observed off.
-    if (background_panel.load() == PanelState::kOff) RequestScreenPower(false);
-  } else if (elapsed >= kBlueLongPressMs) {
-    // Starfish's shared A/V backend feeds compressed AAC/Opus to hardware.
-    // No PCM is available here. Do not reroute audio or fake a spectrum.
-    SB_LOG(INFO) << "[background-audio] long press: visualizer PCM source unavailable";
-  } else {
-    // Let webOS finish processing the key release before turning the panel off.
-    background_off_due = SDL_GetTicks() + kScreenOffDelayMs;
-    background_off_pending = true;
+  switch (background_gesture.Release(SDL_GetTicks(), off)) {
+    case BackgroundAudioGesture::Action::kWake:
+      // webOS normally wakes on input itself. Only ask if still observed off.
+      if (background_panel.load() == PanelState::kOff) RequestScreenPower(false);
+      background_requested_off = false;
+      break;
+    case BackgroundAudioGesture::Action::kLongPress:
+      // Starfish's shared A/V backend feeds compressed AAC/Opus to hardware.
+      // No PCM is available here. Do not reroute audio or fake a spectrum.
+      SB_LOG(INFO) << "[background-audio] long press: visualizer PCM source unavailable";
+      break;
+    default:
+      break;
   }
   return true;
 }
@@ -719,11 +710,9 @@ ApplicationSdl::Event* ApplicationSdl::WaitForSystemEventWithTimeout(
                                 kSbTimeMillisecond;
     timeout_ms = static_cast<int>(std::min<SbTime>(milliseconds, 1000));
   }
-  if (background_off_pending) {
-    const Uint32 now = SDL_GetTicks();
-    const int remaining = SDL_TICKS_PASSED(now, background_off_due)
-                              ? 0 : static_cast<int>(background_off_due - now);
-    timeout_ms = std::min(timeout_ms, remaining);
+  if (background_gesture.pending()) {
+    timeout_ms = std::min(timeout_ms, static_cast<int>(
+        background_gesture.Remaining(SDL_GetTicks())));
   }
   if (!SDL_WaitEventTimeout(&event, timeout_ms)) {
     ProcessBackgroundDeadline();
