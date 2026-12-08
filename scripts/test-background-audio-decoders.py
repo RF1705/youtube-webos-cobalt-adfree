@@ -215,7 +215,10 @@ with tempfile.TemporaryDirectory(prefix="ytaf-visualizer-") as directory:
     for name, content in {
         "starboard/common/log.h": "#pragma once\n#include <cassert>\n#include <sstream>\n#define SB_DCHECK(v) assert(v)\n#define SB_LOG(v) std::ostringstream()\n",
         "starboard/shared/internal_only.h": "#pragma once\n",
-        "starboard/once.h": "#pragma once\n#define SB_ONCE_INITIALIZE_FUNCTION(T,F) T* F(){ static T instance; return &instance; }\n",
+        # Match Starboard once.h: its singleton is heap-allocated and never
+        # destroyed. A function-local object here unloaded FDK before the
+        # static Analysis worker joined, causing an intermittent exit SIGSEGV.
+        "starboard/once.h": "#pragma once\n#define SB_ONCE_INITIALIZE_FUNCTION(T,F) T* F(){ static T* instance = new T(); return instance; }\n",
     }.items():
         p = stubs / name
         p.parent.mkdir(parents=True, exist_ok=True)
@@ -238,6 +241,8 @@ with tempfile.TemporaryDirectory(prefix="ytaf-visualizer-") as directory:
                     "-I" + str(stubs), "-I" + str(cobalt), str(cpp),
                     str(cobalt / "starboard/shared/libfdkaac/libfdkaac_library_loader.cc"),
                     "-lopus", "-lGLESv2", "-ldl", "-o", str(binary)], check=True)
-    subprocess.run([str(binary), str(root / "scripts/fixtures/aac/stereo-48k.aac")],
-                   check=True, timeout=30)
+    # Exercise process teardown repeatedly, not only the successful decode.
+    for _ in range(5):
+        subprocess.run([str(binary), str(root / "scripts/fixtures/aac/stereo-48k.aac")],
+                       check=True, timeout=30)
 print("Native visualizer: real Opus, RAW/ADTS AAC-LC, forced code-5 recovery, worker and FFT passed")
