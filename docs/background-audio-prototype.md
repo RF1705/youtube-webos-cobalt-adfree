@@ -33,8 +33,14 @@ The decoder runs independently of the Starfish pipeline and never outputs
 sound or changes playback rate, routing, codec selection or timestamps.
 
 - Existing Cobalt libopus decodes mono/stereo mapping-family-0 Opus.
-- The already bundled FDK-AAC loader decodes raw AAC-LC access units using
-  the two-byte AudioSpecificConfig. No new runtime libraries are packaged.
+- The already bundled FDK-AAC loader handles raw AAC-LC access units using
+  the two-byte AudioSpecificConfig. Complete matching ADTS frames are
+  detected directly; three consecutive hard RAW failures switch to ADTS,
+  wrapping raw access units with a validated seven-byte header. The fallback
+  persists across packet gaps until a stream reset; repeated ADTS errors
+  back off for one second. No new runtime libraries are packaged.
+  The actual loaded decoder library path, transport, configuration and first
+  successful PCM format are logged.
 - Only accepted, unencrypted audio packets from the shared Starfish A/V
   path are copied. The queue is capped at 512 packets / 2 MiB; lock
   contention or overflow drops analysis packets, not playback packets.
@@ -87,7 +93,10 @@ sound or changes playback rate, routing, codec selection or timestamps.
 - Prior hardware evidence: LG 55NANO80SPA, rooted, webOS 6.5; issue comment
   https://github.com/RF1705/youtube-webos-cobalt-adfree/issues/143#issuecomment-7500205776.
   Screen Off and Opus visualization passed on commit f258c2c; the AAC live
-  spectrum was blank. The updated AAC timing and diagnostics require retest.
+  spectrum was blank. At 35d05de all three Opus modes and exit-key consumption
+  passed; AAC packets arrived on time, but DecodeFrame returned 5
+  (AAC_DEC_UNKNOWN). The ADTS fallback is a targeted hypothesis, not a
+  confirmed firmware fix. See issue comment 7521022703.
   Non-rooted and webOS 26 still require verification.
 
 ## Host regression test
@@ -101,6 +110,7 @@ c++ -std=c++14 -Wall -Wextra -Werror -I cobalt-platform/webos/arm \
 This tests timing, repeat filtering, wake state, cancellation and tick wrap.
 The spectrum unit test and test-background-audio-decoders.py additionally
 exercise the actual analysis worker using real Opus and raw AAC packets,
-including a 500 ms AAC clock offset and cyclic style selection.
+including a 500 ms AAC clock offset, cyclic style selection, original ADTS
+frames and synthesized ADTS after three injected RAW code-5 failures.
 CI builds FDK-AAC from the pinned source for the latter. These host tests
 are not a Cobalt ARM cross-build or an SDL/Luna/GL/compositor hardware test.
