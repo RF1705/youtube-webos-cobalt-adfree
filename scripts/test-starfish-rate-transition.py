@@ -53,6 +53,7 @@ fixture = r'''
 #include <string>
 #include <vector>
 #include "starfish_av_session_state.h"
+#include "starfish_optional_apis.h"
 #include "starfish_rate_replay.h"
 #include "starfish_rate_transition.h"
 #include "starfish_video_configuration.h"
@@ -683,7 +684,7 @@ with tempfile.TemporaryDirectory(prefix='ytaf-rate-') as temp:
     (root/'test.cc').write_text(fixture)
     subprocess.run([os.environ.get('CXX','c++'), '-std=c++14', '-Wall', '-Wextra', '-Werror',
                     '-I'+str(repo/'cobalt-platform/webos/arm'), str(root/'test.cc'),
-                    '-o', str(root/'test')], check=True)
+                    '-ldl', '-o', str(root/'test')], check=True)
     subprocess.run([str(root/'test')], check=True)
 
 # Compile the real logging function for each Cobalt build type. The transition
