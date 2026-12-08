@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
+import { createSettingsHeader } from '../src/ui-header.mjs';
 
 const LOCALES = ['de', 'en', 'es', 'fr', 'it', 'nl', 'pl', 'pt'];
 const QUALITY_KEYS = ['qualityPreference', 'qualityAuto', 'qualityMax'];
@@ -180,6 +181,7 @@ function renderUiForLocale(navigatorLanguages, initialQualityPreference = 'auto'
       }
     },
     document: documentMock,
+    createSettingsHeader,
     console: { info() {}, warn() {}, error() {} },
     setTimeout() {
       return 1;
