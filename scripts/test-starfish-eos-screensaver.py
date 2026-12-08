@@ -79,6 +79,7 @@ FIXTURE = r'''
 #include <vector>
 
 #include "starfish_av_session_state.h"
+#include "starfish_optional_apis.h"
 #include "starfish_rate_replay.h"
 #include "starfish_rate_transition.h"
 #include "starfish_video_configuration.h"
@@ -1333,6 +1334,7 @@ with tempfile.TemporaryDirectory(prefix='ytaf-eos-screensaver-') as temp_dir:
             '-fno-sanitize-recover=all',
             '-I' + str(REPO_ROOT / 'cobalt-platform/webos/arm'),
             str(source_file),
+            '-ldl',
             '-o',
             str(binary_file),
         ],
