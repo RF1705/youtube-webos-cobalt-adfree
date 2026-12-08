@@ -1,6 +1,7 @@
 #include "starboard/webos/arm/background_audio_visualizer.h"
 
 #include <GLES2/gl2.h>
+#include <dlfcn.h>
 #include "third_party/opus/include/opus.h"
 
 #include <algorithm>
@@ -49,16 +50,59 @@ struct Packet {
   int64_t pts;
 };
 
+// Validate a complete single AAC-LC ADTS access unit, including its length
+// and config. Do not classify arbitrary raw AAC by the syncword alone.
+bool IsAdts(const std::vector<uint8_t>& bytes,
+            const std::array<uint8_t, 2>& asc) {
+  if (bytes.size() < 7 || bytes[0] != 0xff ||
+      (bytes[1] & 0xf6) != 0xf0 || (bytes[6] & 3) != 0) return false;
+  const unsigned length = ((bytes[3] & 3) << 11) |
+                          (bytes[4] << 3) | (bytes[5] >> 5);
+  const unsigned header = (bytes[1] & 1) ? 7 : 9;
+  const unsigned object = (bytes[2] >> 6) + 1;
+  const unsigned rate = (bytes[2] >> 2) & 15;
+  const unsigned channels = ((bytes[2] & 1) << 2) | (bytes[3] >> 6);
+  return length == bytes.size() && length > header &&
+      object == (asc[0] >> 3) &&
+      rate == (((asc[0] & 7) << 1) | (asc[1] >> 7)) &&
+      channels == ((asc[1] >> 3) & 15);
+}
+
+bool WrapAdts(const std::vector<uint8_t>& raw,
+              const std::array<uint8_t, 2>& asc,
+              std::vector<uint8_t>* framed) {
+  const unsigned object = asc[0] >> 3;
+  const unsigned rate = ((asc[0] & 7) << 1) | (asc[1] >> 7);
+  const unsigned channels = (asc[1] >> 3) & 15;
+  // ADTS's channel field is 3 bits and its frame length 13 bits.
+  if (!framed || raw.empty() || raw.size() > 8191 - 7 ||
+      object != 2 || rate >= 13 || !channels || channels > 7 ||
+      (asc[1] & 7) != 0) return false;
+  const unsigned length = static_cast<unsigned>(raw.size()) + 7;
+  framed->resize(length);
+  auto* p = framed->data();
+  p[0] = 0xff;
+  p[1] = 0xf1;  // MPEG-4, layer 0, no CRC.
+  p[2] = static_cast<uint8_t>(((object - 1) << 6) | (rate << 2) | (channels >> 2));
+  p[3] = static_cast<uint8_t>(((channels & 3) << 6) | (length >> 11));
+  p[4] = static_cast<uint8_t>(length >> 3);
+  p[5] = static_cast<uint8_t>(((length & 7) << 5) | 0x1f);
+  p[6] = 0xfc;  // VBR fullness 0x7ff, one raw_data_block.
+  std::copy(raw.begin(), raw.end(), framed->begin() + 7);
+  return true;
+}
+
 class Decoder {
  public:
   ~Decoder() { Reset(); }
   void Reset() {
-    if (opus_) opus_decoder_destroy(opus_);
-    if (aac_) libfdkaac::aacDecoder_Close(aac_);
-    opus_ = nullptr;
-    aac_ = nullptr;
-    used_ = 0;
-    sample_rate_ = 0;
+    CloseCodecs();
+    aac_adts_ = false;
+    aac_failures_ = 0;
+    aac_retry_at_ = {};
+    channels_ = 0;
+    asc_ = {};
+    have_config_ = false;
     previous_pts_ = -1;
   }
 
@@ -66,14 +110,24 @@ class Decoder {
   uint64_t errors() const { return errors_; }
   bool Decode(Packet& packet, Spectrum::Levels* levels) {
     // Drop discontinuities rather than combining unrelated PCM windows.
-    if (previous_pts_ >= 0 &&
-        (packet.pts <= previous_pts_ || packet.pts - previous_pts_ > 150000))
-      Reset();
-    if ((opus_ || aac_) &&
-        (packet.channels != channels_ || packet.opus != (opus_ != nullptr) ||
+    if (have_config_ &&
+        (packet.channels != channels_ || packet.opus != is_opus_ ||
          (!packet.opus && packet.asc != asc_))) Reset();
-    if (!opus_ && !aac_ && !Open(packet)) return false;
+    if (previous_pts_ >= 0 &&
+        (packet.pts <= previous_pts_ || packet.pts - previous_pts_ > 150000)) {
+      // Preserve a proven ADTS selection across ordinary gaps in the tap.
+      CloseCodecs();
+      aac_failures_ = 0;
+    }
+    if (!have_config_) {
+      channels_ = packet.channels;
+      asc_ = packet.asc;
+      is_opus_ = packet.opus;
+      have_config_ = true;
+    }
     previous_pts_ = packet.pts;
+    if (!packet.opus) return DecodeAac(packet, levels);
+    if (!opus_ && !OpenOpus()) return false;
     if (packet.opus) {
       // The shared Starfish Opus backend admits mapping family 0 only.
       const int frames = opus_decode_float(opus_, packet.bytes.data(),
@@ -82,66 +136,148 @@ class Decoder {
       ++decoded_;
       return Append(opus_pcm_.data(), frames, channels_, 48000, 1.0f, levels);
     }
-    UCHAR* data = packet.bytes.data();
-    const UINT size = static_cast<UINT>(packet.bytes.size());
-    UINT valid = size;
-    const auto fill = libfdkaac::aacDecoder_Fill(aac_, &data, &size, &valid);
-    if (fill != AAC_DEC_OK || valid != 0) {
-      Error("aac_fill", fill != AAC_DEC_OK ? static_cast<int>(fill) : -1);
-      Reset(); return false;
-    }
-    const auto result = libfdkaac::aacDecoder_DecodeFrame(
-        aac_, aac_pcm_.data(), static_cast<INT>(aac_pcm_.size()), 0);
-    if (result != AAC_DEC_OK) {
-      if (result != AAC_DEC_NOT_ENOUGH_BITS) { Error("aac_decode", result); Reset(); }
-      return false;
-    }
-    const auto* info = libfdkaac::aacDecoder_GetStreamInfo(aac_);
-    if (!info || info->numChannels < 1 || info->numChannels > 8 ||
-        info->frameSize <= 0 ||
-        static_cast<size_t>(info->frameSize) * info->numChannels > aac_pcm_.size()) {
-      Error("aac_stream_info", -1);
-      Reset();
-      return false;
-    }
-    ++decoded_;
-    return Append(aac_pcm_.data(), info->frameSize, info->numChannels,
-                  info->sampleRate, 1.0f / 32768.0f, levels);
+    return false;
   }
 
  private:
+  void CloseCodecs() {
+    if (opus_) opus_decoder_destroy(opus_);
+    opus_ = nullptr;
+    CloseAac();
+  }
+
+  void CloseAac() {
+    if (aac_) libfdkaac::aacDecoder_Close(aac_);
+    aac_ = nullptr;
+    used_ = 0;
+    sample_rate_ = 0;
+  }
+
+  bool DecodeAac(Packet& packet, Spectrum::Levels* levels) {
+    const bool native_adts = IsAdts(packet.bytes, packet.asc);
+    if (native_adts && !aac_adts_) {
+      CloseAac();
+      aac_adts_ = true;
+      aac_failures_ = 0;
+      aac_retry_at_ = {};
+      SB_LOG(INFO) << "[background-audio] AAC transport detected=adts";
+    }
+    if (Clock::now() < aac_retry_at_) return false;
+    // Try the existing RAW decoder first for raw access units; switch once
+    // after three consecutive hard errors. Retain the selected transport.
+    for (unsigned attempt = 0; attempt < 2; ++attempt) {
+      if (!aac_ && !OpenAac()) {
+        if (AacFailure()) continue;
+        return false;
+      }
+      auto* input = &packet.bytes;
+      if (aac_adts_ && !native_adts) {
+        if (!WrapAdts(packet.bytes, packet.asc, &adts_buffer_)) {
+          Error("aac_adts_wrap", -1);
+          return false;
+        }
+        input = &adts_buffer_;
+      }
+      UCHAR* data = input->data();
+      const UINT size = static_cast<UINT>(input->size());
+      UINT valid = size;
+      const auto fill = libfdkaac::aacDecoder_Fill(aac_, &data, &size, &valid);
+      if (fill != AAC_DEC_OK || valid != 0) {
+        Error("aac_fill", fill != AAC_DEC_OK ? static_cast<int>(fill) : -1);
+        // A partially submitted packet is not safe to append again.
+        CloseAac();
+        if (AacFailure()) continue;
+        return false;
+      }
+      const auto result = libfdkaac::aacDecoder_DecodeFrame(
+          aac_, aac_pcm_.data(), static_cast<INT>(aac_pcm_.size()), 0);
+      if (result == AAC_DEC_NOT_ENOUGH_BITS) return false;
+      if (result != AAC_DEC_OK) {
+        Error("aac_decode", result);
+        if (AacFailure()) continue;
+        return false;
+      }
+      const auto* info = libfdkaac::aacDecoder_GetStreamInfo(aac_);
+      if (!info || info->numChannels < 1 || info->numChannels > 8 ||
+          info->sampleRate < 8000 || info->sampleRate > 192000 ||
+          info->frameSize <= 0 ||
+          static_cast<size_t>(info->frameSize) * info->numChannels > aac_pcm_.size()) {
+        Error("aac_stream_info", -1);
+        if (AacFailure()) continue;
+        return false;
+      }
+      aac_failures_ = 0;
+      ++decoded_;
+      return Append(aac_pcm_.data(), info->frameSize, info->numChannels,
+                    info->sampleRate, 1.0f / 32768.0f, levels);
+    }
+    return false;
+  }
+
+  // Reset only after a bounded run of hard errors. The ADTS fallback is
+  // sticky for this stream, and repeated ADTS failure backs off for 1 s.
+  bool AacFailure() {
+    used_ = 0;
+    if (++aac_failures_ < 3) return false;
+    CloseAac();
+    aac_failures_ = 0;
+    if (!aac_adts_) {
+      aac_adts_ = true;
+      SB_LOG(INFO) << "[background-audio] AAC transport fallback=adts";
+      return true;
+    }
+    aac_retry_at_ = Clock::now() + std::chrono::seconds(1);
+    SB_LOG(WARNING) << "[background-audio] AAC ADTS retry delayed";
+    return false;
+  }
+
   void Error(const char* stage, int code) {
     ++errors_;
     const auto now = Clock::now();
     if (last_error_ == Clock::time_point{} || now - last_error_ >= std::chrono::seconds(5)) {
       last_error_ = now;
       SB_LOG(WARNING) << "[background-audio] decoder error stage=" << stage
-                      << " code=" << code << " total=" << errors_;
+                      << " code=" << code << " total=" << errors_
+                      << " transport=" << (aac_adts_ ? "adts" : "raw");
     }
   }
-  bool Open(const Packet& packet) {
-    channels_ = packet.channels;
-    asc_ = packet.asc;
-    if (packet.opus) {
-      if (channels_ < 1 || channels_ > 2) return false;
-      int error = OPUS_OK;
-      opus_ = opus_decoder_create(48000, channels_, &error);
-      if (error != OPUS_OK || !opus_) { Reset(); return false; }
-      return true;
-    }
+  bool OpenOpus() {
+    if (channels_ < 1 || channels_ > 2) return false;
+    int error = OPUS_OK;
+    opus_ = opus_decoder_create(48000, channels_, &error);
+    if (error != OPUS_OK || !opus_) { Reset(); return false; }
+    return true;
+  }
+
+  bool OpenAac() {
     if (!libfdkaac::LibfdkaacHandle::GetHandle()->IsLoaded()) {
       Error("aac_library", -1); return false;
     }
-    aac_ = libfdkaac::aacDecoder_Open(TT_MP4_RAW, 1);
-    if (!aac_) { Error("aac_open", -1); return false; }
-    UCHAR* config = asc_.data();
-    const UINT size = static_cast<UINT>(asc_.size());
-    const auto configured = libfdkaac::aacDecoder_ConfigRaw(aac_, &config, &size);
-    if (configured != AAC_DEC_OK) {
-      Error("aac_config", configured);
-      Reset();
-      return false;
+    if (!aac_library_logged_) {
+      Dl_info info{};
+      const bool found = dladdr(reinterpret_cast<const void*>(
+          libfdkaac::aacDecoder_DecodeFrame), &info) != 0;
+      SB_LOG(INFO) << "[background-audio] AAC library="
+                   << (found && info.dli_fname ? info.dli_fname : "unknown");
+      aac_library_logged_ = true;
     }
+    aac_ = libfdkaac::aacDecoder_Open(aac_adts_ ? TT_MP4_ADTS : TT_MP4_RAW, 1);
+    if (!aac_) { Error("aac_open", -1); return false; }
+    if (!aac_adts_) {
+      auto config_bytes = asc_;
+      UCHAR* config = config_bytes.data();
+      const UINT size = static_cast<UINT>(config_bytes.size());
+      const auto configured = libfdkaac::aacDecoder_ConfigRaw(aac_, &config, &size);
+      if (configured != AAC_DEC_OK) {
+        Error("aac_config", configured);
+        CloseAac();
+        return false;
+      }
+    }
+    SB_LOG(INFO) << "[background-audio] AAC decoder opened transport="
+                 << (aac_adts_ ? "adts" : "raw")
+                 << " asc=" << static_cast<unsigned>(asc_[0]) << ","
+                 << static_cast<unsigned>(asc_[1]) << " channels=" << channels_;
     return true;
   }
 
@@ -169,6 +305,11 @@ class Decoder {
   Clock::time_point last_error_{};
   OpusDecoder* opus_ = nullptr;
   HANDLE_AACDECODER aac_ = nullptr;
+  bool have_config_ = false, is_opus_ = false;
+  bool aac_adts_ = false, aac_library_logged_ = false;
+  unsigned aac_failures_ = 0;
+  Clock::time_point aac_retry_at_{};
+  std::vector<uint8_t> adts_buffer_;
   unsigned channels_ = 0;
   std::array<uint8_t, 2> asc_{};
   int sample_rate_ = 0;
