@@ -24,9 +24,11 @@ playback changes. No change to audio/video playback or app permissions.
 ## Long press / visualizer (experimental)
 
 Hold Blue for at least 700 ms and release to toggle the visualizer. Short
-Blue still requests native Screen Off after its delay. Other navigation
-or pointer input exits the visualizer; volume/power keys do not explicitly
-exit it. Backgrounding or ending the shared player releases analysis state.
+Blue still requests native Screen Off after its delay. Left/right cycle
+three spectrum styles (vertical, mirrored, horizontal) in both directions.
+Other navigation or pointer input exits the visualizer and consumes the
+exit gesture rather than passing it through to YouTube. Volume, mute and
+power keys do not explicitly exit it. Backgrounding or ending the shared player releases analysis state.
 The decoder runs independently of the Starfish pipeline and never outputs
 sound or changes playback rate, routing, codec selection or timestamps.
 
@@ -39,11 +41,16 @@ sound or changes playback rate, routing, codec selection or timestamps.
   On activation a bounded, non-mutating visit of the existing replay history
   primes the queue. The analysis thread sleeps while disabled and releases
   its decoder on reset/deactivation.
-- Decode against the native media clock (80 ms lead, discard packets more
-  than 250 ms late). Paused/stale output is silent, and seeks/reloads reset
-  analysis. Clock alignment is approximate, not sample-accurate.
+- Decode against the native media clock: Opus uses an 80 ms lead and 250 ms
+  late limit; AAC uses a 200 ms lead and 1 s late limit to accommodate the
+  projected native clock. Paused/stale output falls back to a dim baseline;
+  seeks/reloads reset analysis. Clock alignment is approximate, not
+  sample-accurate. Five-second cumulative analysis diagnostics report queue
+  depth, head timestamp offset, packet counts, decoder errors and FFT output;
+  decoder failure codes are rate-limited.
 - 2048-sample mono PCM, Hann-windowed FFT, 24 logarithmic bands, dBFS.
-- Render a black opaque background and dim moving bars immediately before
+- Render a black opaque background and smoothed, dim moving spectra with
+  a visible idle baseline immediately before
   Cobalt's existing display EGL swap. Force a refresh approximately every
   40 ms (25 fps target), plus a final UI redraw on exit. Restore GL state
   and mark the overwritten framebuffer invalid for partial redraw.
@@ -60,7 +67,8 @@ sound or changes playback rate, routing, codec selection or timestamps.
   the same branch, install the resulting IPK (not a webapp-only update).
 - Playing video: short Blue press should turn the physical panel off once
   after release, with uninterrupted audio; repeat with a remote held still.
-- While dark: volume/mute should not request wake; pointer movement or
+- While dark: volume should not request wake; mute may wake the panel at
+  the webOS system level. Pointer movement or
   OK/arrow should wake through webOS. Verify the following key works and
   no stale wake request produces -102.
 - Test Blue while off, rapid repeats, a canceled gesture, missing keyup,
@@ -68,7 +76,8 @@ sound or changes playback rate, routing, codec selection or timestamps.
 - Hold Blue for >=700 ms and release during eligible Opus or AAC playback:
   spectrum appears, audio stays uninterrupted, no short-press screen-off
   request, video plane is fully covered. Check pause/resume, seeking, rate
-  changes, another long press, navigation, volume, pointer movement, and
+  changes, left/right style cycling (without seeking), another long press,
+  navigation (without activating YouTube), volume, pointer movement, and
   whether the original UI and native video restore immediately.
 - Repeat on the legacy backend: long press must be a no-op, not mute or
   obscure playback. Measure CPU load and check A/V stability on older TVs.
@@ -76,7 +85,9 @@ sound or changes playback rate, routing, codec selection or timestamps.
   rooted status, and whether getPowerState subscription actually delivers
   both Screen Off and Active.
 - Prior hardware evidence: LG 55NANO80SPA, rooted, webOS 6.5; issue comment
-  https://github.com/RF1705/youtube-webos-cobalt-adfree/issues/143#issuecomment-7494821830.
+  https://github.com/RF1705/youtube-webos-cobalt-adfree/issues/143#issuecomment-7500205776.
+  Screen Off and Opus visualization passed on commit f258c2c; the AAC live
+  spectrum was blank. The updated AAC timing and diagnostics require retest.
   Non-rooted and webOS 26 still require verification.
 
 ## Host regression test
@@ -89,6 +100,7 @@ c++ -std=c++14 -Wall -Wextra -Werror -I cobalt-platform/webos/arm \
 
 This tests timing, repeat filtering, wake state, cancellation and tick wrap.
 The spectrum unit test and test-background-audio-decoders.py additionally
-exercise the actual analysis worker using real Opus and raw AAC packets.
+exercise the actual analysis worker using real Opus and raw AAC packets,
+including a 500 ms AAC clock offset and cyclic style selection.
 CI builds FDK-AAC from the pinned source for the latter. These host tests
 are not a Cobalt ARM cross-build or an SDL/Luna/GL/compositor hardware test.
