@@ -23,6 +23,28 @@ source = r'''
 
 using namespace starboard::shared::webos;
 
+// Inject the reported firmware error only for RAW transport; ADTS is decoded
+// by the real FDK library. This verifies recovery, not just header synthesis.
+using namespace starboard::shared;
+decltype(libfdkaac::aacDecoder_Open) real_open = nullptr;
+decltype(libfdkaac::aacDecoder_DecodeFrame) real_decode = nullptr;
+bool raw_transport = false;
+unsigned raw_opens = 0, adts_opens = 0, forced_errors = 0;
+HANDLE_AACDECODER TrackOpen(TRANSPORT_TYPE transport, UINT layers) {
+  raw_transport = transport == TT_MP4_RAW;
+  if (raw_transport) ++raw_opens;
+  else if (transport == TT_MP4_ADTS) ++adts_opens;
+  return real_open(transport, layers);
+}
+AAC_DECODER_ERROR FailRaw(HANDLE_AACDECODER handle, INT_PCM* pcm,
+                          const INT size, const UINT flags) {
+  if (raw_transport) {
+    ++forced_errors;
+    return AAC_DEC_UNKNOWN;
+  }
+  return real_decode(handle, pcm, size, flags);
+}
+
 int main(int argc, char** argv) {
   assert(argc == 2);
   assert(!ToggleBackgroundAudioVisualizer());
@@ -94,7 +116,7 @@ int main(int argc, char** argv) {
   std::vector<uint8_t> bytes{std::istreambuf_iterator<char>(in), {}};
   assert(!bytes.empty());
   outputs = 0;
-  std::vector<std::vector<uint8_t>> aac_packets;
+  std::vector<std::vector<uint8_t>> aac_packets, adts_packets;
   int64_t pts = 0;
   for (size_t off = 0; off < bytes.size();) {
     assert(off + 7 <= bytes.size());
@@ -108,12 +130,62 @@ int main(int argc, char** argv) {
     packet.pts = pts;
     packet.bytes.assign(p + header, p + size);
     aac_packets.push_back(packet.bytes);
+    adts_packets.emplace_back(p, p + size);
     if (decoder.Decode(packet, &levels)) ++outputs;
     pts += 21333; off += size;
   }
   assert(outputs > 3);
   assert(*std::max_element(levels.begin(), levels.end()) > 0.1f);
   decoder.Reset();
+
+  const std::array<uint8_t, 2> config{0x11, 0x90};
+  std::vector<uint8_t> wrapped;
+  assert(WrapAdts(aac_packets.front(), config, &wrapped));
+  assert(IsAdts(wrapped, config));
+  assert(IsAdts(adts_packets.front(), config));
+  assert(!IsAdts(wrapped, {0x12, 0x10}));
+  auto invalid = wrapped;
+  invalid.pop_back();
+  assert(!IsAdts(invalid, config));
+  assert(!WrapAdts(std::vector<uint8_t>(8192), config, &wrapped));
+  assert(!WrapAdts(aac_packets.front(), {0x11, 0x80}, &wrapped));
+
+  // Decode real ADTS packets without wrapping them twice.
+  outputs = 0;
+  pts = 0;
+  for (auto& bytes : adts_packets) {
+    Packet packet{};
+    packet.channels = 2; packet.asc = config; packet.pts = pts;
+    packet.bytes = bytes;
+    if (decoder.Decode(packet, &levels)) ++outputs;
+    pts += 21333;
+  }
+  assert(outputs > 3);
+  assert(*std::max_element(levels.begin(), levels.end()) > 0.1f);
+  decoder.Reset();
+
+  // Force code 5 on RAW, exactly as observed on webOS. Verify the fallback
+  // opens once, produces genuine FFT output and survives a timestamp gap.
+  real_open = libfdkaac::aacDecoder_Open;
+  real_decode = libfdkaac::aacDecoder_DecodeFrame;
+  libfdkaac::aacDecoder_Open = TrackOpen;
+  libfdkaac::aacDecoder_DecodeFrame = FailRaw;
+  outputs = 0;
+  pts = 0;
+  for (size_t i = 0; i < aac_packets.size(); ++i) {
+    if (i == aac_packets.size() / 2) pts += 250000;
+    Packet packet{};
+    packet.channels = 2; packet.asc = config; packet.pts = pts;
+    packet.bytes = aac_packets[i];
+    if (decoder.Decode(packet, &levels)) ++outputs;
+    pts += 21333;
+  }
+  assert(forced_errors == 3 && raw_opens == 1 && adts_opens == 2);
+  assert(outputs > 3);
+  assert(*std::max_element(levels.begin(), levels.end()) > 0.1f);
+  decoder.Reset();
+  libfdkaac::aacDecoder_Open = real_open;
+  libfdkaac::aacDecoder_DecodeFrame = real_decode;
 
   // Reproduce a live AAC presentation clock leading the packet timestamps
   // by 500 ms. The previous 250 ms discard policy dropped every packet.
@@ -168,4 +240,4 @@ with tempfile.TemporaryDirectory(prefix="ytaf-visualizer-") as directory:
                     "-lopus", "-lGLESv2", "-ldl", "-o", str(binary)], check=True)
     subprocess.run([str(binary), str(root / "scripts/fixtures/aac/stereo-48k.aac")],
                    check=True, timeout=30)
-print("Native visualizer: real Opus, raw AAC-LC, worker, reset and FFT passed")
+print("Native visualizer: real Opus, RAW/ADTS AAC-LC, forced code-5 recovery, worker and FFT passed")
