@@ -16,6 +16,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <limits>
+#include <set>
+#include <utility>
 
 #include "starboard/common/log.h"
 #include "starboard/input.h"
@@ -49,6 +51,9 @@ std::atomic<PanelState> background_panel{PanelState::kUnknown};
 LSMessageToken background_subscription = LSMESSAGE_TOKEN_INVALID;
 BackgroundAudioGesture background_gesture;
 bool background_requested_off = false;
+// Consume a whole gesture, including autorepeat and keyup after exiting.
+std::set<std::pair<int, int>> visualizer_keys;
+std::set<Uint8> visualizer_mouse_buttons;
 
 bool ScreenPowerReply(LSHandle*, LSMessage* message, void*) {
   const char* payload = LSMessageGetPayload(message);
@@ -124,6 +129,8 @@ void CancelBackgroundGesture() {
 }
 
 void ShutdownBackgroundAudio() {
+  visualizer_keys.clear();
+  visualizer_mouse_buttons.clear();
   StopBackgroundAudioVisualizer();
   CancelBackgroundGesture();
   if (background_requested_off &&
@@ -765,6 +772,8 @@ ApplicationSdl::Event* ApplicationSdl::TranslateEvent(const SDL_Event& event) {
     return nullptr;
   }
   if (event.type == SDL_APP_DIDENTERFOREGROUND) {
+    visualizer_keys.clear();
+    visualizer_mouse_buttons.clear();
     Focus(nullptr, nullptr);
     return nullptr;
   }
@@ -775,12 +784,30 @@ ApplicationSdl::Event* ApplicationSdl::TranslateEvent(const SDL_Event& event) {
 
   if (event.type == SDL_KEYDOWN || event.type == SDL_KEYUP) {
     if (HandleBackgroundBlue(event.key)) return nullptr;
-    if (event.type == SDL_KEYDOWN) {
+    const auto scan = event.key.keysym.scancode;
+    const auto key = std::make_pair(static_cast<int>(scan),
+                                    static_cast<int>(event.key.keysym.sym));
+    if (event.type == SDL_KEYUP) {
+      if (visualizer_keys.erase(key)) return nullptr;
+    } else {
       CancelBackgroundGesture();
-      const auto scan = event.key.keysym.scancode;
-      if (scan != SDL_SCANCODE_VOLUMEUP && scan != SDL_SCANCODE_VOLUMEDOWN &&
-          scan != SDL_SCANCODE_MUTE && scan != SDL_SCANCODE_AUDIOMUTE &&
-          scan != SDL_SCANCODE_POWER) StopBackgroundAudioVisualizer();
+      if (visualizer_keys.count(key)) {
+        if (event.key.repeat) return nullptr;
+        visualizer_keys.erase(key);  // recover from a missing release
+      }
+      if (BackgroundAudioActive() && scan != SDL_SCANCODE_VOLUMEUP &&
+          scan != SDL_SCANCODE_VOLUMEDOWN && scan != SDL_SCANCODE_MUTE &&
+          scan != SDL_SCANCODE_AUDIOMUTE && scan != SDL_SCANCODE_POWER) {
+        visualizer_keys.insert(key);
+        if (!event.key.repeat) {
+          const auto mapped = SdlKeyToSbKey(event.key.keysym);
+          if (mapped == kSbKeyLeft || mapped == kSbKeyRight)
+            CycleBackgroundAudioVisualizer(mapped == kSbKeyRight ? 1 : -1);
+          else
+            StopBackgroundAudioVisualizer();
+        }
+        return nullptr;
+      }
     }
     // Native webOS wakes the panel for non-volume/power input. Always forward
     // delivered keys instead of consuming one on the basis of a stale flag.
@@ -803,10 +830,19 @@ ApplicationSdl::Event* ApplicationSdl::TranslateEvent(const SDL_Event& event) {
 
   if (event.type == SDL_MOUSEMOTION || event.type == SDL_MOUSEBUTTONDOWN ||
       event.type == SDL_MOUSEBUTTONUP || event.type == SDL_MOUSEWHEEL) {
+    if (event.type == SDL_MOUSEBUTTONUP &&
+        visualizer_mouse_buttons.erase(event.button.button)) return nullptr;
     if (event.type == SDL_MOUSEBUTTONDOWN || event.type == SDL_MOUSEWHEEL ||
         (event.type == SDL_MOUSEMOTION && (event.motion.xrel || event.motion.yrel))) {
       CancelBackgroundGesture();
-      StopBackgroundAudioVisualizer();
+      if (event.type == SDL_MOUSEBUTTONDOWN)
+        visualizer_mouse_buttons.erase(event.button.button);
+      if (BackgroundAudioActive()) {
+        if (event.type == SDL_MOUSEBUTTONDOWN)
+          visualizer_mouse_buttons.insert(event.button.button);
+        StopBackgroundAudioVisualizer();
+        return nullptr;
+      }
     }
     SbInputData* data = new SbInputData();
     std::memset(data, 0, sizeof(*data));
