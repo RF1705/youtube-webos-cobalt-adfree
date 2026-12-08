@@ -202,7 +202,12 @@ function renderUiForLocale(navigatorLanguages, initialQualityPreference = 'auto'
       hook: '#395699'
     },
     isSubtitleShortcut: () => false,
-    toggleSubtitles: () => false
+    toggleSubtitles: () => false,
+    createSettingsHeader: ({ doc, titleText }) => {
+      const header = doc.createElement('div');
+      header.textContent = titleText;
+      return header;
+    }
   });
 
   vm.runInContext(checkboxSource, context);
