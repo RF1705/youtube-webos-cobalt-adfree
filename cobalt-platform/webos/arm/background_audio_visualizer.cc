@@ -63,9 +63,9 @@ bool IsAdts(const std::vector<uint8_t>& bytes,
   const unsigned rate = (bytes[2] >> 2) & 15;
   const unsigned channels = ((bytes[2] & 1) << 2) | (bytes[3] >> 6);
   return length == bytes.size() && length > header &&
-      object == (asc[0] >> 3) &&
-      rate == (((asc[0] & 7) << 1) | (asc[1] >> 7)) &&
-      channels == ((asc[1] >> 3) & 15);
+      object == static_cast<unsigned>(asc[0] >> 3) &&
+      rate == static_cast<unsigned>(((asc[0] & 7) << 1) | (asc[1] >> 7)) &&
+      channels == static_cast<unsigned>((asc[1] >> 3) & 15);
 }
 
 bool WrapAdts(const std::vector<uint8_t>& raw,
@@ -128,15 +128,12 @@ class Decoder {
     previous_pts_ = packet.pts;
     if (!packet.opus) return DecodeAac(packet, levels);
     if (!opus_ && !OpenOpus()) return false;
-    if (packet.opus) {
-      // The shared Starfish Opus backend admits mapping family 0 only.
-      const int frames = opus_decode_float(opus_, packet.bytes.data(),
-          static_cast<opus_int32>(packet.bytes.size()), opus_pcm_.data(), 5760, 0);
-      if (frames <= 0) { Error("opus_decode", frames); Reset(); return false; }
-      ++decoded_;
-      return Append(opus_pcm_.data(), frames, channels_, 48000, 1.0f, levels);
-    }
-    return false;
+    // The shared Starfish Opus backend admits mapping family 0 only.
+    const int frames = opus_decode_float(opus_, packet.bytes.data(),
+        static_cast<opus_int32>(packet.bytes.size()), opus_pcm_.data(), 5760, 0);
+    if (frames <= 0) { Error("opus_decode", frames); Reset(); return false; }
+    ++decoded_;
+    return Append(opus_pcm_.data(), frames, channels_, 48000, 1.0f, levels);
   }
 
  private:
@@ -149,6 +146,7 @@ class Decoder {
   void CloseAac() {
     if (aac_) libfdkaac::aacDecoder_Close(aac_);
     aac_ = nullptr;
+    aac_pcm_logged_ = false;
     used_ = 0;
     sample_rate_ = 0;
   }
@@ -205,6 +203,12 @@ class Decoder {
         Error("aac_stream_info", -1);
         if (AacFailure()) continue;
         return false;
+      }
+      if (aac_failures_ || !aac_pcm_logged_) {
+        SB_LOG(INFO) << "[background-audio] AAC PCM transport="
+                     << (aac_adts_ ? "adts" : "raw") << " rate=" << info->sampleRate
+                     << " channels=" << info->numChannels << " frames=" << info->frameSize;
+        aac_pcm_logged_ = true;
       }
       aac_failures_ = 0;
       ++decoded_;
@@ -306,7 +310,7 @@ class Decoder {
   OpusDecoder* opus_ = nullptr;
   HANDLE_AACDECODER aac_ = nullptr;
   bool have_config_ = false, is_opus_ = false;
-  bool aac_adts_ = false, aac_library_logged_ = false;
+  bool aac_adts_ = false, aac_library_logged_ = false, aac_pcm_logged_ = false;
   unsigned aac_failures_ = 0;
   Clock::time_point aac_retry_at_{};
   std::vector<uint8_t> adts_buffer_;
