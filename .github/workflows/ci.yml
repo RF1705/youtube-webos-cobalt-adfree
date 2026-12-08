@@ -182,6 +182,14 @@ jobs:
             -o /tmp/test-system-platform-error
           /tmp/test-system-platform-error
 
+      - name: Run stdout log redirection regression test
+        run: |
+          g++ -std=c++14 -Wall -Wextra -Werror -fsanitize=undefined \
+            -fno-sanitize-recover=all -I cobalt-platform/webos/arm \
+            scripts/test-stdout-log-config.cc \
+            -o /tmp/test-stdout-log-config
+          /tmp/test-stdout-log-config
+
       - name: Build injected web app
         working-directory: webapp
         run: |

@@ -112,6 +112,41 @@ Modes 1 and 2 respectively limit the shared backend to H.264 SDR and
 VP9/AV1 UHD SDR. They do not force YouTube's codec choice; an ineligible player
 falls back to the existing factory.
 
+### Vendor stdout logging
+
+By default, process `stdout` is redirected to `/dev/null` while `stderr`
+(including all `[YTAF ...]`, Cobalt, and Starboard `SB_LOG(...)` diagnostics)
+writes directly to the bounded `/tmp/cobalt-starterless.log`. This prevents
+high-frequency vendor library output on `stdout` (such as MStar's
+`MS_OMX_ARenderer_SetParameter: Media Sync OMX_IndexArenderPause` message on
+every 20 ms Opus packet on webOS 6 TVs) from churning RAM-backed `tmpfs` and
+evicting app diagnostics.
+
+When debugging vendor libraries, re-enable `stdout` capture into
+`/tmp/cobalt-starterless.log` with `YTAF_STDOUT_LOG=1` or an opt-in marker file:
+
+```sh
+# Per-boot (clears on cold boot):
+touch /tmp/ytaf-stdout-log.enable
+
+# Persistent across cold boots (from a root SSH shell):
+mkdir -p /media/developer/apps/usr/palm/applications/youtube.leanback.v4/.cache
+printf '1\n' > /media/developer/apps/usr/palm/applications/youtube.leanback.v4/.cache/ytaf-stdout-log.enable
+chmod 644 /media/developer/apps/usr/palm/applications/youtube.leanback.v4/.cache/ytaf-stdout-log.enable
+```
+
+Precedence is `YTAF_STDOUT_LOG` > `/tmp/ytaf-stdout-log.enable` >
+`<app HOME>/.cache/ytaf-stdout-log.enable` > default (discarded). A leading `0`
+in a higher-precedence marker overrides a lower-precedence marker. Cobalt logs
+the active mode and source at startup (`[YTAF log] stdout discarded (default)`
+or `[YTAF log] stdout captured (...)`). Remove both markers and relaunch YouTube
+to return to the default:
+
+```sh
+rm -f /tmp/ytaf-stdout-log.enable \
+  /media/developer/apps/usr/palm/applications/youtube.leanback.v4/.cache/ytaf-stdout-log.enable
+```
+
 ## Session replacement
 
 A native session is replaced in two situations, and both use
