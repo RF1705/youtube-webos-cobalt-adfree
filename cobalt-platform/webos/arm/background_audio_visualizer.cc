@@ -31,6 +31,11 @@ constexpr size_t kMaxBytes = 2 * 1024 * 1024;
 constexpr size_t kMaxPacket = 32 * 1024;
 constexpr int64_t kLeadUs = 80000;
 constexpr int64_t kMaxLateUs = 250000;
+// AAC has a projected native clock with 500 ms presentation slack.
+constexpr int64_t kAacMaxLateUs = 1000000;
+constexpr int64_t kAacLeadUs = 200000;
+constexpr unsigned kModeCount = 3;
+std::atomic<unsigned> visualizer_mode{0};
 std::atomic<bool> active{false};
 std::atomic<bool> source{false};
 std::atomic<bool> redraw{false};
@@ -57,6 +62,8 @@ class Decoder {
     previous_pts_ = -1;
   }
 
+  uint64_t decoded() const { return decoded_; }
+  uint64_t errors() const { return errors_; }
   bool Decode(Packet& packet, Spectrum::Levels* levels) {
     // Drop discontinuities rather than combining unrelated PCM windows.
     if (previous_pts_ >= 0 &&
@@ -71,32 +78,47 @@ class Decoder {
       // The shared Starfish Opus backend admits mapping family 0 only.
       const int frames = opus_decode_float(opus_, packet.bytes.data(),
           static_cast<opus_int32>(packet.bytes.size()), opus_pcm_.data(), 5760, 0);
-      if (frames <= 0) { Reset(); return false; }
+      if (frames <= 0) { Error("opus_decode", frames); Reset(); return false; }
+      ++decoded_;
       return Append(opus_pcm_.data(), frames, channels_, 48000, 1.0f, levels);
     }
     UCHAR* data = packet.bytes.data();
     const UINT size = static_cast<UINT>(packet.bytes.size());
     UINT valid = size;
-    if (libfdkaac::aacDecoder_Fill(aac_, &data, &size, &valid) != AAC_DEC_OK ||
-        valid != 0) { Reset(); return false; }
+    const auto fill = libfdkaac::aacDecoder_Fill(aac_, &data, &size, &valid);
+    if (fill != AAC_DEC_OK || valid != 0) {
+      Error("aac_fill", fill != AAC_DEC_OK ? static_cast<int>(fill) : -1);
+      Reset(); return false;
+    }
     const auto result = libfdkaac::aacDecoder_DecodeFrame(
         aac_, aac_pcm_.data(), static_cast<INT>(aac_pcm_.size()), 0);
     if (result != AAC_DEC_OK) {
-      if (result != AAC_DEC_NOT_ENOUGH_BITS) Reset();
+      if (result != AAC_DEC_NOT_ENOUGH_BITS) { Error("aac_decode", result); Reset(); }
       return false;
     }
     const auto* info = libfdkaac::aacDecoder_GetStreamInfo(aac_);
     if (!info || info->numChannels < 1 || info->numChannels > 8 ||
         info->frameSize <= 0 ||
         static_cast<size_t>(info->frameSize) * info->numChannels > aac_pcm_.size()) {
+      Error("aac_stream_info", -1);
       Reset();
       return false;
     }
+    ++decoded_;
     return Append(aac_pcm_.data(), info->frameSize, info->numChannels,
                   info->sampleRate, 1.0f / 32768.0f, levels);
   }
 
  private:
+  void Error(const char* stage, int code) {
+    ++errors_;
+    const auto now = Clock::now();
+    if (last_error_ == Clock::time_point{} || now - last_error_ >= std::chrono::seconds(5)) {
+      last_error_ = now;
+      SB_LOG(WARNING) << "[background-audio] decoder error stage=" << stage
+                      << " code=" << code << " total=" << errors_;
+    }
+  }
   bool Open(const Packet& packet) {
     channels_ = packet.channels;
     asc_ = packet.asc;
@@ -107,12 +129,16 @@ class Decoder {
       if (error != OPUS_OK || !opus_) { Reset(); return false; }
       return true;
     }
-    if (!libfdkaac::LibfdkaacHandle::GetHandle()->IsLoaded()) return false;
+    if (!libfdkaac::LibfdkaacHandle::GetHandle()->IsLoaded()) {
+      Error("aac_library", -1); return false;
+    }
     aac_ = libfdkaac::aacDecoder_Open(TT_MP4_RAW, 1);
-    if (!aac_) return false;
+    if (!aac_) { Error("aac_open", -1); return false; }
     UCHAR* config = asc_.data();
     const UINT size = static_cast<UINT>(asc_.size());
-    if (libfdkaac::aacDecoder_ConfigRaw(aac_, &config, &size) != AAC_DEC_OK) {
+    const auto configured = libfdkaac::aacDecoder_ConfigRaw(aac_, &config, &size);
+    if (configured != AAC_DEC_OK) {
+      Error("aac_config", configured);
       Reset();
       return false;
     }
@@ -139,6 +165,8 @@ class Decoder {
     return ready;
   }
 
+  uint64_t decoded_ = 0, errors_ = 0;
+  Clock::time_point last_error_{};
   OpusDecoder* opus_ = nullptr;
   HANDLE_AACDECODER aac_ = nullptr;
   unsigned channels_ = 0;
@@ -187,12 +215,15 @@ class Analysis {
 
   void Push(Packet&& packet) {
     std::unique_lock<std::mutex> lock(mutex_, std::try_to_lock);
-    if (!lock || !active.load()) return;
-    if (!queue_.empty() && packet.pts <= queue_.back().pts) return;
-    if (queue_.size() >= kMaxPackets || bytes_ + packet.bytes.size() > kMaxBytes)
-      return;
+    ++received_;
+    if (!lock || !active.load()) { ++dropped_; return; }
+    if (!queue_.empty() && packet.pts <= queue_.back().pts) { ++dropped_; return; }
+    if (queue_.size() >= kMaxPackets || bytes_ + packet.bytes.size() > kMaxBytes) {
+      ++dropped_; return;
+    }
     bytes_ += packet.bytes.size();
     queue_.push_back(std::move(packet));
+    ++enqueued_;
     cv_.notify_one();
   }
 
@@ -207,12 +238,13 @@ class Analysis {
   void Run() {
     Decoder decoder;
     uint64_t decoder_epoch = 0;
+    auto next_log = Clock::now();
     std::unique_lock<std::mutex> lock(mutex_);
     while (!quit_) {
-      cv_.wait(lock, [&] {
+      cv_.wait_for(lock, std::chrono::seconds(1), [&] {
         return quit_ || decoder_epoch != epoch_ ||
                (active.load() && playing_ && !queue_.empty() &&
-                queue_.front().pts <= clock_ + kLeadUs);
+                queue_.front().pts <= clock_ + Lead(queue_.front()));
       });
       if (quit_) break;
       if (decoder_epoch != epoch_) {
@@ -222,11 +254,31 @@ class Analysis {
         lock.lock();
         continue;
       }
-      while (!queue_.empty() && queue_.front().pts < clock_ - kMaxLateUs) {
+      if (!active.load()) continue;
+      const auto now = Clock::now();
+      if (now >= next_log) {
+        next_log = now + std::chrono::seconds(5);
+        const auto queued = queue_.size();
+        const auto delta = queued ? queue_.front().pts - clock_ : 0;
+        const auto playing = playing_;
+        const auto codec = queued ? (queue_.front().opus ? "opus" : "aac") : "empty";
+        lock.unlock();
+        SB_LOG(INFO) << "[background-audio] analysis codec=" << codec
+                     << " playing=" << playing << " queued=" << queued
+                     << " head_delta_us=" << delta << " received=" << received_.load()
+                     << " enqueued=" << enqueued_.load() << " dropped=" << dropped_.load()
+                     << " late=" << late_ << " decoded=" << decoder.decoded()
+                     << " errors=" << decoder.errors() << " spectra=" << spectra_;
+        lock.lock();
+        if (quit_ || decoder_epoch != epoch_ || !active.load()) continue;
+      }
+      if (!playing_) continue;
+      while (!queue_.empty() && queue_.front().pts < clock_ - Late(queue_.front())) {
         bytes_ -= queue_.front().bytes.size();
         queue_.pop_front();
+        ++late_;
       }
-      if (queue_.empty() || queue_.front().pts > clock_ + kLeadUs) continue;
+      if (queue_.empty() || queue_.front().pts > clock_ + Lead(queue_.front())) continue;
       Packet packet = std::move(queue_.front());
       queue_.pop_front();
       bytes_ -= packet.bytes.size();
@@ -235,12 +287,17 @@ class Analysis {
       const bool ready = decoder.Decode(packet, &levels);
       lock.lock();
       if (ready && decoder_epoch == epoch_ && active.load() && playing_) {
+        ++spectra_;
         levels_ = levels;
         updated_ = Clock::now();
       }
     }
   }
 
+  static int64_t Lead(const Packet& p) { return p.opus ? kLeadUs : kAacLeadUs; }
+  static int64_t Late(const Packet& p) { return p.opus ? kMaxLateUs : kAacMaxLateUs; }
+  std::atomic<uint64_t> received_{0}, enqueued_{0}, dropped_{0};
+  uint64_t late_ = 0, spectra_ = 0;  // worker thread only, cumulative
   std::mutex mutex_;
   std::condition_variable cv_;
   std::deque<Packet> queue_;
@@ -269,6 +326,14 @@ void BackgroundAudioSource(bool available) {
 }
 
 bool BackgroundAudioActive() { return active.load(); }
+
+void CycleBackgroundAudioVisualizer(int direction) {
+  if (!active.load() || !direction) return;
+  const unsigned mode = (visualizer_mode.load() + (direction > 0 ? 1 : kModeCount - 1)) % kModeCount;
+  visualizer_mode.store(mode);
+  redraw.store(true);
+  SB_LOG(INFO) << "[background-audio] visualizer mode=" << mode;
+}
 
 bool ToggleBackgroundAudioVisualizer() {
   if (active.load()) {
@@ -344,6 +409,16 @@ bool NeedsFrame() {
 bool Draw(int width, int height) {
   if (!active.load() || width <= 0 || height <= 0) return false;
   const auto levels = GetAnalysis().Snapshot();
+  static Spectrum::Levels smooth{};
+  static uint32_t previous_revision = 0;
+  const auto current_revision = revision.load();
+  if (previous_revision != current_revision) {
+    smooth.fill(0);
+    previous_revision = current_revision;
+  }
+  for (size_t i = 0; i < smooth.size(); ++i)
+    smooth[i] += (levels[i] - smooth[i]) * (levels[i] > smooth[i] ? 0.65f : 0.18f);
+  const auto mode = visualizer_mode.load();
   // Draw on the default display framebuffer immediately before EGL swap.
   // Opaque alpha covers the transparent native punch-out region on TVs
   // where Starfish is composited below the app. No native video is resized.
@@ -371,13 +446,31 @@ bool Draw(int width, int height) {
   const int left = width / 2 - slot * static_cast<int>(levels.size()) / 2 + shift_x;
   const int bottom = height * 3 / 10 + shift_y;
   for (size_t i = 0; i < levels.size(); ++i) {
-    const int bar = static_cast<int>(levels[i] * height * 0.40f);
-    if (bar <= 0) continue;
     const float t = static_cast<float>(i) / levels.size();
-    glScissor(left + static_cast<int>(i) * slot, bottom,
-              std::max(1, slot * 3 / 5), bar);
-    glClearColor(0.06f + t * 0.08f, 0.28f, 0.35f + t * 0.08f, 1);
-    glClear(GL_COLOR_BUFFER_BIT);
+    const int baseline = std::max(2, height / 270);
+    const int bar = std::max(baseline, static_cast<int>(smooth[i] * height * 0.40f));
+    const float brightness = 0.20f + 0.80f * smooth[i];
+    auto rect = [](int x, int y, int w, int h) {
+      glScissor(x, y, std::max(1, w), std::max(1, h));
+      glClear(GL_COLOR_BUFFER_BIT);
+    };
+    if (mode == 0) {
+      glClearColor((0.06f + t * 0.08f) * brightness, 0.28f * brightness,
+                   (0.35f + t * 0.08f) * brightness, 1);
+      rect(left + static_cast<int>(i) * slot, bottom, slot * 3 / 5, bar);
+    } else if (mode == 1) {
+      glClearColor(0.28f * brightness, (0.10f + t * 0.18f) * brightness,
+                   0.36f * brightness, 1);
+      rect(left + static_cast<int>(i) * slot, height / 2 + shift_y - bar / 2,
+           slot * 3 / 5, bar);
+    } else {
+      const int row = std::max(1, height * 3 / 4 / static_cast<int>(levels.size()));
+      const int extent = std::max(baseline, static_cast<int>(smooth[i] * width * 0.65f));
+      glClearColor((0.35f - t * 0.12f) * brightness, 0.22f * brightness,
+                   0.07f * brightness, 1);
+      rect(width / 2 + shift_x - extent / 2,
+           height / 8 + shift_y + static_cast<int>(i) * row, extent, row * 3 / 5);
+    }
   }
 
   glClearColor(clear[0], clear[1], clear[2], clear[3]);
