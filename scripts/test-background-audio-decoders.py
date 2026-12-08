@@ -57,6 +57,15 @@ int main(int argc, char** argv) {
   // advancing. Stop, seek/reset and pause must not retain old levels.
   BackgroundAudioSource(true);
   assert(ToggleBackgroundAudioVisualizer());
+  const unsigned initial_mode = visualizer_mode.load();
+  CycleBackgroundAudioVisualizer(1);
+  assert(visualizer_mode.load() == (initial_mode + 1) % kModeCount);
+  CycleBackgroundAudioVisualizer(1);
+  CycleBackgroundAudioVisualizer(1);
+  assert(visualizer_mode.load() == initial_mode);
+  CycleBackgroundAudioVisualizer(-1);
+  assert(visualizer_mode.load() == (initial_mode + kModeCount - 1) % kModeCount);
+  assert(BackgroundAudioActive());
   for (size_t i = 0; i < encoded.size(); ++i)
     BackgroundAudioPacket(true, 2, nullptr, 0, encoded[i].data(), encoded[i].size(), i*20000);
   // Best-effort enqueue can lose a packet to lock contention; provide
@@ -85,6 +94,7 @@ int main(int argc, char** argv) {
   std::vector<uint8_t> bytes{std::istreambuf_iterator<char>(in), {}};
   assert(!bytes.empty());
   outputs = 0;
+  std::vector<std::vector<uint8_t>> aac_packets;
   int64_t pts = 0;
   for (size_t off = 0; off < bytes.size();) {
     assert(off + 7 <= bytes.size());
@@ -97,12 +107,32 @@ int main(int argc, char** argv) {
     packet.opus = false; packet.channels = 2; packet.asc = {0x11, 0x90};
     packet.pts = pts;
     packet.bytes.assign(p + header, p + size);
+    aac_packets.push_back(packet.bytes);
     if (decoder.Decode(packet, &levels)) ++outputs;
     pts += 21333; off += size;
   }
   assert(outputs > 3);
   assert(*std::max_element(levels.begin(), levels.end()) > 0.1f);
   decoder.Reset();
+
+  // Reproduce a live AAC presentation clock leading the packet timestamps
+  // by 500 ms. The previous 250 ms discard policy dropped every packet.
+  BackgroundAudioSource(true);
+  assert(ToggleBackgroundAudioVisualizer());
+  const uint8_t asc[] = {0x11, 0x90};
+  nonzero = false;
+  for (int i = 0; i < 80 && !nonzero; ++i) {
+    const int64_t packet_pts = 10000000 + i * 21333;
+    auto& p = aac_packets[i % aac_packets.size()];
+    BackgroundAudioClock(packet_pts + 500000, true);
+    BackgroundAudioPacket(false, 2, asc, sizeof(asc), p.data(), p.size(), packet_pts);
+    std::this_thread::sleep_for(std::chrono::milliseconds(22));
+    const auto snapshot = GetAnalysis().Snapshot();
+    nonzero = *std::max_element(snapshot.begin(), snapshot.end()) > 0.1f;
+  }
+  assert(nonzero);
+  StopBackgroundAudioVisualizer();
+  BackgroundAudioSource(false);
   return 0;
 }
 '''
