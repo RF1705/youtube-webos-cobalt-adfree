@@ -12,6 +12,7 @@
 #include "starboard/common/string.h"
 #include "starboard/shared/starboard/media/mime_type.h"
 #include "starboard/webos/arm/application_sdl.h"
+#include "starboard/webos/arm/starfish_optional_apis.h"
 
 namespace starboard {
 namespace shared {
@@ -342,9 +343,13 @@ void StarfishVideoDecoder::ApplyHdrInfo(
   if (payload.empty() || payload == last_hdr_payload_) {
     return;
   }
-  if (media_api_->setHdrInfo(payload.c_str())) {
+  const auto status =
+      TrySetStarfishHdrInfo(media_api_.get(), payload.c_str());
+  if (status == StarfishSetHdrInfoStatus::kAccepted) {
     last_hdr_payload_ = payload;
     SB_LOG(INFO) << "Applied Starfish HDR metadata: " << payload;
+  } else if (status == StarfishSetHdrInfoStatus::kUnavailable) {
+    last_hdr_payload_ = payload;
   } else {
     SB_LOG(WARNING) << "Starfish setHdrInfo() rejected: " << payload;
   }

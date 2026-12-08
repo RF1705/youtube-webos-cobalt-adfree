@@ -24,6 +24,7 @@
 #include "starboard/webos/arm/shared_av_experiment.h"
 #include "starboard/webos/arm/starfish_audio_timing.h"
 #include "starboard/webos/arm/starfish_av_session_state.h"
+#include "starboard/webos/arm/starfish_optional_apis.h"
 #include "starboard/webos/arm/starfish_video_configuration.h"
 #include "starboard/webos/arm/starfish_rate_replay.h"
 #include "starboard/webos/arm/starfish_rate_transition.h"
@@ -1294,10 +1295,14 @@ class Owner : public player::JobQueue::JobOwner {
             static_cast<unsigned long long>(session.generation));
     } else if (loaded && !hdr_payload.empty() &&
                hdr_payload != session.applied_hdr_payload) {
-      const bool accepted = session.api->setHdrInfo(hdr_payload.c_str());
+      const auto status =
+          TrySetStarfishHdrInfo(session.api.get(), hdr_payload.c_str());
       session.applied_hdr_payload = hdr_payload;
-      Trace("HDR metadata generation=%llu accepted=%d",
-            static_cast<unsigned long long>(session.generation), accepted);
+      if (status != StarfishSetHdrInfoStatus::kUnavailable) {
+        Trace("HDR metadata generation=%llu accepted=%d",
+              static_cast<unsigned long long>(session.generation),
+              status == StarfishSetHdrInfoStatus::kAccepted);
+      }
     }
     if (loaded && volume != session.volume) {
       const auto payload = FormatString("{\"volume\":%d}", int(std::lround(volume * 100)));
