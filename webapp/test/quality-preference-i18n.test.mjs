@@ -59,6 +59,8 @@ function renderUiForLocale(navigatorLanguages, initialQualityPreference = 'auto'
       dataset: {},
       listeners: {},
       style: {},
+      clientWidth: 0,
+      clientHeight: 0,
       textContent: '',
       classList: {
         add(...tokens) {
@@ -176,6 +178,8 @@ function renderUiForLocale(navigatorLanguages, initialQualityPreference = 'auto'
     body: {
       appendChild(child) {
         appendedToBody.push(child);
+        child.clientWidth = 1000;
+        child.clientHeight = 600;
         return child;
       }
     },
@@ -398,7 +402,8 @@ test('settings columns use fixed horizontal geometry independent of focused cont
   assert.match(sidebar, /max-width:\s*30%/);
   assert.match(viewport, /position:\s*absolute/);
   assert.match(viewport, /left:\s*32%/);
-  assert.match(viewport, /right:\s*0;/);
+  assert.match(viewport, /width:\s*68%/);
+  assert.match(viewport, /height:\s*100%/);
 });
 
 test('native horizontal focus scrolling is cleared in both menu zones', () => {
@@ -413,4 +418,34 @@ test('native horizontal focus scrolling is cleared in both menu zones', () => {
     ui.key(key, code);
     containers.forEach((element) => assert.equal(element.scrollLeft, 0));
   }
+});
+
+test('visible settings shell has nonzero explicit rectangles and aligned header/footer', () => {
+  const ui = renderUiForLocale(['de']);
+  ui.key('Green', 404);
+  assert.equal(ui.container.style.display, 'block');
+  const [header, layout, footer] = ui.container.children;
+  const [sidebar, viewport] = layout.children;
+  const px = (value) => Number.parseInt(value, 10);
+  const height = px(layout.style.height);
+  assert.ok(height > 0);
+  assert.equal(px(sidebar.style.height), height);
+  assert.equal(px(viewport.style.height), height);
+  assert.ok(px(layout.style.top) >= px(header.style.top) + px(header.style.height));
+  assert.ok(px(footer.style.top) >= px(layout.style.top) + height);
+  assert.ok(px(footer.style.top) + px(footer.style.height) <= ui.container.clientHeight);
+  assert.ok(px(sidebar.style.width) < px(viewport.style.left));
+  assert.equal(px(viewport.style.left) + px(viewport.style.width), px(layout.style.width));
+  assert.deepEqual(footer.children.map((child, i) => child.classList.contains(
+    ['ytaf-footer-left', 'ytaf-footer-center', 'ytaf-footer-right'][i]
+  )), [true, true, true]);
+  const before = [layout, sidebar, viewport].map((element) => JSON.stringify(element.style));
+  ui.key('ArrowRight', 39);
+  ui.key('ArrowDown', 40);
+  ui.key('ArrowLeft', 37);
+  assert.deepEqual([layout, sidebar, viewport].map((element) => JSON.stringify(element.style)), before);
+  const css = readFileSync(new URL('../src/ui.css', import.meta.url), 'utf8');
+  assert.match(css, /\.ytaf-ui-container \.ytaf-ui-version\s*\{[^}]*right:\s*0;/);
+  assert.match(css, /\.ytaf-footer-center\s*\{[^}]*text-align:\s*center;/);
+  assert.match(css, /\.ytaf-footer-right\s*\{[^}]*text-align:\s*right;/);
 });

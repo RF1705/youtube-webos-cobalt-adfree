@@ -606,8 +606,9 @@ export function userScriptStartUI() {
   uiContainer.appendChild(layout);
   const footer = document.createElement('div');
   footer.classList.add('ytaf-settings-footer');
-  [['↑ ↓ ← →', text('menuNavigate')], ['OK', text('menuSelect')], ['●', text('menuGreenClose')]].forEach(([key, label]) => {
+  [['↑ ↓ ← →', text('menuNavigate'), 'left'], ['OK', text('menuSelect'), 'center'], ['●', text('menuGreenClose'), 'right']].forEach(([key, label, alignment]) => {
     const hint = document.createElement('span');
+    hint.classList.add('ytaf-footer-' + alignment);
     const keyElement = document.createElement('b');
     keyElement.textContent = key;
     hint.appendChild(keyElement);
@@ -652,10 +653,55 @@ export function userScriptStartUI() {
     return uiContainer.style.display !== 'none' && uiContainer.style.visibility !== 'hidden';
   }
 
+  // Cobalt 23 can collapse a flex item whose children are all absolutely
+  // positioned. Do not use flex for the outer shell or rely on top+bottom
+  // to infer height. Set explicit pixel rectangles from the visible panel.
+  function sizeSettingsLayout() {
+    const width = uiContainer.clientWidth;
+    const height = uiContainer.clientHeight;
+    if (!(width > 0 && height > 0)) return; // CSS has a viewport-unit fallback.
+    const inset = Math.round(width * 0.024);
+    const innerWidth = width - 2 * inset;
+    const top = Math.round(height * 0.029);
+    const headerHeight = Math.round(height * 0.072);
+    const gap = Math.round(height * 0.024);
+    const footerHeight = Math.round(height * 0.06);
+    const footerTop = height - top - footerHeight;
+    const bodyTop = top + headerHeight + gap;
+    const bodyHeight = Math.max(1, footerTop - gap - bodyTop);
+    const sidebarWidth = Math.round(innerWidth * 0.30);
+    const viewportLeft = Math.round(innerWidth * 0.32);
+    function rect(element, x, y, w, h) {
+      Object.assign(element.style, {
+        left: x + 'px',
+        top: y + 'px',
+        width: w + 'px',
+        height: h + 'px',
+        right: 'auto',
+        bottom: 'auto'
+      });
+    }
+    rect(divTitle, inset, top, innerWidth, headerHeight);
+    rect(layout, inset, bodyTop, innerWidth, bodyHeight);
+    rect(sidebar, 0, 0, sidebarWidth, bodyHeight);
+    sidebar.style.maxWidth = sidebarWidth + 'px';
+    rect(menuViewport, viewportLeft, 0, innerWidth - viewportLeft, bodyHeight);
+    rect(footer, inset, footerTop, innerWidth, footerHeight);
+  }
+
   function applyVisibleContainerStyles() {
-    uiContainer.style.display = 'flex';
+    uiContainer.style.display = 'block';
     uiContainer.style.visibility = 'visible';
     uiContainer.style.pointerEvents = 'auto';
+    sizeSettingsLayout();
+  }
+
+  if (typeof window.addEventListener === 'function') {
+    window.addEventListener('resize', () => {
+      if (!isContainerOpen()) return;
+      sizeSettingsLayout();
+      queueMenuItemScroll(document.activeElement);
+    });
   }
 
   function focusMenuItem(preferredTabIndex = lastTabIndex) {
