@@ -48,11 +48,11 @@ function add(name, label, value, options, callback = null) {
     'click',
     (event) => {
       if (Number(wrapper.dataset.ytafIgnoreClickUntil || 0) > Date.now()) {
-        delete wrapper.dataset.ytafIgnoreClickUntil;
         event.preventDefault();
         event.stopPropagation();
         return;
       }
+      if (typeof control.focus === 'function') control.focus();
       cycle(name);
     },
     true

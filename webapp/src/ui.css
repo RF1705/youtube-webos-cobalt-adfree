@@ -147,7 +147,7 @@
 .ytaf-ui-container div.blockquote { margin: 0; padding: 0; border: 0; }
 .ytaf-info-row { justify-content: space-between; }
 .ytaf-info-row > span { min-width: 0; }
-.ytaf-info-value { margin-left: 1vw; text-align: right; color: #b7c8be; overflow-wrap: break-word; }
+.ytaf-info-value { max-width: 62%; margin-left: 1vw; text-align: right; color: #b7c8be; overflow-wrap: break-word; }
 .ytaf-settings-footer {
   display: flex;
   flex: 0 0 auto;
@@ -160,6 +160,10 @@
   font-size: 1.9vh;
 }
 .ytaf-settings-footer b { color: #88e9a6; font-weight: 700; }
+
+/* Keep longer labels readable on translated and 720p TV interfaces. */
+.ytaf-category > span:last-child { min-width: 0; overflow-wrap: break-word; }
+.ytaf-settings-footer > span { white-space: nowrap; }
 
 /* Notification */
 

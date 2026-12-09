@@ -44,6 +44,7 @@ export function userScriptStartUI() {
   let heldDirectionAt = 0;
   let directionMoveFrame = null;
   let heldActivationControl = null;
+  let heldBack = false;
 
   function getDirectionFromEvent(evt) {
     const key = (evt.key || '').toLowerCase();
@@ -141,6 +142,7 @@ export function userScriptStartUI() {
     // Cobalt resets an overflow container's scrollTop after programmatic focus.
     // Keep the viewport fixed and move its inner panel instead.
     uiContainer.scrollTop = 0;
+    menuViewport.scrollTop = 0;
 
     const visibleMargin = 8;
     const row = item.dataset.ytafControl !== 'info' && item.parentElement && menuContent.contains(item.parentElement)
@@ -259,6 +261,9 @@ export function userScriptStartUI() {
   uiContainer.style.display = 'none';
   uiContainer.style.visibility = 'hidden';
   uiContainer.setAttribute('tabindex', 0);
+  uiContainer.setAttribute('role', 'dialog');
+  uiContainer.setAttribute('aria-modal', 'true');
+  uiContainer.setAttribute('aria-label', text('title'));
   uiContainer.addEventListener(
     'focus',
     (event) => {
@@ -313,6 +318,16 @@ export function userScriptStartUI() {
   sidebar.setAttribute('aria-orientation', 'vertical');
   menuViewport = document.createElement('div');
   menuViewport.classList.add('ytaf-ui-viewport');
+  menuViewport.addEventListener('wheel', (evt) => {
+    if (!isContainerOpen()) return;
+    evt.preventDefault();
+    evt.stopPropagation();
+    const delta = Number(evt.deltaY) || 0;
+    const pixels = evt.deltaMode === 1 ? delta * 24 : evt.deltaMode === 2 ? delta * menuViewport.clientHeight : delta;
+    const maximumOffset = Math.max(0, menuContent.scrollHeight - menuViewport.clientHeight + 16);
+    menuOffset = Math.max(0, Math.min(maximumOffset, menuOffset + pixels));
+    menuContent.style.top = `${-menuOffset}px`;
+  }, { passive: false });
   const categories = [
     ['general', 'menuGeneral', 'menuGeneralDescription', '⚙'],
     ['playback', 'menuPlayback', 'menuPlaybackDescription', '▶'],
@@ -651,10 +666,8 @@ export function userScriptStartUI() {
   }
 
   function menuHasFocus() {
-    return Boolean(
-      document.activeElement &&
-      (document.activeElement === uiContainer || uiContainer.contains(document.activeElement))
-    );
+    const focused = document.activeElement;
+    return Boolean(focused && (focused === uiContainer || sidebar.contains(focused) || menuContent.contains(focused)));
   }
 
   function captureMenuFocus() {
@@ -678,7 +691,7 @@ export function userScriptStartUI() {
       isContainerOpen() &&
       evt.target &&
       evt.target !== uiContainer &&
-      !uiContainer.contains(evt.target)
+      !sidebar.contains(evt.target) && !menuContent.contains(evt.target)
     ) {
       queueMenuFocusGuard();
     }
@@ -736,6 +749,19 @@ export function userScriptStartUI() {
       evt.keyCode === 32 ||
       evt.which === 13 ||
       evt.which === 32;
+
+    const isBackKey = evt.key === 'Escape' || evt.keyCode === 27 || evt.keyCode === 461 || evt.keyCode === 8;
+    if (isBackKey && (menuOpen || heldBack)) {
+      evt.preventDefault();
+      evt.stopPropagation();
+      if (evt.type === 'keyup') heldBack = false;
+      if (evt.type === 'keydown' && !heldBack && !evt.repeat && menuOpen) {
+        heldBack = true;
+        if (menuContent.contains(document.activeElement)) focusCategory();
+        else closeContainer();
+      }
+      return false;
+    }
 
     // Cobalt may send repeated presses without setting KeyboardEvent.repeat.
     // Keep the control latched until release, including during guide rerenders.
@@ -815,14 +841,6 @@ export function userScriptStartUI() {
         return false;
       }
 
-      if (evt.key === 'Escape' || evt.keyCode === 27 || evt.keyCode === 461 || evt.keyCode === 8) {
-        evt.preventDefault();
-        evt.stopPropagation();
-        const focused = document.activeElement;
-        if (focused && menuContent.contains(focused)) focusCategory();
-        else closeContainer();
-        return false;
-      }
     }
 
     if (isGreenKey(evt)) {
