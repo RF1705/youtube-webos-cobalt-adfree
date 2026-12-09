@@ -25,7 +25,8 @@ playback changes. No change to audio/video playback or app permissions.
 
 Hold Blue for at least 700 ms and release to toggle the visualizer. Short
 Blue still requests native Screen Off after its delay. Left/right cycle
-three spectrum styles (vertical, mirrored, horizontal) in both directions.
+five spectrum styles (vertical, mirrored, horizontal, Spectrum Wave and
+Radial Spectrum) in both directions.
 Other navigation or pointer input exits the visualizer and consumes the
 exit gesture rather than passing it through to YouTube. Volume, mute and
 power keys do not explicitly exit it. Backgrounding or ending the shared player releases analysis state.
@@ -55,6 +56,12 @@ sound or changes playback rate, routing, codec selection or timestamps.
   depth, head timestamp offset, packet counts, decoder errors and FFT output;
   decoder failure codes are rate-limited.
 - 2048-sample mono PCM, Hann-windowed FFT, 24 logarithmic bands, dBFS.
+- Spectrum Wave interpolates FFT bands into three dim, smoothly varying
+  layered traces. It is an artistic spectrum, not a time-domain waveform.
+  Radial Spectrum uses 24 dotted frequency rays, a bass-responsive inner
+  ring and slow rotation. Both use the existing scissor-clear renderer,
+  with at most 240 rectangles per frame, no additional GL state or libraries.
+  Render performance and appearance still require on-device verification.
 - Render a black opaque background and smoothed, dim moving spectra with
   a visible idle baseline immediately before
   Cobalt's existing display EGL swap. Force a refresh approximately every

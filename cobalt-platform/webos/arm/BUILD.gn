@@ -8,6 +8,7 @@ static_library("starboard_platform") {
     "background_audio_spectrum.h",
     "background_audio_visualizer.cc",
     "background_audio_visualizer.h",
+    "background_audio_visualizer_geometry.h",
     "get_home_directory.cc",
     "launch_parameters.cc",
     "launch_parameters.h",
