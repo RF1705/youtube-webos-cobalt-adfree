@@ -45,6 +45,10 @@ function loadLanguageHelpers(navigatorLanguages) {
 function renderUiForLocale(navigatorLanguages, initialQualityPreference = 'auto') {
   const elementsById = new Map();
   const appendedToBody = [];
+  const listeners = {};
+  const frames = new Map();
+  let frameId = 0;
+  const previousFocus = { isConnected: true, focus() { documentMock.activeElement = this; } };
 
   function createElement(tagName) {
     const attributes = new Map();
@@ -84,13 +88,13 @@ function renderUiForLocale(navigatorLanguages, initialQualityPreference = 'auto'
         this.listeners[type] = listener;
       },
       setAttribute(key, value) {
-        attributes.set(key, value);
+        attributes.set(key, String(value));
         if (key === 'id') {
           this.id = value;
           elementsById.set(`#${value}`, this);
         }
         if (key === 'tabindex') {
-          this.tabIndex = value;
+          this.tabIndex = Number(value);
         }
       },
       hasAttribute(key) {
@@ -99,11 +103,22 @@ function renderUiForLocale(navigatorLanguages, initialQualityPreference = 'auto'
       removeAttribute(key) {
         attributes.delete(key);
       },
-      querySelectorAll() {
-        return [];
+      getAttribute(key) { return attributes.get(key); },
+      focus() {
+        documentMock.activeElement = this;
       },
-      contains() {
-        return false;
+      blur() {
+        if (documentMock.activeElement === this) documentMock.activeElement = documentMock.body;
+      },
+      getBoundingClientRect() { return { top: 0, bottom: 40 }; },
+      querySelectorAll(selector) {
+        const descendants = this.children.flatMap((child) =>
+          [child, ...child.querySelectorAll(selector)]
+        );
+        return descendants.filter((child) => typeof child.tabIndex === 'number');
+      },
+      contains(item) {
+        return item === this || this.children.some((child) => child.contains(item));
       }
     };
     Object.defineProperty(el, 'id', {
@@ -165,25 +180,29 @@ function renderUiForLocale(navigatorLanguages, initialQualityPreference = 'auto'
       }
     },
     createElement,
+    activeElement: previousFocus,
     querySelector(selector) {
+      if (selector === ':focus') return this.activeElement;
       if (elementsById.has(selector)) return elementsById.get(selector);
       return null;
     },
-    addEventListener() {}
+    addEventListener(type, listener) { listeners[type] = listener; }
   };
 
   const context = vm.createContext({
     window: {
       __ytafUiInitialized: false,
-      cancelAnimationFrame() {},
-      requestAnimationFrame() {
-        return 1;
+      cancelAnimationFrame(id) { frames.delete(id); },
+      requestAnimationFrame(callback) {
+        frames.set(++frameId, callback);
+        return frameId;
       }
     },
     document: documentMock,
     createSettingsHeader,
     console: { info() {}, warn() {}, error() {} },
-    setTimeout() {
+    setTimeout(callback, delay) {
+      if (delay === 0) callback();
       return 1;
     },
     Date,
@@ -225,7 +244,23 @@ function renderUiForLocale(navigatorLanguages, initialQualityPreference = 'auto'
     qualityWrapper: qualityControl.parentElement,
     qualityLabel: qualityControl.parentElement.children[0].textContent,
     cycleQuality: () => vm.runInContext("choiceTools.cycle('__quality_preference');", context),
-    getWrittenQuality: () => configValues.qualityPreference
+    getWrittenQuality: () => configValues.qualityPreference,
+    getConfig: (key) => configValues[key],
+    getElement: (id) => elementsById.get('#' + id),
+    active: () => documentMock.activeElement,
+    previousFocus,
+    container: appendedToBody[0],
+    key(key, keyCode) {
+      for (const type of ['keydown', 'keyup']) {
+        listeners[type]({ type, key, keyCode, repeat: false, preventDefault() {}, stopPropagation() {} });
+        const callbacks = Array.from(frames.values());
+        frames.clear();
+        callbacks.forEach((callback) => callback());
+      }
+    },
+    click(id) {
+      elementsById.get('#' + id).parentElement.listeners.click({ preventDefault() {}, stopPropagation() {} });
+    }
   };
 }
 
@@ -301,4 +336,55 @@ test('ui.js renders localized quality preference label and option values for Ger
   ui.cycleQuality();
   assert.equal(ui.getWrittenQuality(), 'auto');
   assert.equal(ui.qualityControl.textContent, 'Automatisch');
+});
+
+test('settings menu groups controls and hides inactive pages', () => {
+  const ui = renderUiForLocale(['de']);
+  const pages = ['general', 'playback', 'appearance', 'sponsorblock', 'remote', 'information'];
+  for (const page of pages) {
+    const panel = ui.getElement('__ytaf_page_' + page);
+    assert.ok(panel, page);
+    assert.equal(panel.style.display, page === 'general' ? 'block' : 'none');
+  }
+  assert.ok(ui.getElement('__ytaf_page_playback').contains(ui.qualityControl));
+  assert.ok(ui.getElement('__ytaf_page_appearance').contains(ui.getElement('__oled_black_theme')));
+  assert.ok(ui.getElement('__ytaf_page_sponsorblock').contains(ui.getElement('__sponsorblock_hook')));
+});
+
+test('remote navigation switches pages, enters controls, remembers focus and restores YouTube focus', () => {
+  const ui = renderUiForLocale(['en']);
+  ui.key('Green', 404);
+  assert.equal(ui.active().id, '__ytaf_category_general');
+  ui.key('ArrowDown', 40);
+  assert.equal(ui.active().id, '__ytaf_category_playback');
+  assert.equal(ui.getElement('__ytaf_page_general').style.display, 'none');
+  assert.equal(ui.getElement('__ytaf_page_playback').style.display, 'block');
+  ui.key('ArrowRight', 39);
+  assert.equal(ui.active().id, '__quality_preference');
+  ui.key('Enter', 13);
+  assert.equal(ui.getWrittenQuality(), 'max');
+  ui.key('ArrowDown', 40);
+  const info = ui.active();
+  assert.equal(info.dataset.ytafControl, 'info');
+  ui.key('Enter', 13);
+  assert.equal(ui.getWrittenQuality(), 'max');
+  ui.key('ArrowLeft', 37);
+  assert.equal(ui.active().id, '__ytaf_category_playback');
+  ui.key('ArrowRight', 39);
+  assert.equal(ui.active(), info);
+  ui.key('Escape', 27);
+  assert.equal(ui.active().id, '__ytaf_category_playback');
+  ui.key('Escape', 27);
+  assert.equal(ui.container.style.display, 'none');
+  assert.equal(ui.active(), ui.previousFocus);
+});
+
+test('pointer selects categories and toggles existing settings', () => {
+  const ui = renderUiForLocale(['en']);
+  ui.key('Green', 404);
+  ui.click('__ytaf_category_appearance');
+  assert.equal(ui.active().id, '__ytaf_category_appearance');
+  assert.equal(ui.getElement('__ytaf_page_appearance').style.display, 'block');
+  ui.click('__oled_black_theme');
+  assert.equal(ui.getConfig('oledBlackTheme'), true);
 });
