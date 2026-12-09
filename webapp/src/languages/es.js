@@ -1,5 +1,6 @@
 export default {
   ui: {
+    autoSubtitles: "Activar subtítulos automáticamente",
     menuUnknown: "Desconocido",
     menuTvModel: "Modelo de TV",
     menuWebosVersion: "Versión de webOS",
