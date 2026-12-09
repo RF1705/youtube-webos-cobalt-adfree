@@ -32,7 +32,10 @@ export function userScriptStartUI() {
   const ARROW_KEY_CODE = { 37: 'left', 38: 'up', 39: 'right', 40: 'down' };
   const PLAYBACK_RATES = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
   let lastGreenKeyAt = 0;
-  let currentFocusIndex = -1;
+  let activePage = 'general';
+  const pages = {};
+  const categoryControls = {};
+  const lastPageFocus = {};
   let menuScrollFrame = null;
   let menuOffset = 0;
   let menuContent = null;
@@ -133,14 +136,14 @@ export function userScriptStartUI() {
   }
 
   function scrollMenuItemIntoView(item) {
-    if (!item || !menuContent || !menuViewport || !uiContainer.contains(item)) return;
+    if (!item || !menuContent || !menuViewport || !menuContent.contains(item)) return;
 
     // Cobalt resets an overflow container's scrollTop after programmatic focus.
     // Keep the viewport fixed and move its inner panel instead.
     uiContainer.scrollTop = 0;
 
     const visibleMargin = 8;
-    const row = item.parentElement && uiContainer.contains(item.parentElement)
+    const row = item.dataset.ytafControl !== 'info' && item.parentElement && menuContent.contains(item.parentElement)
       ? item.parentElement
       : item;
     const viewportRect = menuViewport.getBoundingClientRect();
@@ -170,63 +173,84 @@ export function userScriptStartUI() {
     });
   }
 
-  function moveFocus(dir) {
-    const focusableItems = Array.from(
-      uiContainer.querySelectorAll('[tabindex]')
-    ).filter((item) => item.tabIndex > 0);
+  function pageItems() {
+    return Array.from(menuContent.querySelectorAll('[tabindex]')).filter((item) => item.tabIndex > 0);
+  }
 
-    if (focusableItems.length === 0) {
+  function focusItem(item) {
+    if (!item) return false;
+    item.focus();
+    lastTabIndex = item.tabIndex;
+    if (menuContent.contains(item)) {
+      lastPageFocus[activePage] = item.id;
+      queueMenuItemScroll(item);
+    }
+    return true;
+  }
+
+  function selectPage(name) {
+    if (!pages[name]) return;
+    if (menuScrollFrame !== null) {
+      window.cancelAnimationFrame(menuScrollFrame);
+      menuScrollFrame = null;
+    }
+    activePage = name;
+    Object.keys(pages).forEach((key) => {
+      const selected = key === name;
+      pages[key].style.display = selected ? 'block' : 'none';
+      pages[key].setAttribute('aria-hidden', selected ? 'false' : 'true');
+      categoryControls[key].setAttribute('aria-selected', selected ? 'true' : 'false');
+    });
+    menuContent = pages[name];
+    menuOffset = 0;
+    menuContent.style.top = '0';
+  }
+
+  function focusCategory(name = activePage) {
+    return focusItem(categoryControls[name]);
+  }
+
+  function enterPage() {
+    const items = pageItems();
+    return focusItem(items.find((item) => item.id === lastPageFocus[activePage]) || items[0]);
+  }
+
+  function moveFocus(dir, origin = document.activeElement) {
+    const keys = Object.keys(pages);
+    const category = origin && origin.dataset && origin.dataset.ytafPage;
+    if (category && categoryControls[category] === origin) {
+      if (dir === 'right') {
+        if (category !== activePage) selectPage(category);
+        enterPage();
+      } else if (dir === 'up' || dir === 'down') {
+        const index = keys.indexOf(category);
+        const next = keys[Math.max(0, Math.min(keys.length - 1, index + (dir === 'down' ? 1 : -1)))];
+        if (next !== activePage) selectPage(next);
+        focusCategory(next);
+      } else {
+        focusCategory(category);
+      }
       return;
     }
-
-    if (currentFocusIndex < 0 || currentFocusIndex >= focusableItems.length) {
-      const activeIndex = focusableItems.findIndex(
-        (item) => item === document.activeElement
-      );
-      currentFocusIndex = activeIndex === -1 ? 0 : activeIndex;
+    if (dir === 'left') {
+      focusCategory();
+      return;
     }
-
-    if (dir === 'down' || dir === 'right') {
-      currentFocusIndex = (currentFocusIndex + 1) % focusableItems.length;
-    } else if (dir === 'up' || dir === 'left') {
-      currentFocusIndex =
-        (currentFocusIndex - 1 + focusableItems.length) % focusableItems.length;
+    const items = pageItems();
+    const index = items.indexOf(origin);
+    if (dir === 'right') {
+      focusItem(items[index] || items[0]);
+      return;
     }
-
-    const nextItem = focusableItems[currentFocusIndex];
-    if (nextItem) {
-      nextItem.focus();
-      queueMenuItemScroll(nextItem);
-      lastTabIndex = nextItem.tabIndex;
-    }
+    focusItem(items[Math.max(0, Math.min(items.length - 1, index + (dir === 'down' ? 1 : -1)))]);
   }
 
   function queueDirectionMove(direction) {
     if (directionMoveFrame !== null) return;
-
-    const focusBeforeEvent = document.activeElement;
+    const origin = document.activeElement;
     directionMoveFrame = window.requestAnimationFrame(() => {
       directionMoveFrame = null;
-      const focusAfterEvent = document.activeElement;
-
-      // Some Cobalt versions perform native spatial navigation before the
-      // cancelled key event settles. Accept that move instead of adding one.
-      if (
-        focusAfterEvent &&
-        focusAfterEvent !== focusBeforeEvent &&
-        uiContainer.contains(focusAfterEvent) &&
-        focusAfterEvent.tabIndex > 0
-      ) {
-        const focusableItems = Array.from(
-          uiContainer.querySelectorAll('[tabindex]')
-        ).filter((item) => item.tabIndex > 0);
-        currentFocusIndex = focusableItems.indexOf(focusAfterEvent);
-        lastTabIndex = focusAfterEvent.tabIndex;
-        queueMenuItemScroll(focusAfterEvent);
-        return;
-      }
-
-      moveFocus(direction);
+      if (isContainerOpen()) moveFocus(direction, origin);
     });
   }
 
@@ -247,7 +271,10 @@ export function userScriptStartUI() {
         focusedElement.tabIndex > 0
       ) {
         lastTabIndex = focusedElement.tabIndex;
-        queueMenuItemScroll(focusedElement);
+        if (menuContent && menuContent.contains(focusedElement)) {
+          lastPageFocus[activePage] = focusedElement.id;
+          queueMenuItemScroll(focusedElement);
+        }
       }
     },
     true
@@ -278,7 +305,89 @@ export function userScriptStartUI() {
   });
   uiContainer.appendChild(divTitle);
 
-  uiContainer.appendChild(
+  const layout = document.createElement('div');
+  layout.classList.add('ytaf-settings-layout');
+  const sidebar = document.createElement('div');
+  sidebar.classList.add('ytaf-settings-sidebar');
+  sidebar.setAttribute('role', 'tablist');
+  sidebar.setAttribute('aria-orientation', 'vertical');
+  menuViewport = document.createElement('div');
+  menuViewport.classList.add('ytaf-ui-viewport');
+  const categories = [
+    ['general', 'menuGeneral', 'menuGeneralDescription', '⚙'],
+    ['playback', 'menuPlayback', 'menuPlaybackDescription', '▶'],
+    ['appearance', 'menuAppearance', 'menuAppearanceDescription', '◐'],
+    ['sponsorblock', 'menuSponsorBlock', 'menuSponsorBlockDescription', '◈'],
+    ['remote', 'menuRemote', 'menuRemoteDescription', '⌘'],
+    ['information', 'menuInformation', 'menuInformationDescription', 'ⓘ']
+  ];
+  categories.forEach(([key, titleKey, descriptionKey, symbol], index) => {
+    const wrapper = document.createElement('div');
+    wrapper.classList.add('ytaf-category-wrapper');
+    const control = document.createElement('div');
+    control.classList.add('ytaf-category');
+    control.setAttribute('id', '__ytaf_category_' + key);
+    control.setAttribute('tabindex', 1000 + index);
+    control.setAttribute('role', 'tab');
+    control.setAttribute('aria-controls', '__ytaf_page_' + key);
+    control.dataset.ytafPage = key;
+    control.dataset.ytafControl = 'category';
+    const icon = document.createElement('span');
+    icon.classList.add('ytaf-category-icon');
+    icon.setAttribute('aria-hidden', 'true');
+    icon.textContent = symbol;
+    const label = document.createElement('span');
+    label.textContent = text(titleKey);
+    control.appendChild(icon);
+    control.appendChild(label);
+    wrapper.appendChild(control);
+    sidebar.appendChild(wrapper);
+    categoryControls[key] = control;
+    wrapper.addEventListener('click', (evt) => {
+      if (Number(wrapper.dataset.ytafIgnoreClickUntil || 0) > Date.now()) {
+        evt.preventDefault();
+        evt.stopPropagation();
+        return;
+      }
+      if (activePage !== key) selectPage(key);
+      focusCategory(key);
+    });
+    const page = document.createElement('div');
+    page.classList.add('ytaf-ui-content');
+    page.setAttribute('id', '__ytaf_page_' + key);
+    page.setAttribute('role', 'tabpanel');
+    page.setAttribute('aria-labelledby', control.id);
+    const heading = document.createElement('h2');
+    heading.textContent = text(titleKey);
+    const description = document.createElement('p');
+    description.classList.add('ytaf-page-description');
+    description.textContent = text(descriptionKey);
+    page.appendChild(heading);
+    page.appendChild(description);
+    pages[key] = page;
+    menuViewport.appendChild(page);
+  });
+
+  // Mount existing controls once; preserve their IDs and configuration callbacks.
+  let infoIndex = 2000;
+  function addInfo(page, label, value) {
+    const row = document.createElement('div');
+    row.classList.add('ytaf-info-row');
+    const labelElement = document.createElement('span');
+    labelElement.textContent = label;
+    const valueElement = document.createElement('span');
+    valueElement.classList.add('ytaf-info-value');
+    valueElement.textContent = value;
+    row.appendChild(labelElement);
+    row.appendChild(valueElement);
+    row.setAttribute('id', '__ytaf_info_' + infoIndex);
+    row.setAttribute('tabindex', infoIndex++);
+    row.dataset.ytafControl = 'info';
+    pages[page].appendChild(row);
+  }
+
+
+  pages.general.appendChild(
     checkboxTools.add(
       '__adblock',
       text('adblock'),
@@ -286,7 +395,7 @@ export function userScriptStartUI() {
       callbackConfig('enableAdBlock')
     )
   );
-  uiContainer.appendChild(
+  pages.general.appendChild(
     choiceTools.add(
       '__startup_page',
       text('startupPage'),
@@ -300,7 +409,7 @@ export function userScriptStartUI() {
       callbackConfig('startupPage')
     )
   );
-  uiContainer.appendChild(
+  pages.playback.appendChild(
     choiceTools.add(
       '__quality_preference',
       text('qualityPreference'),
@@ -315,7 +424,7 @@ export function userScriptStartUI() {
       callbackConfig('qualityPreference')
     )
   );
-  uiContainer.appendChild(
+  pages.general.appendChild(
     checkboxTools.add(
       '__auto_login',
       text('autoLogin'),
@@ -323,7 +432,7 @@ export function userScriptStartUI() {
       callbackConfig('enableAutoLogin')
     )
   );
-  uiContainer.appendChild(
+  pages.appearance.appendChild(
     checkboxTools.add(
       '__return_youtube_dislike',
       text('ryd'),
@@ -331,7 +440,7 @@ export function userScriptStartUI() {
       callbackConfig('enableReturnYouTubeDislike')
     )
   );
-  uiContainer.appendChild(
+  pages.appearance.appendChild(
     checkboxTools.add(
       '__shorts',
       text('shorts'),
@@ -339,7 +448,7 @@ export function userScriptStartUI() {
       callbackConfig('enableShorts')
     )
   );
-  uiContainer.appendChild(
+  pages.appearance.appendChild(
     checkboxTools.add(
       '__oled_black_theme',
       text('oledBlackTheme'),
@@ -347,7 +456,7 @@ export function userScriptStartUI() {
       callbackConfig('oledBlackTheme')
     )
   );
-  uiContainer.appendChild(
+  pages.appearance.appendChild(
     checkboxTools.add(
       '__hide_endscreen_cards',
       text('hideEndscreenCards'),
@@ -355,7 +464,7 @@ export function userScriptStartUI() {
       callbackConfig('hideEndscreenCards')
     )
   );
-  uiContainer.appendChild(
+  pages.sponsorblock.appendChild(
     checkboxTools.add(
       '__sponsorblock',
       text('sponsorblock'),
@@ -447,24 +556,37 @@ export function userScriptStartUI() {
       { color: sponsorBlockCategoryColors.hook }
     )
   );
-  uiContainer.appendChild(sponsorBlock);
+  pages.sponsorblock.appendChild(sponsorBlock);
 
-  menuContent = document.createElement('div');
-  menuContent.classList.add('ytaf-ui-content');
-  menuContent.style.position = 'relative';
-  menuContent.style.top = '0';
-  while (uiContainer.children.length > 1) {
-    menuContent.appendChild(uiContainer.children[1]);
-  }
-  menuViewport = document.createElement('div');
-  menuViewport.classList.add('ytaf-ui-viewport');
-  menuViewport.style.position = 'relative';
-  menuViewport.style.overflow = 'hidden';
-  menuViewport.style.boxSizing = 'border-box';
-  menuViewport.style.paddingLeft = '4px';
-  menuViewport.style.paddingRight = '4px';
-  menuViewport.appendChild(menuContent);
-  uiContainer.appendChild(menuViewport);
+  addInfo('playback', text('menuScreenOff'), text('menuBlueShort'));
+  addInfo('playback', text('menuVisualizer'), text('menuBlueLong'));
+  addInfo('remote', text('menuGreen'), text('menuToggleSettings'));
+  addInfo('remote', text('menuBlueShort'), text('menuScreenOff'));
+  addInfo('remote', text('menuBlueLong'), text('menuVisualizer'));
+  addInfo('remote', '← / →', text('menuVisualizerStyles'));
+  addInfo('remote', '1 / 3', text('menuSpeedShortcut'));
+  addInfo('remote', '0', text('menuSubtitleShortcut'));
+  addInfo('information', text('menuVersion'), appVersion || '—');
+  addInfo('information', text('menuPlatform'), 'LG webOS');
+  addInfo('information', 'GitHub', 'RF1705/youtube-webos-cobalt-adfree');
+
+  layout.appendChild(sidebar);
+  layout.appendChild(menuViewport);
+  uiContainer.appendChild(layout);
+  const footer = document.createElement('div');
+  footer.classList.add('ytaf-settings-footer');
+  [['↑ ↓ ← →', text('menuNavigate')], ['OK', text('menuSelect')], ['●', text('menuGreenClose')]].forEach(([key, label]) => {
+    const hint = document.createElement('span');
+    const keyElement = document.createElement('b');
+    keyElement.textContent = key;
+    hint.appendChild(keyElement);
+    const labelElement = document.createElement('span');
+    labelElement.textContent = ' ' + label;
+    hint.appendChild(labelElement);
+    footer.appendChild(hint);
+  });
+  uiContainer.appendChild(footer);
+  selectPage(activePage);
 
   (document.body || document.documentElement).appendChild(uiContainer);
 
@@ -500,68 +622,15 @@ export function userScriptStartUI() {
   }
 
   function applyVisibleContainerStyles() {
-    Object.assign(uiContainer.style, {
-      position: 'fixed',
-      display: 'block',
-      visibility: 'visible',
-      opacity: '1',
-      left: '64px',
-      top: '64px',
-      right: 'auto',
-      bottom: 'auto',
-      width: '720px',
-      maxWidth: '80vw',
-      height: '80vh',
-      maxHeight: '80vh',
-      boxSizing: 'border-box',
-      overflow: 'hidden',
-      zIndex: '2147483647',
-      pointerEvents: 'auto',
-      background: '#05080c',
-      color: '#ffffff',
-      border: '6px solid #37ff77',
-      borderRadius: '12px',
-      padding: '24px',
-      fontSize: '22px',
-      lineHeight: '1.25',
-      transform: 'none',
-      animation: 'none',
-      boxShadow: '0 0 0 9999px rgba(0,0,0,0.55)'
-    });
-
-    const viewportHeight = Math.max(
-      0,
-      uiContainer.clientHeight - 48 - divTitle.offsetHeight - 12
-    );
-    menuViewport.style.height = `${viewportHeight}px`;
+    uiContainer.style.display = 'flex';
+    uiContainer.style.visibility = 'visible';
+    uiContainer.style.pointerEvents = 'auto';
   }
 
   function focusMenuItem(preferredTabIndex = lastTabIndex) {
-    const focusableItems = Array.from(
-      uiContainer.querySelectorAll('[tabindex]')
-    ).filter((item) => item.tabIndex > 0);
-
-    let target = null;
-    if (preferredTabIndex > 0) {
-      target =
-        focusableItems.find((item) => item.tabIndex === preferredTabIndex) ||
-        focusableItems[0];
-    } else {
-      target = focusableItems[0];
-    }
-
-    if (target) {
-      target.focus();
-      queueMenuItemScroll(target);
-      currentFocusIndex = focusableItems.indexOf(target);
-      if (target.tabIndex !== null && target.tabIndex > 0) {
-        lastTabIndex = target.tabIndex;
-      }
-      return true;
-    }
-
-    uiContainer.focus();
-    return false;
+    const focusableItems = Object.keys(categoryControls)
+      .map((key) => categoryControls[key]).concat(pageItems());
+    return focusItem(focusableItems.find((item) => item.tabIndex === preferredTabIndex) || categoryControls[activePage]);
   }
 
   function openContainer() {
@@ -577,7 +646,7 @@ export function userScriptStartUI() {
     uiContainer.scrollTop = 0;
 
     setTimeout(() => {
-      focusMenuItem(1);
+      if (isContainerOpen()) focusCategory();
     }, 0);
   }
 
@@ -732,9 +801,14 @@ export function userScriptStartUI() {
           if (wrapper) {
             wrapper.dataset.ytafIgnoreClickUntil = String(Date.now() + 1000);
           }
-          if (focusedElement.dataset.ytafControl === 'choice') {
+          const kind = focusedElement.dataset.ytafControl;
+          if (kind === 'category') {
+            const page = focusedElement.dataset.ytafPage;
+            if (page !== activePage) selectPage(page);
+            enterPage();
+          } else if (kind === 'choice') {
             choiceTools.cycle(focusedElement.id);
-          } else {
+          } else if (kind !== 'info') {
             checkboxTools.toggleCheck(focusedElement.id);
           }
         }
@@ -744,7 +818,9 @@ export function userScriptStartUI() {
       if (evt.key === 'Escape' || evt.keyCode === 27 || evt.keyCode === 461 || evt.keyCode === 8) {
         evt.preventDefault();
         evt.stopPropagation();
-        closeContainer();
+        const focused = document.activeElement;
+        if (focused && menuContent.contains(focused)) focusCategory();
+        else closeContainer();
         return false;
       }
     }
