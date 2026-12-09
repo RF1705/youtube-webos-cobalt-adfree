@@ -1,97 +1,229 @@
-/* Global */
+/* Remote-first settings overlay: opaque, lightweight, no backdrop filters. */
 .ytaf-ui-container {
   position: fixed;
   top: 8vh;
-  left: 6vw;
-  width: 44vw;
-  max-width: 780px;
-  max-height: 78vh;
+  left: 8vw;
+  width: 84vw;
+  height: 84vh;
+  max-height: 84vh;
   box-sizing: border-box;
-  background:
-    linear-gradient(145deg, rgba(27, 31, 36, 0.96), rgba(8, 10, 13, 0.94)),
-    rgba(8, 10, 12, 0.92);
-  color: white;
-  border: 1px solid rgba(255, 255, 255, 0.2);
-  border-radius: 8px;
-  box-shadow:
-    0 28px 74px rgba(0, 0, 0, 0.62),
-    inset 0 1px 0 rgba(255, 255, 255, 0.08);
-  padding: 18px 20px 16px;
-  font-size: 0.9rem;
-  z-index: 10000;
+  background: #101316;
+  color: #fff;
+  border: 1px solid #343a40;
+  border-radius: 14px;
+  box-shadow: 0 0 0 9999px rgba(0,0,0,.64);
+  padding: 2.4vh 2vw 1.8vh;
+  font-family: Arial, sans-serif;
+  font-size: 2.3vh;
+  line-height: 1.3;
+  z-index: 2147483647;
   display: none;
-  overflow: auto;
-  animation: ytaf-menu-in 0.18s ease-out;
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
+  overflow: hidden;
+  pointer-events: auto;
 }
-
-.ytaf-ui-container :focus {
-  outline: 0;
-}
-
+.ytaf-ui-container :focus { outline: none; }
 .ytaf-ui-container div.center {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
-  position: relative;
-  z-index: 2;
-  text-align: left;
-  margin-bottom: 12px;
-  padding-bottom: 12px;
-  background: #05080c;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
-  box-shadow: 0 12px 0 #05080c;
-}
-
-.ytaf-ui-container div.small {
-  color: rgba(255, 255, 255, 0.55);
-  font-size: 0.62rem;
-  margin-top: 8px;
-}
-
-.ytaf-ui-container div.center h1 {
-  flex: 1 1 auto;
-  min-width: 0;
+  position: absolute;
+  display: block;
+  top: 2.4vh;
+  left: 2vw;
+  width: 80vw;
+  height: 6vh;
+  box-sizing: border-box;
+  padding: 0;
   margin: 0;
   text-align: left;
-  font-size: 1.04rem;
-  font-weight: 700;
-  line-height: 1.15;
+  border-bottom: 1px solid #343a40;
 }
-
-.ytaf-ui-container .ytaf-ui-version {
-  flex-shrink: 0;
-  margin-left: auto;
-  font-size: 0.68rem;
-  font-weight: 500;
-  line-height: 1.15;
-  color: rgba(255, 255, 255, 0.58);
-  letter-spacing: 0.02em;
+.ytaf-ui-container div.center h1 {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 68%;
+  margin: 0;
+  text-align: left;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 3.2vh;
+  font-weight: 700;
+  line-height: 1.2;
+}
+.ytaf-ui-container .ytaf-ui-version {
+  position: absolute;
+  right: 0;
+  top: 0;
+  display: block;
   text-align: right;
-  user-select: none;
+  color: #a9b5b0;
+  background: #222b27;
+  border: 1px solid #34463c;
+  border-radius: 6px;
+  padding: .5vh .8vw;
+  font-size: 1.9vh;
+  white-space: nowrap;
+  margin: 0;
 }
-
-.ytaf-ui-container div.blockquote {
-  margin: 8px 0 0;
-  padding: 8px 0 0 18px;
-  border-top: 1px solid rgba(255, 255, 255, 0.09);
-  border-left: 2px solid rgba(68, 204, 102, 0.58);
+/* Explicit column geometry: Cobalt's focus scrolling must not influence
+   the sidebar width through flex sizing or the current page's content. */
+.ytaf-ui-container .ytaf-settings-layout {
+  position: absolute;
+  display: block;
+  top: 10.4vh;
+  left: 2vw;
+  width: 80vw;
+  height: 64vh;
+  box-sizing: border-box;
+  overflow: hidden;
 }
-
-@keyframes ytaf-menu-in {
-  from {
-    opacity: 0;
-    transform: translateY(10px) scale(0.985);
-  }
-
-  to {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
+.ytaf-ui-container .ytaf-settings-sidebar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: 100%;
+  width: 30%;
+  min-width: 0;
+  max-width: 30%;
+  box-sizing: border-box;
+  padding: .4vh 1.5vw .4vh .2vw;
+  border-right: 1px solid #343a40;
+  overflow: hidden;
 }
+.ytaf-category-wrapper { width: 100%; margin-bottom: .7vh; }
+.ytaf-ui-container .ytaf-category {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  margin: 0;
+  transform: none;
+  transition: none;
+  align-items: center;
+  box-sizing: border-box;
+  padding: 1.3vh .9vw;
+  min-height: 6.4vh;
+  border: 2px solid transparent;
+  border-radius: 8px;
+  color: #bac2c8;
+  cursor: pointer;
+  font-size: 2.3vh;
+  line-height: 1.2;
+}
+.ytaf-category-icon {
+  display: inline-block;
+  flex: 0 0 2.5vw;
+  color: #a5b2b9;
+  font-size: 2.7vh;
+}
+.ytaf-category[aria-selected="true"] { background: #19372b; color: #9af4b4; }
+.ytaf-category[aria-selected="true"] .ytaf-category-icon { color: #6bea94; }
+.ytaf-ui-container .ytaf-category:focus {
+  transform: none;
+  border-color: #75ed9d;
+  background: #234a36;
+  color: #fff;
+}
+.ytaf-ui-container .ytaf-ui-viewport {
+  position: absolute;
+  top: 0;
+  left: 32%;
+  width: 68%;
+  height: 100%;
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: 0;
+  padding: .4vh 0;
+  overflow: hidden;
+}
+.ytaf-ui-container .ytaf-ui-content {
+  position: relative;
+  top: 0;
+  /* Fallback before explicit pixel geometry is available. The clipping
+     viewport has no horizontal padding; the page owns its own gutters. */
+  margin-left: 1%;
+  width: 96%;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+.ytaf-ui-content h2 { font-size: 3.4vh; line-height: 1.2; margin: 0 0 .7vh; }
+.ytaf-page-description { color: #aab4bb; font-size: 2.1vh; margin: 0 0 2vh; }
+.ytaf-ui-container .toggler-wrapper,
+.ytaf-ui-container .choice-wrapper,
+.ytaf-info-row {
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  min-height: 5.7vh;
+  padding: 1.15vh 1vw;
+  margin: 0 0 .65vh;
+  border: 2px solid transparent;
+  border-radius: 8px;
+  background: #22272c;
+  font-size: 2.25vh;
+  line-height: 1.25;
+  transform: none;
+  transition: none;
+}
+.ytaf-ui-container .toggler-wrapper .desc,
+.ytaf-ui-container .choice-wrapper .desc { font-size: 2.25vh; flex: 1 1 auto; min-width: 0; }
+.ytaf-ui-container .toggler-wrapper [type="checkbox"] { order: 2; margin-left: auto; }
+.ytaf-ui-container .toggler-wrapper .ytaf-category-swatch { order: -1; margin-right: .25vw; box-shadow: none !important; }
+.ytaf-ui-container .toggler-wrapper .toggler-slider,
+.ytaf-ui-container .toggler-wrapper .toggler-knob { transition: none; box-shadow: none; }
+.ytaf-ui-container .toggler-wrapper [checked="checked"] .toggler-slider { background: #31c56c; }
+.ytaf-ui-container .choice-wrapper .choice-value {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 50%;
+  font-size: 2.1vh;
+  text-align: right;
+  padding: 0;
+  color: #b7c8be;
+  background: transparent;
+  border: none;
+}
+.ytaf-ui-container .choice-wrapper .choice-value::after { content: ' ›'; color: #75ed9d; }
+.ytaf-ui-container .toggler-wrapper.ytaf-focused,
+.ytaf-ui-container .choice-wrapper.ytaf-focused,
+.ytaf-info-row:focus {
+  border-color: #75ed9d;
+  background: #303d36;
+  box-shadow: none;
+  transform: none;
+}
+.ytaf-ui-container div.blockquote { margin: 0; padding: 0; border: 0; }
+.ytaf-info-row { justify-content: space-between; }
+.ytaf-info-row > span { min-width: 0; }
+.ytaf-info-value { max-width: 62%; margin-left: 1vw; text-align: right; color: #b7c8be; overflow-wrap: break-word; }
+.ytaf-ui-container .ytaf-settings-footer {
+  position: absolute;
+  display: block;
+  left: 2vw;
+  bottom: 1.8vh;
+  width: 80vw;
+  height: 5vh;
+  box-sizing: border-box;
+  border-top: 1px solid #343a40;
+  padding: 0;
+  margin: 0;
+  color: #aab4bb;
+  font-size: 1.9vh;
+}
+.ytaf-settings-footer > span {
+  position: absolute;
+  display: block;
+  top: 1.3vh;
+  width: 33.333%;
+  white-space: nowrap;
+}
+.ytaf-settings-footer .ytaf-footer-left { left: 0; text-align: left; }
+.ytaf-settings-footer .ytaf-footer-center { left: 33.333%; text-align: center; }
+.ytaf-settings-footer .ytaf-footer-right { right: 0; text-align: right; }
+.ytaf-settings-footer b { color: #88e9a6; font-weight: 700; }
+
+/* Keep longer labels readable on translated and 720p TV interfaces. */
+.ytaf-category > span:last-child { min-width: 0; overflow-wrap: break-word; }
+.ytaf-settings-footer > span { white-space: nowrap; }
 
 /* Notification */
 

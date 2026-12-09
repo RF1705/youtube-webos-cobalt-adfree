@@ -73,6 +73,7 @@ function add(name, label, checked = false, callback = null, options = {}) {
         evt.stopPropagation();
         return;
       }
+      if (typeof checkboxSliderDiv.focus === 'function') checkboxSliderDiv.focus();
       cb(evt);
     },
     true

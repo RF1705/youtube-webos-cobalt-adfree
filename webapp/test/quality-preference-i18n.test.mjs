@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
 import { createSettingsHeader } from '../src/ui-header.mjs';
+import { readTvInformation } from '../src/tv-information.mjs';
 
 const LOCALES = ['de', 'en', 'es', 'fr', 'it', 'nl', 'pl', 'pt'];
 const QUALITY_KEYS = ['qualityPreference', 'qualityAuto', 'qualityMax'];
@@ -45,6 +46,10 @@ function loadLanguageHelpers(navigatorLanguages) {
 function renderUiForLocale(navigatorLanguages, initialQualityPreference = 'auto') {
   const elementsById = new Map();
   const appendedToBody = [];
+  const listeners = {};
+  const frames = new Map();
+  let frameId = 0;
+  const previousFocus = { isConnected: true, focus() { documentMock.activeElement = this; } };
 
   function createElement(tagName) {
     const attributes = new Map();
@@ -55,6 +60,8 @@ function renderUiForLocale(navigatorLanguages, initialQualityPreference = 'auto'
       dataset: {},
       listeners: {},
       style: {},
+      clientWidth: 0,
+      clientHeight: 0,
       textContent: '',
       classList: {
         add(...tokens) {
@@ -84,13 +91,13 @@ function renderUiForLocale(navigatorLanguages, initialQualityPreference = 'auto'
         this.listeners[type] = listener;
       },
       setAttribute(key, value) {
-        attributes.set(key, value);
+        attributes.set(key, String(value));
         if (key === 'id') {
           this.id = value;
           elementsById.set(`#${value}`, this);
         }
         if (key === 'tabindex') {
-          this.tabIndex = value;
+          this.tabIndex = Number(value);
         }
       },
       hasAttribute(key) {
@@ -99,11 +106,22 @@ function renderUiForLocale(navigatorLanguages, initialQualityPreference = 'auto'
       removeAttribute(key) {
         attributes.delete(key);
       },
-      querySelectorAll() {
-        return [];
+      getAttribute(key) { return attributes.get(key); },
+      focus() {
+        documentMock.activeElement = this;
       },
-      contains() {
-        return false;
+      blur() {
+        if (documentMock.activeElement === this) documentMock.activeElement = documentMock.body;
+      },
+      getBoundingClientRect() { return { top: 0, bottom: 40 }; },
+      querySelectorAll(selector) {
+        const descendants = this.children.flatMap((child) =>
+          [child, ...child.querySelectorAll(selector)]
+        );
+        return descendants.filter((child) => typeof child.tabIndex === 'number');
+      },
+      contains(item) {
+        return item === this || this.children.some((child) => child.contains(item));
       }
     };
     Object.defineProperty(el, 'id', {
@@ -161,29 +179,38 @@ function renderUiForLocale(navigatorLanguages, initialQualityPreference = 'auto'
     body: {
       appendChild(child) {
         appendedToBody.push(child);
+        child.clientWidth = 1000;
+        child.clientHeight = 600;
         return child;
       }
     },
     createElement,
+    activeElement: previousFocus,
     querySelector(selector) {
+      if (selector === ':focus') return this.activeElement;
       if (elementsById.has(selector)) return elementsById.get(selector);
       return null;
     },
-    addEventListener() {}
+    addEventListener(type, listener) { listeners[type] = listener; }
   };
 
   const context = vm.createContext({
     window: {
       __ytafUiInitialized: false,
-      cancelAnimationFrame() {},
-      requestAnimationFrame() {
-        return 1;
+      navigator: { userAgent: 'Mozilla/5.0 (webOS.TV 6.5.0) Cobalt/23.lts.6.123-gold (unlike Gecko) Starboard/13, LG_TV_LM21A_ATSC_0/03.51.17 (LG, 55NANO80SPA)' },
+      screen: { width: 1920, height: 1080 },
+      cancelAnimationFrame(id) { frames.delete(id); },
+      requestAnimationFrame(callback) {
+        frames.set(++frameId, callback);
+        return frameId;
       }
     },
     document: documentMock,
+    readTvInformation,
     createSettingsHeader,
     console: { info() {}, warn() {}, error() {} },
-    setTimeout() {
+    setTimeout(callback, delay) {
+      if (delay === 0) callback();
       return 1;
     },
     Date,
@@ -225,7 +252,23 @@ function renderUiForLocale(navigatorLanguages, initialQualityPreference = 'auto'
     qualityWrapper: qualityControl.parentElement,
     qualityLabel: qualityControl.parentElement.children[0].textContent,
     cycleQuality: () => vm.runInContext("choiceTools.cycle('__quality_preference');", context),
-    getWrittenQuality: () => configValues.qualityPreference
+    getWrittenQuality: () => configValues.qualityPreference,
+    getConfig: (key) => configValues[key],
+    getElement: (id) => elementsById.get('#' + id),
+    active: () => documentMock.activeElement,
+    previousFocus,
+    container: appendedToBody[0],
+    key(key, keyCode) {
+      for (const type of ['keydown', 'keyup']) {
+        listeners[type]({ type, key, keyCode, repeat: false, preventDefault() {}, stopPropagation() {} });
+        const callbacks = Array.from(frames.values());
+        frames.clear();
+        callbacks.forEach((callback) => callback());
+      }
+    },
+    click(id) {
+      elementsById.get('#' + id).parentElement.listeners.click({ preventDefault() {}, stopPropagation() {} });
+    }
   };
 }
 
@@ -301,4 +344,153 @@ test('ui.js renders localized quality preference label and option values for Ger
   ui.cycleQuality();
   assert.equal(ui.getWrittenQuality(), 'auto');
   assert.equal(ui.qualityControl.textContent, 'Automatisch');
+});
+
+test('settings menu groups controls and hides inactive pages', () => {
+  const ui = renderUiForLocale(['de']);
+  const pages = ['general', 'playback', 'appearance', 'sponsorblock', 'remote', 'information'];
+  for (const page of pages) {
+    const panel = ui.getElement('__ytaf_page_' + page);
+    assert.ok(panel, page);
+    assert.equal(panel.style.display, page === 'general' ? 'block' : 'none');
+  }
+  assert.ok(ui.getElement('__ytaf_page_playback').contains(ui.qualityControl));
+  assert.ok(ui.getElement('__ytaf_page_appearance').contains(ui.getElement('__oled_black_theme')));
+  assert.ok(ui.getElement('__ytaf_page_sponsorblock').contains(ui.getElement('__sponsorblock_hook')));
+});
+
+test('remote navigation switches pages, enters controls, remembers focus and restores YouTube focus', () => {
+  const ui = renderUiForLocale(['en']);
+  ui.key('Green', 404);
+  assert.equal(ui.active().id, '__ytaf_category_general');
+  ui.key('ArrowDown', 40);
+  assert.equal(ui.active().id, '__ytaf_category_playback');
+  assert.equal(ui.getElement('__ytaf_page_general').style.display, 'none');
+  assert.equal(ui.getElement('__ytaf_page_playback').style.display, 'block');
+  ui.key('ArrowRight', 39);
+  assert.equal(ui.active().id, '__quality_preference');
+  ui.key('Enter', 13);
+  assert.equal(ui.getWrittenQuality(), 'max');
+  ui.key('ArrowDown', 40);
+  const info = ui.active();
+  assert.equal(info.dataset.ytafControl, 'info');
+  ui.key('Enter', 13);
+  assert.equal(ui.getWrittenQuality(), 'max');
+  ui.key('ArrowLeft', 37);
+  assert.equal(ui.active().id, '__ytaf_category_playback');
+  ui.key('ArrowRight', 39);
+  assert.equal(ui.active(), info);
+  ui.key('Escape', 27);
+  assert.equal(ui.active().id, '__ytaf_category_playback');
+  ui.key('Escape', 27);
+  assert.equal(ui.container.style.display, 'none');
+  assert.equal(ui.active(), ui.previousFocus);
+});
+
+test('pointer selects categories and toggles existing settings', () => {
+  const ui = renderUiForLocale(['en']);
+  ui.key('Green', 404);
+  ui.click('__ytaf_category_appearance');
+  assert.equal(ui.active().id, '__ytaf_category_appearance');
+  assert.equal(ui.getElement('__ytaf_page_appearance').style.display, 'block');
+  ui.click('__oled_black_theme');
+  assert.equal(ui.getConfig('oledBlackTheme'), true);
+});
+
+test('settings columns use fixed horizontal geometry independent of focused content', () => {
+  const css = readFileSync(new URL('../src/ui.css', import.meta.url), 'utf8');
+  const sidebar = css.match(/\.ytaf-ui-container \.ytaf-settings-sidebar\s*\{([^}]+)\}/)[1];
+  const viewport = css.match(/\.ytaf-ui-container \.ytaf-ui-viewport\s*\{([^}]+)\}/)[1];
+  assert.match(sidebar, /position:\s*absolute/);
+  assert.match(sidebar, /(?:^|;)\s*width:\s*30%/);
+  assert.match(sidebar, /max-width:\s*30%/);
+  assert.match(viewport, /position:\s*absolute/);
+  assert.match(viewport, /left:\s*32%/);
+  assert.match(viewport, /width:\s*68%/);
+  assert.match(viewport, /height:\s*100%/);
+});
+
+test('native horizontal focus scrolling is cleared in both menu zones', () => {
+  const ui = renderUiForLocale(['de']);
+  ui.key('Green', 404);
+  const layout = ui.container.children.find((el) => el.classList.contains('ytaf-settings-layout'));
+  const sidebar = layout.children[0];
+  const viewport = layout.children[1];
+  const containers = [ui.container, layout, sidebar, viewport];
+  for (const [key, code] of [['ArrowRight', 39], ['ArrowDown', 40], ['ArrowLeft', 37]]) {
+    containers.forEach((element) => { element.scrollLeft = 50; });
+    ui.key(key, code);
+    containers.forEach((element) => assert.equal(element.scrollLeft, 0));
+  }
+});
+
+test('visible settings shell has nonzero explicit rectangles and aligned header/footer', () => {
+  const ui = renderUiForLocale(['de']);
+  ui.key('Green', 404);
+  assert.equal(ui.container.style.display, 'block');
+  const [header, layout, footer] = ui.container.children;
+  const [sidebar, viewport] = layout.children;
+  const px = (value) => Number.parseInt(value, 10);
+  const height = px(layout.style.height);
+  assert.ok(height > 0);
+  assert.equal(px(sidebar.style.height), height);
+  assert.equal(px(viewport.style.height), height);
+  assert.ok(px(layout.style.top) >= px(header.style.top) + px(header.style.height));
+  assert.ok(px(footer.style.top) >= px(layout.style.top) + height);
+  assert.ok(px(footer.style.top) + px(footer.style.height) <= ui.container.clientHeight);
+  assert.ok(px(sidebar.style.width) < px(viewport.style.left));
+  assert.equal(px(viewport.style.left) + px(viewport.style.width), px(layout.style.width));
+  assert.deepEqual(footer.children.map((child, i) => child.classList.contains(
+    ['ytaf-footer-left', 'ytaf-footer-center', 'ytaf-footer-right'][i]
+  )), [true, true, true]);
+  const before = [layout, sidebar, viewport].map((element) => JSON.stringify(element.style));
+  ui.key('ArrowRight', 39);
+  ui.key('ArrowDown', 40);
+  ui.key('ArrowLeft', 37);
+  assert.deepEqual([layout, sidebar, viewport].map((element) => JSON.stringify(element.style)), before);
+  const css = readFileSync(new URL('../src/ui.css', import.meta.url), 'utf8');
+  assert.match(css, /\.ytaf-ui-container \.ytaf-ui-version\s*\{[^}]*right:\s*0;/);
+  assert.match(css, /\.ytaf-footer-center\s*\{[^}]*text-align:\s*center;/);
+  assert.match(css, /\.ytaf-footer-right\s*\{[^}]*text-align:\s*right;/);
+});
+
+test('information page shows local TV properties and no GitHub entry', () => {
+  const ui = renderUiForLocale(['de']);
+  const panel = ui.getElement('__ytaf_page_information');
+  const rows = panel.children.filter((child) => child.classList.contains('ytaf-info-row'));
+  const values = rows.map((row) => row.children[1].textContent);
+  for (const value of ['55NANO80SPA', '6.5.0', '03.51.17', 'LM21A_ATSC', '23.lts.6.123-gold', '13', '1920 × 1080']) {
+    assert.ok(values.includes(value), value);
+  }
+  assert.ok(!rows.some((row) => row.children[0].textContent === 'GitHub'));
+  ui.key('Green', 404);
+  ui.click('__ytaf_category_information');
+  ui.key('ArrowRight', 39);
+  for (let i = 1; i < rows.length; i++) ui.key('ArrowDown', 40);
+  assert.equal(ui.active(), rows[rows.length - 1]);
+});
+
+test('all settings pages leave a right gutter inside the clipping viewport', () => {
+  const ui = renderUiForLocale(['de']);
+  ui.key('Green', 404);
+  const layout = ui.container.children.find((el) => el.classList.contains('ytaf-settings-layout'));
+  const viewport = layout.children[1];
+  const px = (value) => Number.parseInt(value, 10);
+  const width = px(viewport.style.width);
+  for (const page of viewport.children) {
+    const left = px(page.style.marginLeft);
+    const pageWidth = px(page.style.width);
+    assert.ok(left >= 4, 'page has a left inset');
+    assert.ok(pageWidth > 0, 'page has a positive width');
+    assert.ok(width - left - pageWidth >= 8, 'right edge and focus border fit inside viewport');
+  }
+  const sizes = viewport.children.map((page) => [page.style.marginLeft, page.style.width]);
+  ui.key('ArrowDown', 40);
+  ui.key('ArrowRight', 39);
+  ui.key('ArrowDown', 40);
+  ui.key('ArrowLeft', 37);
+  assert.deepEqual(viewport.children.map((page) => [page.style.marginLeft, page.style.width]), sizes);
+  const css = readFileSync(new URL('../src/ui.css', import.meta.url), 'utf8');
+  assert.match(css, /\.ytaf-ui-container \.ytaf-ui-viewport\s*\{[^}]*padding:\s*\.4vh 0;/);
+  assert.match(css, /\.ytaf-ui-container \.ytaf-ui-content\s*\{[^}]*width:\s*96%/);
 });
