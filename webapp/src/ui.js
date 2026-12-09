@@ -697,7 +697,19 @@ export function userScriptStartUI() {
     rect(layout, inset, bodyTop, innerWidth, bodyHeight);
     rect(sidebar, 0, 0, sidebarWidth, bodyHeight);
     sidebar.style.maxWidth = sidebarWidth + 'px';
-    rect(menuViewport, viewportLeft, 0, innerWidth - viewportLeft, bodyHeight);
+    const viewportWidth = innerWidth - viewportLeft;
+    rect(menuViewport, viewportLeft, 0, viewportWidth, bodyHeight);
+    // Cobalt can size a 100%-wide child against the outer viewport rather
+    // than its padded content box. Reserve real space on both sides, inside
+    // the clipping viewport, so the right border and rounded corners remain
+    // visible even when the row is focused. Keep both columns unchanged.
+    const pageLeftInset = Math.max(4, Math.round(innerWidth * 0.006));
+    const pageRightInset = Math.max(8, Math.round(innerWidth * 0.015));
+    const pageWidth = Math.max(1, viewportWidth - pageLeftInset - pageRightInset);
+    Object.keys(pages).forEach((key) => {
+      pages[key].style.marginLeft = pageLeftInset + 'px';
+      pages[key].style.width = pageWidth + 'px';
+    });
     rect(footer, inset, footerTop, innerWidth, footerHeight);
   }
 

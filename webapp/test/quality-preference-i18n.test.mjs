@@ -469,3 +469,28 @@ test('information page shows local TV properties and no GitHub entry', () => {
   for (let i = 1; i < rows.length; i++) ui.key('ArrowDown', 40);
   assert.equal(ui.active(), rows[rows.length - 1]);
 });
+
+test('all settings pages leave a right gutter inside the clipping viewport', () => {
+  const ui = renderUiForLocale(['de']);
+  ui.key('Green', 404);
+  const layout = ui.container.children.find((el) => el.classList.contains('ytaf-settings-layout'));
+  const viewport = layout.children[1];
+  const px = (value) => Number.parseInt(value, 10);
+  const width = px(viewport.style.width);
+  for (const page of viewport.children) {
+    const left = px(page.style.marginLeft);
+    const pageWidth = px(page.style.width);
+    assert.ok(left >= 4, 'page has a left inset');
+    assert.ok(pageWidth > 0, 'page has a positive width');
+    assert.ok(width - left - pageWidth >= 8, 'right edge and focus border fit inside viewport');
+  }
+  const sizes = viewport.children.map((page) => [page.style.marginLeft, page.style.width]);
+  ui.key('ArrowDown', 40);
+  ui.key('ArrowRight', 39);
+  ui.key('ArrowDown', 40);
+  ui.key('ArrowLeft', 37);
+  assert.deepEqual(viewport.children.map((page) => [page.style.marginLeft, page.style.width]), sizes);
+  const css = readFileSync(new URL('../src/ui.css', import.meta.url), 'utf8');
+  assert.match(css, /\.ytaf-ui-container \.ytaf-ui-viewport\s*\{[^}]*padding:\s*\.4vh 0;/);
+  assert.match(css, /\.ytaf-ui-container \.ytaf-ui-content\s*\{[^}]*width:\s*96%/);
+});

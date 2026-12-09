@@ -132,13 +132,16 @@
   box-sizing: border-box;
   min-width: 0;
   min-height: 0;
-  padding: .4vh .5vw;
+  padding: .4vh 0;
   overflow: hidden;
 }
 .ytaf-ui-container .ytaf-ui-content {
   position: relative;
   top: 0;
-  width: 100%;
+  /* Fallback before explicit pixel geometry is available. The clipping
+     viewport has no horizontal padding; the page owns its own gutters. */
+  margin-left: 1%;
+  width: 96%;
   max-width: 100%;
   box-sizing: border-box;
 }
