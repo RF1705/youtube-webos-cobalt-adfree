@@ -456,6 +456,14 @@ export function userScriptStartUI() {
       callbackConfig('qualityPreference')
     )
   );
+  pages.playback.appendChild(
+    checkboxTools.add(
+      '__auto_subtitles',
+      text('autoSubtitles'),
+      configRead('enableAutoSubtitles'),
+      callbackConfig('enableAutoSubtitles')
+    )
+  );
   pages.general.appendChild(
     checkboxTools.add(
       '__auto_login',

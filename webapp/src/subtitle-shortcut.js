@@ -22,10 +22,10 @@ function isPlayerPage() {
   );
 }
 
-function getPlayer() {
+function getPlayer(doc = document) {
   return (
-    document.getElementById('ytlr-player__player-container-player') ||
-    document.querySelector('.html5-video-player')
+    doc.getElementById('ytlr-player__player-container-player') ||
+    doc.querySelector('.html5-video-player')
   );
 }
 
@@ -36,7 +36,7 @@ function isTrackEnabled(track) {
   );
 }
 
-function getCaptionsButton() {
+function getCaptionsButton(doc = document) {
   const selectors = [
     'ytlr-captions-button yt-button-container',
     'ytlr-captions-button ytlr-button',
@@ -46,7 +46,7 @@ function getCaptionsButton() {
   ];
 
   for (let index = 0; index < selectors.length; index += 1) {
-    const button = document.querySelector(selectors[index]);
+    const button = doc.querySelector(selectors[index]);
     if (button) return button;
   }
 
@@ -59,7 +59,8 @@ function getPressedState(button) {
     button.querySelector('[aria-pressed]');
 
   if (!stateElement) return null;
-  return stateElement.getAttribute('aria-pressed') === 'true';
+  const value = stateElement.getAttribute('aria-pressed');
+  return value === 'true' ? true : value === 'false' ? false : null;
 }
 
 function activateCaptionsButton(button) {
@@ -146,6 +147,49 @@ function toggleWhenButtonIsReady(player, notify) {
   return true;
 }
 
+// Share the actual caption-button activation path with the manual shortcut.
+// An empty/missing player track alone is not proof that captions are off.
+export function createAutoSubtitleAccess(doc) {
+  function read(player) {
+    const button = getCaptionsButton(doc);
+    let knownOff = false;
+    try {
+      if (typeof player.getOption === 'function') {
+        const track = player.getOption('captions', 'track');
+        if (isTrackEnabled(track)) return 'on';
+        const list = player.getOption('captions', 'tracklist');
+        knownOff = Boolean(track && typeof track === 'object' &&
+          Object.keys(track).length === 0 && Array.isArray(list) && list.length);
+      }
+    } catch (_) {
+      // Player API can throw during initialization; fall back to explicit ARIA.
+    }
+    const pressed = button ? getPressedState(button) : null;
+    if (pressed === true) return 'on';
+    if (button && (pressed === false || knownOff)) return 'off';
+    return 'unknown';
+  }
+  return {
+    getPlayer: () => getPlayer(doc),
+    read,
+    activate() {
+      const button = getCaptionsButton(doc);
+      if (!button || button.hasAttribute('disabled') ||
+          button.getAttribute('aria-disabled') === 'true') return false;
+      return activateCaptionsButton(button);
+    },
+    isCaptionTarget(target) {
+      // Cobalt's internal onSelect may be reached through OK instead of a click.
+      for (let node = target; node && node !== doc; node = node.parentElement) {
+        if (String(node.tagName || '').toLowerCase() === 'ytlr-captions-button' ||
+            (typeof node.getAttribute === 'function' &&
+             node.getAttribute('idomkey') === 'TRANSPORT_CONTROLS_BUTTON_TYPE_CAPTIONS')) return true;
+      }
+      return false;
+    }
+  };
+}
+
 export function isSubtitleShortcut(evt) {
   if (!evt || evt.type !== 'keydown' || evt.repeat) return false;
   if (isEditableTarget(evt.target) || !isPlayerPage()) return false;
@@ -164,6 +208,10 @@ export function toggleSubtitles(notify) {
 
   if (!document.querySelector('video')) return false;
 
+  // A manual shortcut takes precedence over any pending automatic attempt.
+  if (typeof window !== 'undefined' && typeof window.__ytafCancelAutoSubtitles === 'function') {
+    window.__ytafCancelAutoSubtitles();
+  }
   const player = getPlayer();
   return toggleWhenButtonIsReady(player, showNotification);
 }

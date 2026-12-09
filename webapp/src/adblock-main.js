@@ -16,6 +16,8 @@ import { userScriptStartSponsorBlock } from './sponsorblock.js';
 import { userScriptStartReturnYouTubeDislike } from './returnyoutubedislike.js';
 import { resetAutoLogin } from './auto-login.js';
 import { installQualityPreference } from './quality-preference.mjs';
+import { installAutoSubtitles } from './auto-subtitles.mjs';
+import { createAutoSubtitleAccess } from './subtitle-shortcut.js';
 import { userScriptStartOledBlackTheme } from './oled-black-theme.js';
 import { userScriptStartEndscreenCards } from './endscreen-cards.js';
 
@@ -120,6 +122,8 @@ export async function startUserScript() {
     ) {
       console.info('[ytaf] quality preference controller installed');
     }
+    installAutoSubtitles(window, () => configRead('enableAutoSubtitles'),
+      createAutoSubtitleAccess(document));
     startDebugOverlay();
     console.info('[ytaf] UI started');
   } catch (err) {

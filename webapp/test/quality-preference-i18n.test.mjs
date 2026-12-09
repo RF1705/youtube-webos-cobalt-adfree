@@ -142,6 +142,7 @@ function renderUiForLocale(navigatorLanguages, initialQualityPreference = 'auto'
     startupPage: 'home',
     qualityPreference: initialQualityPreference,
     enableAutoLogin: false,
+    enableAutoSubtitles: false,
     enableReturnYouTubeDislike: true,
     enableShorts: true,
     oledBlackTheme: false,
@@ -371,6 +372,11 @@ test('remote navigation switches pages, enters controls, remembers focus and res
   assert.equal(ui.active().id, '__quality_preference');
   ui.key('Enter', 13);
   assert.equal(ui.getWrittenQuality(), 'max');
+  ui.key('ArrowDown', 40);
+  assert.equal(ui.active().id, '__auto_subtitles');
+  assert.equal(ui.getConfig('enableAutoSubtitles'), false);
+  ui.key('Enter', 13);
+  assert.equal(ui.getConfig('enableAutoSubtitles'), true);
   ui.key('ArrowDown', 40);
   const info = ui.active();
   assert.equal(info.dataset.ytafControl, 'info');
