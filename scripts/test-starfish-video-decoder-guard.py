@@ -13,6 +13,7 @@ import tempfile
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DECODER_CC = REPO_ROOT / "cobalt-platform/webos/arm/starfish_video_decoder.cc"
 DECODER_H = REPO_ROOT / "cobalt-platform/webos/arm/starfish_video_decoder.h"
+OPTIONAL_APIS_H = REPO_ROOT / "cobalt-platform/webos/arm/starfish_optional_apis.h"
 
 STUB_HEADERS = {
     "starfish-media-pipeline/StarfishMediaAPIs.h": r"""
@@ -607,6 +608,9 @@ def main() -> None:
         header_link = include_root / "starboard/webos/arm/starfish_video_decoder.h"
         header_link.parent.mkdir(parents=True, exist_ok=True)
         header_link.symlink_to(DECODER_H)
+        (include_root / "starboard/webos/arm/starfish_optional_apis.h").symlink_to(
+            OPTIONAL_APIS_H
+        )
 
         test_cc = root / "test_main.cc"
         test_cc.write_text(TEST_MAIN, encoding="utf-8")
@@ -624,6 +628,7 @@ def main() -> None:
                 f"-I{include_root}",
                 str(DECODER_CC),
                 str(test_cc),
+                "-ldl",
                 "-o",
                 str(exe),
             ],

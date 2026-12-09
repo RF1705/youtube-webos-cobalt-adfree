@@ -40,7 +40,9 @@ jobs:
             scripts/test-starfish-av-session-state.cc -o "$RUNNER_TEMP/av-state"
           "$RUNNER_TEMP/av-state"
           python3 scripts/test-starfish-rate-transition.py
+          python3 scripts/test-starfish-eos-screensaver.py
           python3 scripts/test-starfish-video-decoder-guard.py
+          python3 scripts/test-starfish-sethdrinfo-dlsym.py
           python3 -m py_compile scripts/test-tv-seek-far-keyframe.py
 
   webos-microphone-test:
@@ -204,6 +206,14 @@ jobs:
             scripts/test-system-platform-error.cc \
             -o /tmp/test-system-platform-error
           /tmp/test-system-platform-error
+
+      - name: Run stdout log redirection regression test
+        run: |
+          g++ -std=c++14 -Wall -Wextra -Werror -fsanitize=undefined \
+            -fno-sanitize-recover=all -I cobalt-platform/webos/arm \
+            scripts/test-stdout-log-config.cc \
+            -o /tmp/test-stdout-log-config
+          /tmp/test-stdout-log-config
 
       - name: Build injected web app
         working-directory: webapp

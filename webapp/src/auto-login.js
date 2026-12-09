@@ -1,5 +1,6 @@
 import { configRead } from './config.js';
 import './auto-login.css';
+import { DEEP_LINK_EVENT } from './deep-link-hook.mjs';
 
 const RECURRING_ACTIONS_KEY = 'yt.leanback.default::recurring_actions';
 const LAST_IDENTITY_KEY = 'yt.leanback.default::last-identity-used';
@@ -245,6 +246,36 @@ document.addEventListener(
       stopAutoLogin();
       updateRecurringActions(false);
     }
+  },
+  true
+);
+
+// Starterless Cobalt (v2.x) forwards webOS relaunches as Starboard deep links
+// and never dispatches the 'webOSRelaunch' DOM event that LG's Cobalt sent, so
+// the bypass armed at startup stayed spent: every return to the app or shared
+// link showed "Who's watching?" again. The page becoming visible again is the
+// common signal for both cases, so re-arm the bypass there.
+document.addEventListener(
+  'visibilitychange',
+  () => {
+    if (document.hidden || !configRead('enableAutoLogin')) return;
+    resetAutoLogin();
+    attemptAutoLogin();
+  },
+  true
+);
+
+// A shared link reaching the running app arrives as a Cobalt deep link with
+// no visibility change; deep-link-hook.mjs (installed by the preload, before
+// YouTube registers its listener) announces it as a DOM event. YouTube may
+// answer such a link with "Who's watching?", so re-arm the bypass here too.
+document.addEventListener(
+  DEEP_LINK_EVENT,
+  () => {
+    if (!configRead('enableAutoLogin')) return;
+    console.info('[Auto Login] Deep link received, re-arming bypass');
+    resetAutoLogin();
+    attemptAutoLogin();
   },
   true
 );
