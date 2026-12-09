@@ -6,7 +6,7 @@
 
 Unofficial Cobalt-based YouTube modification for LG webOS TVs with ad blocking and SponsorBlock support.
 
-The **v2.0.4 stable release** improves Developer Mode storage, native LG TV identification, remote control compatibility, account selection and UI customization. Version 2.0 introduced the starterless Cobalt architecture, while v2.0.1 and v2.0.2 improved playback speed switching, seeking and video quality. See the [v2.0.0 release notes](docs/release-v2.0.0.md) for architectural background.
+The **v2.1.0 stable release** introduces native screen-off background audio and an experimental real-time audio visualizer, improves HDR compatibility on webOS 4.5, restores screensaver behavior at the end of playback, and reduces vendor log noise. Version 2.0 introduced the starterless Cobalt architecture, while v2.0.4 improved Developer Mode storage, remote control compatibility, account selection and UI customization. See the [v2.0.0 release notes](docs/release-v2.0.0.md) for architectural background.
 
 > This project is unofficial and is not affiliated with YouTube, Google, LG or webOS.
 
@@ -14,18 +14,15 @@ The **v2.0.4 stable release** improves Developer Mode storage, native LG TV iden
 
 ![YouTube playback with SponsorBlock segments and dislike counts](docs/images/playback.webp)
 
-## What's new in v2.0.4
+## What's new in v2.1.0
 
-- Persistent Cobalt storage in Developer Mode, fixing lost sign-in and settings after app restarts.
-- Native LG webOS TV identification instead of generic Linux desktop metadata.
-- Native Magic Remote cursor behavior, respecting TV pointer size settings.
-- Support for dedicated Pause buttons and improved numeric input in PIN and modal dialogs.
-- Optional pure-black OLED menus and an option to hide video end-screen cards (both opt-in).
-- Automatic account selection when returning to the app or opening cast/shared video links.
-- Improved Return YouTube Dislike lifecycle handling when switching videos.
-- Localized playback quality settings and playback speed notifications, plus an app version badge in the settings header.
+- **Native Screen Off:** turn off the TV panel while continuing audio playback, with improved remote gesture handling and native wake behavior ([#198](https://github.com/RF1705/youtube-webos-cobalt-adfree/pull/198)).
+- **Experimental audio visualizer:** real-time, 24-band FFT spectrum derived from decoded Opus/AAC audio, with three selectable visualization styles and no changes to native audio playback ([#198](https://github.com/RF1705/youtube-webos-cobalt-adfree/pull/198)).
+- **HDR compatibility:** fix a missing Starfish API symbol that could crash HDR videos and Shorts on webOS 4.5, while preserving the existing HDR path on newer firmware ([#201](https://github.com/RF1705/youtube-webos-cobalt-adfree/pull/201)).
+- **Screensaver recovery:** pause the native Starfish session at end of playback so the TV screensaver can activate again ([#188](https://github.com/RF1705/youtube-webos-cobalt-adfree/pull/188)).
+- **Cleaner native logs:** suppress noisy vendor stdout by default while retaining Cobalt and Starboard diagnostics, with opt-in vendor logging for troubleshooting ([#192](https://github.com/RF1705/youtube-webos-cobalt-adfree/pull/192)).
 
-See the [release notes](https://github.com/RF1705/youtube-webos-cobalt-adfree/releases/tag/v2.0.4) and [full changelog](https://github.com/RF1705/youtube-webos-cobalt-adfree/compare/v2.0.3...v2.0.4) for details.
+See the [release notes](https://github.com/RF1705/youtube-webos-cobalt-adfree/releases/tag/v2.1.0) and [full changelog](https://github.com/RF1705/youtube-webos-cobalt-adfree/compare/v2.0.4...v2.1.0) for details.
 
 ## Features
 
@@ -38,6 +35,8 @@ See the [release notes](https://github.com/RF1705/youtube-webos-cobalt-adfree/re
 - Optional playback quality preference (Auto, highest available, or a 2160p/1440p/1080p cap)
 - Optional Shorts visibility and hiding of video end-screen cards
 - Optional pure-black OLED menus
+- Native screen-off background audio (device-dependent)
+- Experimental real-time audio visualizer with three spectrum styles
 - Optional autostart integration
 - Native starterless Cobalt runtime without the legacy LG Cobalt starter binary
 - LG Magic Remote scroll wheel integration, native pointer behavior and dedicated Pause button support
@@ -48,11 +47,23 @@ See the [release notes](https://github.com/RF1705/youtube-webos-cobalt-adfree/re
 The configuration screen can be opened with the **GREEN** button on the LG remote.
 While a video is playing, press **1** to decrease playback speed or **3** to increase it. Press **0** to toggle subtitles.
 
+### Background audio & visualization
+
+| Remote control | Action |
+| --- | --- |
+| **BLUE** (short press) | Request native Screen Off while audio continues |
+| **BLUE** (hold for at least 700 ms, then release) | Toggle the experimental audio visualizer during supported playback |
+| **LEFT / RIGHT** (in visualizer) | Cycle vertical bars, mirrored bars and horizontal center-out bands |
+| Other navigation or pointer input (in visualizer) | Exit the visualizer without triggering the underlying YouTube action |
+| **Volume / Mute / Power** | Remain native system controls |
+
+Normal wake input is handled by webOS. Native Screen Off depends on firmware and TV power-service permissions. The visualizer uses actual decoded audio from the unencrypted shared Starfish playback path; legacy and DRM paths are not supported. Screen Off and Opus visualization have been confirmed on a rooted LG webOS 6.5 TV. The AAC transport fallback is included but still needs hardware verification, as do non-rooted devices and webOS 26. See [background audio details and test notes](docs/background-audio-prototype.md).
+
 ## Installation
 
 Download the stable `.ipk` from the [GitHub releases page](https://github.com/RF1705/youtube-webos-cobalt-adfree/releases/latest) and install it using Homebrew Channel, webOS Device Manager, `ares-cli`, or the webOS app install service on rooted devices.
 
-Current stable package: [`youtube.leanback.v4_2.0.4_arm.ipk`](https://github.com/RF1705/youtube-webos-cobalt-adfree/releases/download/v2.0.4/youtube.leanback.v4_2.0.4_arm.ipk).
+Current stable package: [`youtube.leanback.v4_2.1.0_arm.ipk`](https://github.com/RF1705/youtube-webos-cobalt-adfree/releases/download/v2.1.0/youtube.leanback.v4_2.1.0_arm.ipk).
 
 The package uses the original `youtube.leanback.v4` application id to preserve YouTube sign-in and phone pairing compatibility. Installing it replaces the official YouTube application.
 
