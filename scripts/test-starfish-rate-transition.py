@@ -67,6 +67,11 @@ SbTime now_us = 1000000;
 SbTime SbTimeGetMonotonicNow() { return now_us; }
 using Guard = std::lock_guard<std::mutex>;
 std::atomic<int> lease{1};
+// Visualization is an optional side tap; this fixture tests native playback.
+bool BackgroundAudioActive() { return false; }
+uint32_t BackgroundAudioRevision() { return 0; }
+void BackgroundAudioReset() {}
+void BackgroundAudioClock(int64_t, bool) {}
 enum SbMediaVideoCodec { kSbMediaVideoCodecH264, kSbMediaVideoCodecVp9,
                          kSbMediaVideoCodecAv1, kSbMediaVideoCodecNone };
 using SbMediaTransferId = int;
@@ -187,6 +192,7 @@ struct Owner {
   bool Current(uint64_t g) const { return g == state_.generation() && error_.empty(); }
   void FailLocked(const std::string& e) { error_=e; }
   void FailSession(const NativeSession&, const std::string& e) { error_=e; }
+  void TapVisualizerAudio(const State::Packet&) { assert(false); }
 FEED
 SNAPSHOT
 STEP

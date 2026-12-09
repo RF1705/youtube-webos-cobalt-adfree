@@ -4,6 +4,10 @@ static_library("starboard_platform") {
   sources = [
     "application_sdl.cc",
     "application_sdl.h",
+    "background_audio_gesture.h",
+    "background_audio_spectrum.h",
+    "background_audio_visualizer.cc",
+    "background_audio_visualizer.h",
     "get_home_directory.cc",
     "launch_parameters.cc",
     "launch_parameters.h",
@@ -52,6 +56,9 @@ static_library("starboard_platform") {
     "//starboard/linux/shared:starboard_platform",
     "//starboard/shared/starboard/player:video_dmp",
   ]
-  deps = [ "//third_party/libjpeg-turbo:libjpeg" ]
+  deps = [
+    "//third_party/libjpeg-turbo:libjpeg",
+    "//third_party/opus",
+  ]
   configs += [ "//starboard/build/config:starboard_implementation" ]
 }

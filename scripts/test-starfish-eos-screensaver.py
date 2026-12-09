@@ -97,6 +97,12 @@ constexpr SbTime kStarfishPositionSlackUs = POSITION_SLACK_US;
 SbTime g_now_us = 1000000;
 SbTime SbTimeGetMonotonicNow() { return g_now_us; }
 
+// The optional visualizer is disabled in this native EOS/screensaver fixture.
+bool BackgroundAudioActive() { return false; }
+uint32_t BackgroundAudioRevision() { return 0; }
+void BackgroundAudioReset() {}
+void BackgroundAudioClock(int64_t, bool) {}
+
 // Minimal SDL2 + webOS + ACB stubs modeling SDL_video.c suspend_screensaver.
 using SDL_bool = int;
 constexpr SDL_bool SDL_FALSE = 0;
@@ -543,6 +549,7 @@ struct Owner {
   AV_SYNC_FIRST
   AV_TRACE_RETARGET
   AV_START
+  void TapVisualizerAudio(const State::Packet&) { assert(false); }
   AV_FEED
   AV_SNAPSHOT
   AV_UPDATE_RATE

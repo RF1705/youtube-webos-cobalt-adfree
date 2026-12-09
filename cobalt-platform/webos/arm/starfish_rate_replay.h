@@ -60,6 +60,18 @@ class StarfishRateReplay {
     *result = packets_;
     return true;
   }
+  // Non-mutating best-effort tap for background audio. Never prune playback
+  // history or retain a second unbounded queue to start a visualization.
+  template <typename Visit>
+  void VisitAudio(int64_t current_us, size_t limit, Visit visit) const {
+    if (video_) return;
+    for (const auto& entry : packets_) {
+      if (entry.packet.pts_us < current_us - 100000) continue;
+      if (!limit) break;
+      --limit;
+      visit(entry.packet);
+    }
+  }
   size_t bytes() const { return bytes_; }
   size_t size() const { return packets_.size(); }
  private:
