@@ -1,5 +1,11 @@
 export default {
   ui: {
+    menuUnknown: "Onbekend",
+    menuTvModel: "Tv-model",
+    menuWebosVersion: "webOS-versie",
+    menuFirmware: "Firmwareversie",
+    menuChipset: "Chipset / bord",
+    menuScreenSize: "Schermgrootte (runtime)",
     menuGeneral: "Algemeen",
     menuGeneralDescription: "Opstarten en account",
     menuPlayback: "Afspelen",

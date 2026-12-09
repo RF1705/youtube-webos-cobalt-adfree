@@ -1,5 +1,11 @@
 export default {
   ui: {
+    menuUnknown: "Sconosciuto",
+    menuTvModel: "Modello TV",
+    menuWebosVersion: "Versione webOS",
+    menuFirmware: "Versione firmware",
+    menuChipset: "Chipset / scheda",
+    menuScreenSize: "Dimensioni schermo (runtime)",
     menuGeneral: "Generale",
     menuGeneralDescription: "Avvio e account",
     menuPlayback: "Riproduzione",
