@@ -57,7 +57,7 @@ While a video is playing, press **1** to decrease playback speed or **3** to inc
 | Other navigation or pointer input (in visualizer) | Exit the visualizer without triggering the underlying YouTube action |
 | **Volume / Mute / Power** | Remain native system controls |
 
-Normal wake input is handled by webOS. Native Screen Off depends on firmware and TV power-service permissions. The visualizer uses actual decoded audio from the unencrypted shared Starfish playback path; legacy and DRM paths are not supported. Screen Off and Opus visualization have been confirmed on a rooted LG webOS 6.5 TV. The AAC transport fallback is included but still needs hardware verification, as do non-rooted devices and webOS 26. See [background audio details and test notes](docs/background-audio-prototype.md).
+Normal wake input is handled by webOS. Native Screen Off depends on firmware and TV power-service permissions. The visualizer uses actual decoded audio from the unencrypted shared Starfish playback path; legacy and DRM paths are not supported. Screen Off and both Opus VOD and AAC live-stream visualization (including the AAC transport fix) have been confirmed on a rooted LG webOS 6.5 TV. Non-rooted devices and webOS 26 still need verification. See the [hardware test results in #143](https://github.com/RF1705/youtube-webos-cobalt-adfree/issues/143#issuecomment-7564027667). See [background audio details and test notes](docs/background-audio-prototype.md).
 
 ## Installation
 
