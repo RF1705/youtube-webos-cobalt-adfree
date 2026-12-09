@@ -15,6 +15,7 @@ import {
   toggleSubtitles
 } from './subtitle-shortcut.js';
 import { createSettingsHeader } from './ui-header.mjs';
+import { readTvInformation } from './tv-information.mjs';
 
 let lastTabIndex = 0;
 
@@ -597,9 +598,20 @@ export function userScriptStartUI() {
   addInfo('remote', '← / →', text('menuVisualizerStyles'));
   addInfo('remote', '1 / 3', text('menuSpeedShortcut'));
   addInfo('remote', '0', text('menuSubtitleShortcut'));
-  addInfo('information', text('menuVersion'), appVersion || '—');
+  const tvInfo = readTvInformation(
+    window.navigator && window.navigator.userAgent,
+    window.screen
+  );
+  const unknown = text('menuUnknown');
+  addInfo('information', text('menuVersion'), appVersion || unknown);
   addInfo('information', text('menuPlatform'), 'LG webOS');
-  addInfo('information', 'GitHub', 'RF1705/youtube-webos-cobalt-adfree');
+  addInfo('information', text('menuTvModel'), tvInfo.model || unknown);
+  addInfo('information', text('menuWebosVersion'), tvInfo.webos || unknown);
+  addInfo('information', text('menuFirmware'), tvInfo.firmware || unknown);
+  addInfo('information', text('menuChipset'), tvInfo.chipset || unknown);
+  addInfo('information', 'Cobalt', tvInfo.cobalt || unknown);
+  addInfo('information', 'Starboard', tvInfo.starboard || unknown);
+  addInfo('information', text('menuScreenSize'), tvInfo.screen || unknown);
 
   layout.appendChild(sidebar);
   layout.appendChild(menuViewport);

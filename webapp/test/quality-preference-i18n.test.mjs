@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
 import { createSettingsHeader } from '../src/ui-header.mjs';
+import { readTvInformation } from '../src/tv-information.mjs';
 
 const LOCALES = ['de', 'en', 'es', 'fr', 'it', 'nl', 'pl', 'pt'];
 const QUALITY_KEYS = ['qualityPreference', 'qualityAuto', 'qualityMax'];
@@ -196,6 +197,8 @@ function renderUiForLocale(navigatorLanguages, initialQualityPreference = 'auto'
   const context = vm.createContext({
     window: {
       __ytafUiInitialized: false,
+      navigator: { userAgent: 'Mozilla/5.0 (webOS.TV 6.5.0) Cobalt/23.lts.6.123-gold (unlike Gecko) Starboard/13, LG_TV_LM21A_ATSC_0/03.51.17 (LG, 55NANO80SPA)' },
+      screen: { width: 1920, height: 1080 },
       cancelAnimationFrame(id) { frames.delete(id); },
       requestAnimationFrame(callback) {
         frames.set(++frameId, callback);
@@ -203,6 +206,7 @@ function renderUiForLocale(navigatorLanguages, initialQualityPreference = 'auto'
       }
     },
     document: documentMock,
+    readTvInformation,
     createSettingsHeader,
     console: { info() {}, warn() {}, error() {} },
     setTimeout(callback, delay) {
@@ -448,4 +452,20 @@ test('visible settings shell has nonzero explicit rectangles and aligned header/
   assert.match(css, /\.ytaf-ui-container \.ytaf-ui-version\s*\{[^}]*right:\s*0;/);
   assert.match(css, /\.ytaf-footer-center\s*\{[^}]*text-align:\s*center;/);
   assert.match(css, /\.ytaf-footer-right\s*\{[^}]*text-align:\s*right;/);
+});
+
+test('information page shows local TV properties and no GitHub entry', () => {
+  const ui = renderUiForLocale(['de']);
+  const panel = ui.getElement('__ytaf_page_information');
+  const rows = panel.children.filter((child) => child.classList.contains('ytaf-info-row'));
+  const values = rows.map((row) => row.children[1].textContent);
+  for (const value of ['55NANO80SPA', '6.5.0', '03.51.17', 'LM21A_ATSC', '23.lts.6.123-gold', '13', '1920 × 1080']) {
+    assert.ok(values.includes(value), value);
+  }
+  assert.ok(!rows.some((row) => row.children[0].textContent === 'GitHub'));
+  ui.key('Green', 404);
+  ui.click('__ytaf_category_information');
+  ui.key('ArrowRight', 39);
+  for (let i = 1; i < rows.length; i++) ui.key('ArrowDown', 40);
+  assert.equal(ui.active(), rows[rows.length - 1]);
 });
