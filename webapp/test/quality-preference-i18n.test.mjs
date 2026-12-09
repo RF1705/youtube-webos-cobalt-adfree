@@ -388,3 +388,29 @@ test('pointer selects categories and toggles existing settings', () => {
   ui.click('__oled_black_theme');
   assert.equal(ui.getConfig('oledBlackTheme'), true);
 });
+
+test('settings columns use fixed horizontal geometry independent of focused content', () => {
+  const css = readFileSync(new URL('../src/ui.css', import.meta.url), 'utf8');
+  const sidebar = css.match(/\.ytaf-ui-container \.ytaf-settings-sidebar\s*\{([^}]+)\}/)[1];
+  const viewport = css.match(/\.ytaf-ui-container \.ytaf-ui-viewport\s*\{([^}]+)\}/)[1];
+  assert.match(sidebar, /position:\s*absolute/);
+  assert.match(sidebar, /(?:^|;)\s*width:\s*30%/);
+  assert.match(sidebar, /max-width:\s*30%/);
+  assert.match(viewport, /position:\s*absolute/);
+  assert.match(viewport, /left:\s*32%/);
+  assert.match(viewport, /right:\s*0;/);
+});
+
+test('native horizontal focus scrolling is cleared in both menu zones', () => {
+  const ui = renderUiForLocale(['de']);
+  ui.key('Green', 404);
+  const layout = ui.container.children.find((el) => el.classList.contains('ytaf-settings-layout'));
+  const sidebar = layout.children[0];
+  const viewport = layout.children[1];
+  const containers = [ui.container, layout, sidebar, viewport];
+  for (const [key, code] of [['ArrowRight', 39], ['ArrowDown', 40], ['ArrowLeft', 37]]) {
+    containers.forEach((element) => { element.scrollLeft = 50; });
+    ui.key(key, code);
+    containers.forEach((element) => assert.equal(element.scrollLeft, 0));
+  }
+});

@@ -136,7 +136,17 @@ export function userScriptStartUI() {
     return true;
   }
 
+  // Native focus can scroll even an overflow:hidden ancestor on Cobalt.
+  // Keep the entire overlay horizontally anchored in both focus zones.
+  function resetHorizontalScroll() {
+    uiContainer.scrollLeft = 0;
+    layout.scrollLeft = 0;
+    sidebar.scrollLeft = 0;
+    menuViewport.scrollLeft = 0;
+  }
+
   function scrollMenuItemIntoView(item) {
+    resetHorizontalScroll();
     if (!item || !menuContent || !menuViewport || !menuContent.contains(item)) return;
 
     // Cobalt resets an overflow container's scrollTop after programmatic focus.
@@ -181,12 +191,18 @@ export function userScriptStartUI() {
 
   function focusItem(item) {
     if (!item) return false;
-    item.focus();
+    try {
+      item.focus({ preventScroll: true });
+    } catch (err) {
+      item.focus();
+    }
+    resetHorizontalScroll();
     lastTabIndex = item.tabIndex;
     if (menuContent.contains(item)) {
       lastPageFocus[activePage] = item.id;
-      queueMenuItemScroll(item);
     }
+    // Also reset any deferred native scrolling when focus returns left.
+    queueMenuItemScroll(item);
     return true;
   }
 
@@ -278,8 +294,8 @@ export function userScriptStartUI() {
         lastTabIndex = focusedElement.tabIndex;
         if (menuContent && menuContent.contains(focusedElement)) {
           lastPageFocus[activePage] = focusedElement.id;
-          queueMenuItemScroll(focusedElement);
         }
+        queueMenuItemScroll(focusedElement);
       }
     },
     true

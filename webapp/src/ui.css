@@ -48,21 +48,40 @@
   white-space: nowrap;
   margin-left: 1vw;
 }
-.ytaf-settings-layout {
-  display: flex;
+/* Explicit column geometry: Cobalt's focus scrolling must not influence
+   the sidebar width through flex sizing or the current page's content. */
+.ytaf-ui-container .ytaf-settings-layout {
+  position: relative;
+  display: block;
   flex: 1 1 auto;
+  align-self: stretch;
+  width: 100%;
+  min-width: 0;
   min-height: 0;
   overflow: hidden;
 }
-.ytaf-settings-sidebar {
-  flex: 0 0 30%;
+.ytaf-ui-container .ytaf-settings-sidebar {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 30%;
+  min-width: 0;
+  max-width: 30%;
   box-sizing: border-box;
   padding: .4vh 1.5vw .4vh .2vw;
   border-right: 1px solid #343a40;
+  overflow: hidden;
 }
-.ytaf-category-wrapper { margin-bottom: .7vh; }
-.ytaf-category {
+.ytaf-category-wrapper { width: 100%; margin-bottom: .7vh; }
+.ytaf-ui-container .ytaf-category {
   display: flex;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  margin: 0;
+  transform: none;
+  transition: none;
   align-items: center;
   box-sizing: border-box;
   padding: 1.3vh .9vw;
@@ -82,22 +101,31 @@
 }
 .ytaf-category[aria-selected="true"] { background: #19372b; color: #9af4b4; }
 .ytaf-category[aria-selected="true"] .ytaf-category-icon { color: #6bea94; }
-.ytaf-category:focus {
+.ytaf-ui-container .ytaf-category:focus {
+  transform: none;
   border-color: #75ed9d;
   background: #234a36;
   color: #fff;
 }
-.ytaf-ui-viewport {
-  position: relative;
+.ytaf-ui-container .ytaf-ui-viewport {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 32%;
+  right: 0;
   box-sizing: border-box;
-  flex: 1 1 auto;
   min-width: 0;
   min-height: 0;
-  margin-left: 1.7vw;
   padding: .4vh .5vw;
   overflow: hidden;
 }
-.ytaf-ui-content { position: relative; top: 0; }
+.ytaf-ui-container .ytaf-ui-content {
+  position: relative;
+  top: 0;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+}
 .ytaf-ui-content h2 { font-size: 3.4vh; line-height: 1.2; margin: 0 0 .7vh; }
 .ytaf-page-description { color: #aab4bb; font-size: 2.1vh; margin: 0 0 2vh; }
 .ytaf-ui-container .toggler-wrapper,
