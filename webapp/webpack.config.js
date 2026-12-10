@@ -67,6 +67,10 @@ module.exports = async (env = {}) => {
       module: {
         rules: [
           {
+            test: /premium-wordmark\.png$/i,
+            type: 'asset/inline'
+          },
+          {
             test: /\.m?js$/,
             loader: 'babel-loader',
             exclude: [
