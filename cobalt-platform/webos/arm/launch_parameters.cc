@@ -114,6 +114,18 @@ std::string WebosLaunchUrl(const std::string& payload) {
   json_object_put(object);
   return result;
 }
+
+bool WebosIsPreload(const std::string& payload) {
+  if (payload.size() > 65536) return false;
+  json_object* object = json_tokener_parse(payload.c_str());
+  if (!object) return false;
+  const std::string event = String(Field(object, "event"));
+  const std::string reason = String(Field(object, "reason"));
+  const std::string preload = String(Field(object, "preload"));
+  json_object_put(object);
+  return event == "preload" || reason == "preload" ||
+         preload == "partial" || preload == "semi-full";
+}
 }  // namespace webos
 }  // namespace shared
 }  // namespace starboard

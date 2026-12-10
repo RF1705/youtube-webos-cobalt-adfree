@@ -38,5 +38,12 @@ int main() {
   assert(WebosLaunchUrl(
              R"({"contentTarget":{"intent":"Unknown","intentParam":"text"}})")
              .empty());
-  std::puts("webOS launch parsing: 11 cases passed");
+  assert(WebosIsPreload(
+      R"({"@system_native_app":true,"reason":"preload","interfaceVersion":2,"event":"launch","appId":"youtube.leanback.v4","preload":"partial","parameters":{}})"));
+  assert(WebosIsPreload(R"({"preload":"semi-full"})"));
+  assert(WebosIsPreload(R"({"event":"preload"})"));
+  assert(!WebosIsPreload(
+      R"({"event":"launch","appId":"youtube.leanback.v4","parameters":{}})"));
+  assert(!WebosIsPreload("garbage"));
+  std::puts("webOS launch parsing: 16 cases passed");
 }

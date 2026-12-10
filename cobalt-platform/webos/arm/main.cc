@@ -147,8 +147,7 @@ extern "C" SB_EXPORT_PLATFORM int main(int argc, char** argv) {
   std::string launch_url;
   for (int i = 1; i < argc; ++i) {
     if (argv[i] && argv[i][0] == '{') {
-      if (std::strstr(argv[i], "\"preload\":\"semi-full\"") != nullptr ||
-          std::strstr(argv[i], "\"event\":\"preload\"") != nullptr) {
+      if (starboard::shared::webos::WebosIsPreload(argv[i])) {
         preload = true;
       }
       const std::string target =
