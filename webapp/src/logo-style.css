@@ -1,9 +1,0 @@
-/* Match NicholasBly's default YouTube Premium wordmark in the TV header. */
-ytlr-logo-entity {
-  left: 65.75rem !important;
-  width: 10.75rem !important;
-}
-
-ytlr-logo-entity ytlr-thumbnail-details {
-  background-image: url('../../assets/premium-wordmark.png') !important;
-}

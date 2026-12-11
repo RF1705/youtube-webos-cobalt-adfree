@@ -4,7 +4,6 @@ import './text-data-guard';
 import 'whatwg-fetch';
 import './domrect-polyfill';
 import './json-stringify-hook';
-import './logo-style.css';
 import './ui.js';
 
 import { handleInitialLaunch, handleRelaunch, waitForChildAdd } from './utils';

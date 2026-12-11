@@ -3,6 +3,7 @@
 
 #include "launch_parameters.h"
 int main() {
+  using ::starboard::shared::webos::WebosIsPreload;
   using ::starboard::shared::webos::WebosLaunchUrl;
   assert(WebosLaunchUrl("garbage").empty());
   assert(WebosLaunchUrl("{}").empty());
@@ -45,5 +46,11 @@ int main() {
   assert(!WebosIsPreload(
       R"({"event":"launch","appId":"youtube.leanback.v4","parameters":{}})"));
   assert(!WebosIsPreload("garbage"));
-  std::puts("webOS launch parsing: 16 cases passed");
+  assert(WebosIsPreload(R"({"reason": "preload"})"));
+  assert(WebosIsPreload(R"({"preload": "partial"})"));
+  assert(!WebosIsPreload(R"({"parameters":{"event":"preload"}})"));
+  assert(!WebosIsPreload(R"({"event":"launch","preload":false})"));
+  assert(!WebosIsPreload(R"({"event":"launch","reason":"user"})"));
+  assert(!WebosIsPreload(R"({"event":"preload)"));
+  std::puts("webOS launch parsing: 22 cases passed");
 }
