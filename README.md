@@ -77,6 +77,21 @@ https://raw.githubusercontent.com/RF1705/youtube-webos-cobalt-adfree/main/repo.j
 
 The stable Homebrew Channel entry is automatically synchronized when a new stable release is published. Do not install this package alongside another Homebrew package using the same `youtube.leanback.v4` application id.
 
+### webOS 4 preinstalled YouTube (squashfs overlay)
+
+On some webOS 4 TVs where YouTube is preinstalled as a system app (a read-only squashfs `data.img` with a writable overlay at `/media/cryptofs/apps/usr/palm/applications/youtube.leanback.v4`), installing via `luna://com.webos.appInstallService/dev/install` fails with `errorCode: -5` (`"Failed to extract package"`).
+
+Do **not** unmount or remove the factory squashfs image—the overlay `lowerdir` provides `drm.nfz`, and removing it breaks launch with `errorCode: -302` (`"Failed to identify a proper DRM file"`).
+
+Manual workaround on rooted TVs:
+
+1. Keep the factory squashfs image mounted in place.
+2. Extract `data.tar.gz` from the `.ipk` and copy `usr/palm/applications/youtube.leanback.v4/` over the writable overlay directory (`/media/cryptofs/apps/usr/palm/applications/youtube.leanback.v4`) so the new `cobalt`, `appinfo.json`, `content/`, and `lib/` override the `lowerdir`.
+3. Keep the directories writable by `gid 5000` (see [#70](https://github.com/RF1705/youtube-webos-cobalt-adfree/issues/70)).
+4. Reboot the TV so SAM re-reads `appinfo.json`.
+
+The `.ipk`'s `appinfo.json` already sets `"checkUpdateOnLaunch": false` so webOS 4 does not prompt to overwrite the app with the LG Store version on launch after reboot.
+
 ## Autostart
 
 The package declares `supportGIP` in its `appinfo.json`, which lets webOS register it as an input source. To start YouTube automatically with the TV, register it from a shell with Luna access (for example over SSH on a rooted TV):
