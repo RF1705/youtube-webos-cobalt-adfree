@@ -464,6 +464,15 @@ export function userScriptStartUI() {
       callbackConfig('enableAutoSubtitles')
     )
   );
+  pages.playback.appendChild(
+    checkboxTools.add(
+      '__disable_av1',
+      text('disableAv1'),
+      configRead('disableAv1'),
+      callbackConfig('disableAv1'),
+      { hint: text('disableAv1Hint') }
+    )
+  );
   pages.general.appendChild(
     checkboxTools.add(
       '__auto_login',

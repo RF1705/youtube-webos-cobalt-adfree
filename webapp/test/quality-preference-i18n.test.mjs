@@ -141,6 +141,7 @@ function renderUiForLocale(navigatorLanguages, initialQualityPreference = 'auto'
     enableAdBlock: true,
     startupPage: 'home',
     qualityPreference: initialQualityPreference,
+    disableAv1: false,
     enableAutoLogin: false,
     enableAutoSubtitles: false,
     enableReturnYouTubeDislike: true,
@@ -377,6 +378,8 @@ test('remote navigation switches pages, enters controls, remembers focus and res
   assert.equal(ui.getConfig('enableAutoSubtitles'), false);
   ui.key('Enter', 13);
   assert.equal(ui.getConfig('enableAutoSubtitles'), true);
+  ui.key('ArrowDown', 40);
+  assert.equal(ui.active().id, '__disable_av1');
   ui.key('ArrowDown', 40);
   const info = ui.active();
   assert.equal(info.dataset.ytafControl, 'info');

@@ -18,6 +18,7 @@ const defaultConfig = {
   enableShorts: true,
   enableAutoSubtitles: false,
   qualityPreference: 'auto',
+  disableAv1: false,
   oledBlackTheme: false,
   hideEndscreenCards: false
 };

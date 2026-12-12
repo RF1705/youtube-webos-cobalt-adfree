@@ -49,6 +49,8 @@ export default {
     qualityPreference: 'Preferenza qualità',
     qualityAuto: 'Automatica',
     qualityMax: 'Massima disponibile',
+    disableAv1: 'Disattiva AV1 (preferisci VP9)',
+    disableAv1Hint: 'Riavvia l’app per applicare. L’8K richiede AV1.',
     sponsor: 'Salta segmenti sponsor',
     intro: 'Salta intro',
     outro: 'Salta outro',

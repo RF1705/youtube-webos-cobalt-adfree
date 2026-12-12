@@ -166,6 +166,7 @@
 }
 .ytaf-ui-container .toggler-wrapper .desc,
 .ytaf-ui-container .choice-wrapper .desc { font-size: 2.25vh; flex: 1 1 auto; min-width: 0; }
+.ytaf-ui-container .toggler-wrapper .ytaf-desc-hint { color: #aab4bb; font-size: 1.75vh; line-height: 1.25; margin-top: .25vh; }
 .ytaf-ui-container .toggler-wrapper [type="checkbox"] { order: 2; margin-left: auto; }
 .ytaf-ui-container .toggler-wrapper .ytaf-category-swatch { order: -1; margin-right: .25vw; box-shadow: none !important; }
 .ytaf-ui-container .toggler-wrapper .toggler-slider,

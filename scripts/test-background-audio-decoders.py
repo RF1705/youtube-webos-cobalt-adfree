@@ -80,13 +80,15 @@ int main(int argc, char** argv) {
   BackgroundAudioSource(true);
   assert(ToggleBackgroundAudioVisualizer());
   const unsigned initial_mode = visualizer_mode.load();
-  CycleBackgroundAudioVisualizer(1);
-  assert(visualizer_mode.load() == (initial_mode + 1) % kModeCount);
-  CycleBackgroundAudioVisualizer(1);
-  CycleBackgroundAudioVisualizer(1);
-  assert(visualizer_mode.load() == initial_mode);
-  CycleBackgroundAudioVisualizer(-1);
-  assert(visualizer_mode.load() == (initial_mode + kModeCount - 1) % kModeCount);
+  assert(kModeCount == 5);
+  for (unsigned i = 1; i <= kModeCount; ++i) {
+    CycleBackgroundAudioVisualizer(1);
+    assert(visualizer_mode.load() == (initial_mode + i) % kModeCount);
+  }
+  for (unsigned i = 1; i <= kModeCount; ++i) {
+    CycleBackgroundAudioVisualizer(-1);
+    assert(visualizer_mode.load() == (initial_mode + kModeCount - i) % kModeCount);
+  }
   assert(BackgroundAudioActive());
   for (size_t i = 0; i < encoded.size(); ++i)
     BackgroundAudioPacket(true, 2, nullptr, 0, encoded[i].data(), encoded[i].size(), i*20000);

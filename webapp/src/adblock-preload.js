@@ -1,5 +1,9 @@
 import { configRead } from './config.js';
 import { installPlaybackSpeedCapabilities } from './playback-speed-capabilities.mjs';
+import {
+  DISABLE_AV1_CONFIG_KEY,
+  installAv1Capabilities
+} from './av1-capabilities.mjs';
 import { installDeepLinkHook } from './deep-link-hook.mjs';
 import { stripYouTubeAds, stripAdditionalYouTubeAds } from './ad-response-filter.mjs';
 import { stripSponsoredQrCodePopups } from './sponsored-qr-code-block.mjs';
@@ -14,6 +18,9 @@ import {
 } from './shorts-response-filter.mjs';
 
 installPlaybackSpeedCapabilities(window);
+installAv1Capabilities(window, () =>
+  Boolean(configRead(DISABLE_AV1_CONFIG_KEY))
+);
 installDeepLinkHook(window);
 
 if (!window.__ytafPreloadExecuted) {

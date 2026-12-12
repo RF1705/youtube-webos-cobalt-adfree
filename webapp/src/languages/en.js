@@ -49,6 +49,8 @@ export default {
     qualityPreference: 'Quality preference',
     qualityAuto: 'Auto',
     qualityMax: 'Highest available',
+    disableAv1: 'Disable AV1 (prefer VP9)',
+    disableAv1Hint: 'Restart app to apply. 8K streams require AV1.',
     sponsor: 'Skip Sponsor Segments',
     intro: 'Skip Intro Segments',
     outro: 'Skip Outro Segments',
