@@ -93,3 +93,141 @@ diff --git a/starboard/linux/shared/netlink.cc b/starboard/linux/shared/netlink.
  
    header->nlmsg_len = netlink_buffer.size();
    header->nlmsg_type = type;
+diff --git a/starboard/shared/starboard/player/video_dmp_common.h b/starboard/shared/starboard/player/video_dmp_common.h
+--- a/starboard/shared/starboard/player/video_dmp_common.h
++++ b/starboard/shared/starboard/player/video_dmp_common.h
+@@ -64,10 +64,11 @@
+ typedef std::function<int(void*, int size)> ReadCB;
+ 
+ enum RecordType {
+-  kRecordTypeAudioConfig = 'acfg',
+-  kRecordTypeVideoConfig = 'vcfg',
+-  kRecordTypeAudioAccessUnit = 'adat',
+-  kRecordTypeVideoAccessUnit = 'vdat',
++  // Preserve the existing FourCC values without implementation-defined literals.
++  kRecordTypeAudioConfig = 0x61636667,
++  kRecordTypeVideoConfig = 0x76636667,
++  kRecordTypeAudioAccessUnit = 0x61646174,
++  kRecordTypeVideoAccessUnit = 0x76646174,
+ };
+ 
+ struct SbDrmSampleInfoWithSubSampleMapping : public SbDrmSampleInfo {
+diff --git a/third_party/boringssl/src/crypto/cpu_arm_linux.c b/third_party/boringssl/src/crypto/cpu_arm_linux.c
+--- a/third_party/boringssl/src/crypto/cpu_arm_linux.c
++++ b/third_party/boringssl/src/crypto/cpu_arm_linux.c
+@@ -120,7 +120,12 @@
+     // this is now rare (see Chrome's Net.NeedsHWCAP2Workaround metric), but AES
+     // and PMULL extensions are very useful, so we still carry the workaround
+     // for now.
+-    unsigned long hwcap2 = getauxval(AT_HWCAP2);
++    // Older webOS libc headers omit AT_HWCAP2 (Linux auxv key 26).
++#ifndef AT_HWCAP2
++    unsigned long hwcap2 = getauxval(26);
++#else
++    unsigned long hwcap2 = getauxval(AT_HWCAP2);
++#endif
+     if (hwcap2 == 0) {
+       hwcap2 = crypto_get_arm_hwcap2_from_cpuinfo(&cpuinfo);
+       g_needs_hwcap2_workaround = hwcap2 != 0;
+diff --git a/third_party/abseil-cpp/absl/strings/cord.cc b/third_party/abseil-cpp/absl/strings/cord.cc
+--- a/third_party/abseil-cpp/absl/strings/cord.cc
++++ b/third_party/abseil-cpp/absl/strings/cord.cc
+@@ -550,7 +550,9 @@
+   CordBuffer buffer =
+       block_size ? CordBuffer::CreateWithCustomLimit(block_size, capacity)
+                  : CordBuffer::CreateWithDefaultLimit(capacity);
+-  cord_internal::SmallMemmove(buffer.data(), data.as_chars(), size);
++  // CordBuffer may use its small inline storage on 32-bit platforms.
++  // Copy exactly the valid byte count instead of the wide-copy fast path.
++  memmove(buffer.data(), data.as_chars(), size);
+   buffer.SetLength(size);
+   data = {};
+   return buffer;
+diff --git a/third_party/opus/src/silk/decode_indices.c b/third_party/opus/src/silk/decode_indices.c
+--- a/third_party/opus/src/silk/decode_indices.c
++++ b/third_party/opus/src/silk/decode_indices.c
+@@ -70,7 +70,7 @@
+     }
+ 
+     /* Remaining subframes */
+-    for( i = 1; i < psDec->nb_subfr; i++ ) {
++    for( i = 1; i < psDec->nb_subfr && i < MAX_NB_SUBFR; i++ ) {
+         psDec->indices.GainsIndices[ i ] = (opus_int8)ec_dec_icdf( psRangeDec, silk_delta_gain_iCDF, 8 );
+     }
+ 
+@@ -129,7 +129,7 @@
+         /* Decode PERIndex value */
+         psDec->indices.PERIndex = (opus_int8)ec_dec_icdf( psRangeDec, silk_LTP_per_index_iCDF, 8 );
+ 
+-        for( k = 0; k < psDec->nb_subfr; k++ ) {
++        for( k = 0; k < psDec->nb_subfr && k < MAX_NB_SUBFR; k++ ) {
+             psDec->indices.LTPIndex[ k ] = (opus_int8)ec_dec_icdf( psRangeDec, silk_LTP_gain_iCDF_ptrs[ psDec->indices.PERIndex ], 8 );
+         }
+ 
+diff --git a/third_party/opus/src/silk/fixed/encode_frame_FIX.c b/third_party/opus/src/silk/fixed/encode_frame_FIX.c
+--- a/third_party/opus/src/silk/fixed/encode_frame_FIX.c
++++ b/third_party/opus/src/silk/fixed/encode_frame_FIX.c
+@@ -197,17 +197,20 @@
+                 /*****************************************/
+                 /* Noise shaping quantization            */
+                 /*****************************************/
+-                if( psEnc->sCmn.nStatesDelayedDecision > 1 || psEnc->sCmn.warping_Q16 > 0 ) {
+-                    silk_NSQ_del_dec( &psEnc->sCmn, &psEnc->sCmn.sNSQ, &psEnc->sCmn.indices, x_frame, psEnc->sCmn.pulses,
+-                           sEncCtrl.PredCoef_Q12[ 0 ], sEncCtrl.LTPCoef_Q14, sEncCtrl.AR_Q13, sEncCtrl.HarmShapeGain_Q14,
+-                           sEncCtrl.Tilt_Q14, sEncCtrl.LF_shp_Q14, sEncCtrl.Gains_Q16, sEncCtrl.pitchL, sEncCtrl.Lambda_Q10, sEncCtrl.LTP_scale_Q14,
+-                           psEnc->sCmn.arch );
+-                } else {
+-                    silk_NSQ( &psEnc->sCmn, &psEnc->sCmn.sNSQ, &psEnc->sCmn.indices, x_frame, psEnc->sCmn.pulses,
+-                            sEncCtrl.PredCoef_Q12[ 0 ], sEncCtrl.LTPCoef_Q14, sEncCtrl.AR_Q13, sEncCtrl.HarmShapeGain_Q14,
+-                            sEncCtrl.Tilt_Q14, sEncCtrl.LF_shp_Q14, sEncCtrl.Gains_Q16, sEncCtrl.pitchL, sEncCtrl.Lambda_Q10, sEncCtrl.LTP_scale_Q14,
+-                            psEnc->sCmn.arch);
+-                }
++                /* Pass a flat array containing both prediction coefficient rows. */
++                opus_int16 pred_coef_Q12[ 2 * MAX_LPC_ORDER ];
++                silk_memcpy( pred_coef_Q12, sEncCtrl.PredCoef_Q12, sizeof( pred_coef_Q12 ) );
++                if( psEnc->sCmn.nStatesDelayedDecision > 1 || psEnc->sCmn.warping_Q16 > 0 ) {
++                    silk_NSQ_del_dec( &psEnc->sCmn, &psEnc->sCmn.sNSQ, &psEnc->sCmn.indices, x_frame, psEnc->sCmn.pulses,
++                           pred_coef_Q12, sEncCtrl.LTPCoef_Q14, sEncCtrl.AR_Q13, sEncCtrl.HarmShapeGain_Q14,
++                           sEncCtrl.Tilt_Q14, sEncCtrl.LF_shp_Q14, sEncCtrl.Gains_Q16, sEncCtrl.pitchL, sEncCtrl.Lambda_Q10, sEncCtrl.LTP_scale_Q14,
++                           psEnc->sCmn.arch );
++                } else {
++                    silk_NSQ( &psEnc->sCmn, &psEnc->sCmn.sNSQ, &psEnc->sCmn.indices, x_frame, psEnc->sCmn.pulses,
++                            pred_coef_Q12, sEncCtrl.LTPCoef_Q14, sEncCtrl.AR_Q13, sEncCtrl.HarmShapeGain_Q14,
++                            sEncCtrl.Tilt_Q14, sEncCtrl.LF_shp_Q14, sEncCtrl.Gains_Q16, sEncCtrl.pitchL, sEncCtrl.Lambda_Q10, sEncCtrl.LTP_scale_Q14,
++                            psEnc->sCmn.arch);
++                }
+ 
+                 if ( iter == maxIter && !found_lower ) {
+                     silk_memcpy( &sRangeEnc_copy2, psRangeEnc, sizeof( ec_enc ) );
+@@ -430,17 +433,20 @@
+         /*****************************************/
+         /* Noise shaping quantization            */
+         /*****************************************/
+-        if( psEnc->sCmn.nStatesDelayedDecision > 1 || psEnc->sCmn.warping_Q16 > 0 ) {
+-            silk_NSQ_del_dec( &psEnc->sCmn, &sNSQ_LBRR, psIndices_LBRR, x16,
+-                psEnc->sCmn.pulses_LBRR[ psEnc->sCmn.nFramesEncoded ], psEncCtrl->PredCoef_Q12[ 0 ], psEncCtrl->LTPCoef_Q14,
+-                psEncCtrl->AR_Q13, psEncCtrl->HarmShapeGain_Q14, psEncCtrl->Tilt_Q14, psEncCtrl->LF_shp_Q14,
+-                psEncCtrl->Gains_Q16, psEncCtrl->pitchL, psEncCtrl->Lambda_Q10, psEncCtrl->LTP_scale_Q14, psEnc->sCmn.arch );
+-        } else {
+-            silk_NSQ( &psEnc->sCmn, &sNSQ_LBRR, psIndices_LBRR, x16,
+-                psEnc->sCmn.pulses_LBRR[ psEnc->sCmn.nFramesEncoded ], psEncCtrl->PredCoef_Q12[ 0 ], psEncCtrl->LTPCoef_Q14,
+-                psEncCtrl->AR_Q13, psEncCtrl->HarmShapeGain_Q14, psEncCtrl->Tilt_Q14, psEncCtrl->LF_shp_Q14,
+-                psEncCtrl->Gains_Q16, psEncCtrl->pitchL, psEncCtrl->Lambda_Q10, psEncCtrl->LTP_scale_Q14, psEnc->sCmn.arch );
+-        }
++        /* Pass a flat array containing both prediction coefficient rows. */
++        opus_int16 pred_coef_Q12[ 2 * MAX_LPC_ORDER ];
++        silk_memcpy( pred_coef_Q12, psEncCtrl->PredCoef_Q12, sizeof( pred_coef_Q12 ) );
++        if( psEnc->sCmn.nStatesDelayedDecision > 1 || psEnc->sCmn.warping_Q16 > 0 ) {
++            silk_NSQ_del_dec( &psEnc->sCmn, &sNSQ_LBRR, psIndices_LBRR, x16,
++                psEnc->sCmn.pulses_LBRR[ psEnc->sCmn.nFramesEncoded ], pred_coef_Q12, psEncCtrl->LTPCoef_Q14,
++                psEncCtrl->AR_Q13, psEncCtrl->HarmShapeGain_Q14, psEncCtrl->Tilt_Q14, psEncCtrl->LF_shp_Q14,
++                psEncCtrl->Gains_Q16, psEncCtrl->pitchL, psEncCtrl->Lambda_Q10, psEncCtrl->LTP_scale_Q14, psEnc->sCmn.arch );
++        } else {
++            silk_NSQ( &psEnc->sCmn, &sNSQ_LBRR, psIndices_LBRR, x16,
++                psEnc->sCmn.pulses_LBRR[ psEnc->sCmn.nFramesEncoded ], pred_coef_Q12, psEncCtrl->LTPCoef_Q14,
++                psEncCtrl->AR_Q13, psEncCtrl->HarmShapeGain_Q14, psEncCtrl->Tilt_Q14, psEncCtrl->LF_shp_Q14,
++                psEncCtrl->Gains_Q16, psEncCtrl->pitchL, psEncCtrl->Lambda_Q10, psEncCtrl->LTP_scale_Q14, psEnc->sCmn.arch );
++        }
+ 
+         /* Restore original gains */
+         silk_memcpy( psEncCtrl->Gains_Q16, TempGains_Q16, psEnc->sCmn.nb_subfr * sizeof( opus_int32 ) );

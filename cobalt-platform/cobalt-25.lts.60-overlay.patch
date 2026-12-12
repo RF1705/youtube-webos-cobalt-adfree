@@ -156,7 +156,6 @@ index 1a7eee5..6f8f5d4 100644
      return;
    }
 diff --git a/starboard/webos/arm/starfish_video_decoder.h b/starboard/webos/arm/starfish_video_decoder.h
-index c1d2d20..2a2897e 100644
 --- a/starboard/webos/arm/starfish_video_decoder.h
 +++ b/starboard/webos/arm/starfish_video_decoder.h
 @@ -8,7 +8,8 @@
@@ -176,7 +175,34 @@ index c1d2d20..2a2897e 100644
 -  scoped_ptr<StarfishMediaAPIs> media_api_;
 -  scoped_ptr<starboard::player::JobThread> decoder_thread_;
 +  std::unique_ptr<StarfishMediaAPIs> media_api_;
-+  std::unique_ptr<starboard::player::JobThread> decoder_thread_;
++  starboard::player::ScopedJobThreadPtr decoder_thread_;
    DecoderStatusCB decoder_status_cb_;
    ErrorCB error_cb_;
    scoped_refptr<InputBuffer> pending_buffer_;
+diff --git a/starboard/webos/arm/configuration_public.h b/starboard/webos/arm/configuration_public.h
+--- a/starboard/webos/arm/configuration_public.h
++++ b/starboard/webos/arm/configuration_public.h
+@@ -6,6 +6,10 @@
+ #include "starboard/raspi/shared/configuration_public.h"
+ 
+ #undef SB_HAS_NV12_TEXTURE_SUPPORT
+-#define SB_HAS_NV12_TEXTURE_SUPPORT 0
++#define SB_HAS_NV12_TEXTURE_SUPPORT 0
++
++// Starboard 14 Linux player sources enable video dumping in debug/devel.
++#define SB_PLAYER_DMP_WRITER_INCLUDE_PATH \
++  "starboard/shared/starboard/player/video_dmp_writer.h"
+ 
+ #endif  // STARBOARD_WEBOS_ARM_CONFIGURATION_PUBLIC_H_
+diff --git a/starboard/webos/arm/background_audio_visualizer.cc b/starboard/webos/arm/background_audio_visualizer.cc
+--- a/starboard/webos/arm/background_audio_visualizer.cc
++++ b/starboard/webos/arm/background_audio_visualizer.cc
+@@ -2,7 +2,7 @@
+ 
+ #include <GLES2/gl2.h>
+ #include <dlfcn.h>
+-#include "third_party/opus/include/opus.h"
++#include "third_party/opus/src/include/opus.h"
+ 
+ #include <algorithm>
+ #include <array>
