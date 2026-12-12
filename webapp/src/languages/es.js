@@ -36,6 +36,8 @@ export default {
     adblock: 'Bloquear anuncios', startupPage: 'Página de inicio', startupPageHome: 'Inicio', startupPageSubscriptions: 'Suscripciones', startupPageShorts: 'Shorts', startupPageLibrary: 'Biblioteca', autoLogin: 'Omitir automáticamente la selección de cuenta', sponsorblock: 'Activar SponsorBlock', ryd: 'Mostrar recuento de no me gusta', shorts: 'Bloquear YouTube Shorts', oledBlackTheme: 'Menús OLED en negro puro',
     hideEndscreenCards: 'Ocultar tarjetas finales',
     qualityPreference: 'Preferencia de calidad', qualityAuto: 'Automática', qualityMax: 'Máxima disponible',
+    disableAv1: 'Desactivar AV1 (preferir VP9)',
+    disableAv1Hint: 'Reinicia la app para aplicar. 8K requiere AV1.',
     sponsor: 'Saltar segmentos patrocinados', intro: 'Saltar introducciones', outro: 'Saltar finales',
     interaction: 'Saltar recordatorios de suscripción y me gusta', selfpromo: 'Saltar autopromoción',
     musicOfftopic: 'Saltar música/fuera de tema', preview: 'Saltar avances/resúmenes',
