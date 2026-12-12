@@ -59,3 +59,37 @@ diff --git a/third_party/ffmpeg_includes/libav.56.1.0/libavutil/mem.h b/third_pa
  
  /**
   * Free a memory block which has been allocated with av_malloc(z)() or
+diff --git a/starboard/linux/shared/netlink.cc b/starboard/linux/shared/netlink.cc
+--- a/starboard/linux/shared/netlink.cc
++++ b/starboard/linux/shared/netlink.cc
+@@ -14,6 +14,7 @@
+ 
+ #include "starboard/linux/shared/netlink.h"
+ 
++#include <limits.h>
+ #include <linux/netlink.h>
+ #include <string.h>
+ #include <sys/socket.h>
+@@ -90,11 +91,17 @@
+                       uint16_t message_flags,
+                       void* payload,
+                       int payload_length) {
+-  if (!IsOpened())
+-    return false;
+-  std::vector<char> netlink_buffer(NLMSG_LENGTH(payload_length));
+-  auto header = reinterpret_cast<struct nlmsghdr*>(netlink_buffer.data());
+-  memcpy(NLMSG_DATA(header), payload, payload_length);
++  if (!IsOpened() || payload_length < 0 ||
++      payload_length > INT_MAX - static_cast<int>(NLMSG_HDRLEN) ||
++      (payload_length > 0 && !payload)) {
++    return false;
++  }
++  const size_t payload_size = static_cast<size_t>(payload_length);
++  std::vector<char> netlink_buffer(NLMSG_LENGTH(payload_size));
++  auto header = reinterpret_cast<struct nlmsghdr*>(netlink_buffer.data());
++  if (payload_size != 0) {
++    memcpy(NLMSG_DATA(header), payload, payload_size);
++  }
+ 
+   header->nlmsg_len = netlink_buffer.size();
+   header->nlmsg_type = type;
