@@ -51,6 +51,8 @@ See the [release notes](https://github.com/RF1705/youtube-webos-cobalt-adfree/re
 The configuration screen can be opened with the **GREEN** button on the LG remote.
 While a video is playing, press **1** to decrease playback speed or **3** to increase it. Press **0** to toggle subtitles. If your remote has no number keys, use YouTube’s on-screen playback controls.
 
+**Development builds after v2.2.0** also offer 0.1× steps from 0.3× to 2× with **1 / 3**. All previous quarter-speed presets remain available, including 0.25×, 0.75×, 1.25× and 1.75×.
+
 ### Background audio & visualization
 
 | Remote control | Action |
