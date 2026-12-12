@@ -37,7 +37,7 @@ See the [release notes](https://github.com/RF1705/youtube-webos-cobalt-adfree/re
 - Optional Shorts visibility and hiding of video end-screen cards
 - Optional pure-black OLED menus
 - Native screen-off background audio (device-dependent)
-- Experimental real-time audio visualizer with three spectrum styles
+- Experimental real-time audio visualizer (five spectrum styles in current development builds; three in v2.1.0)
 - Optional autostart integration
 - Native starterless Cobalt runtime without the legacy LG Cobalt starter binary
 - LG Magic Remote scroll wheel integration, native pointer behavior and dedicated Pause button support
@@ -54,7 +54,7 @@ While a video is playing, press **1** to decrease playback speed or **3** to inc
 | --- | --- |
 | **BLUE** (short press) | Request native Screen Off while audio continues |
 | **BLUE** (hold for at least 700 ms, then release) | Toggle the experimental audio visualizer during supported playback |
-| **LEFT / RIGHT** (in visualizer) | Cycle vertical bars, mirrored bars and horizontal center-out bands |
+| **LEFT / RIGHT** (in visualizer) | Cycle vertical bars, mirrored bars and horizontal center-out bands; development builds also include Spectrum Wave and Radial Spectrum |
 | Other navigation or pointer input (in visualizer) | Exit the visualizer without triggering the underlying YouTube action |
 | **Volume / Mute / Power** | Remain native system controls |
 

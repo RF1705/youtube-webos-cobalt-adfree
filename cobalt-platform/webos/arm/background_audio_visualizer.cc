@@ -19,6 +19,7 @@
 #include "starboard/common/log.h"
 #include "starboard/shared/libfdkaac/libfdkaac_library_loader.h"
 #include "starboard/webos/arm/background_audio_spectrum.h"
+#include "starboard/webos/arm/background_audio_visualizer_geometry.h"
 
 namespace starboard {
 namespace shared {
@@ -35,7 +36,8 @@ constexpr int64_t kMaxLateUs = 250000;
 // AAC has a projected native clock with 500 ms presentation slack.
 constexpr int64_t kAacMaxLateUs = 1000000;
 constexpr int64_t kAacLeadUs = 200000;
-constexpr unsigned kModeCount = 3;
+using Geometry = BackgroundAudioVisualizerGeometry;
+constexpr unsigned kModeCount = Geometry::kModeCount;
 std::atomic<unsigned> visualizer_mode{0};
 std::atomic<bool> active{false};
 std::atomic<bool> source{false};
@@ -474,10 +476,11 @@ bool BackgroundAudioActive() { return active.load(); }
 
 void CycleBackgroundAudioVisualizer(int direction) {
   if (!active.load() || !direction) return;
-  const unsigned mode = (visualizer_mode.load() + (direction > 0 ? 1 : kModeCount - 1)) % kModeCount;
+  const unsigned mode = Geometry::Cycle(visualizer_mode.load(), direction);
   visualizer_mode.store(mode);
   redraw.store(true);
-  SB_LOG(INFO) << "[background-audio] visualizer mode=" << mode;
+  const char* const names[] = {"vertical", "mirrored", "horizontal", "wave", "radial"};
+  SB_LOG(INFO) << "[background-audio] visualizer mode=" << mode << " (" << names[mode] << ")";
 }
 
 bool ToggleBackgroundAudioVisualizer() {
@@ -587,34 +590,43 @@ bool Draw(int width, int height) {
       Clock::now().time_since_epoch()).count();
   const int shift_x = static_cast<int>(width * 0.035 * std::sin(seconds / 37));
   const int shift_y = static_cast<int>(height * 0.035 * std::cos(seconds / 53));
-  const int slot = std::max(1, width * 3 / 4 / static_cast<int>(levels.size()));
-  const int left = width / 2 - slot * static_cast<int>(levels.size()) / 2 + shift_x;
-  const int bottom = height * 3 / 10 + shift_y;
-  for (size_t i = 0; i < levels.size(); ++i) {
-    const float t = static_cast<float>(i) / levels.size();
-    const int baseline = std::max(2, height / 270);
-    const int bar = std::max(baseline, static_cast<int>(smooth[i] * height * 0.40f));
-    const float brightness = 0.20f + 0.80f * smooth[i];
-    auto rect = [](int x, int y, int w, int h) {
-      glScissor(x, y, std::max(1, w), std::max(1, h));
+  if (mode == Geometry::kWave || mode == Geometry::kRadial) {
+    Geometry::Draw(mode, smooth, width, height, shift_x, shift_y, seconds,
+                   [](const Geometry::Rect& rect) {
+      glClearColor(rect.r, rect.g, rect.b, 1);
+      glScissor(rect.x, rect.y, rect.w, rect.h);
       glClear(GL_COLOR_BUFFER_BIT);
-    };
-    if (mode == 0) {
-      glClearColor((0.06f + t * 0.08f) * brightness, 0.28f * brightness,
-                   (0.35f + t * 0.08f) * brightness, 1);
-      rect(left + static_cast<int>(i) * slot, bottom, slot * 3 / 5, bar);
-    } else if (mode == 1) {
-      glClearColor(0.28f * brightness, (0.10f + t * 0.18f) * brightness,
-                   0.36f * brightness, 1);
-      rect(left + static_cast<int>(i) * slot, height / 2 + shift_y - bar / 2,
-           slot * 3 / 5, bar);
-    } else {
-      const int row = std::max(1, height * 3 / 4 / static_cast<int>(levels.size()));
-      const int extent = std::max(baseline, static_cast<int>(smooth[i] * width * 0.65f));
-      glClearColor((0.35f - t * 0.12f) * brightness, 0.22f * brightness,
-                   0.07f * brightness, 1);
-      rect(width / 2 + shift_x - extent / 2,
-           height / 8 + shift_y + static_cast<int>(i) * row, extent, row * 3 / 5);
+    });
+  } else {
+    const int slot = std::max(1, width * 3 / 4 / static_cast<int>(levels.size()));
+    const int left = width / 2 - slot * static_cast<int>(levels.size()) / 2 + shift_x;
+    const int bottom = height * 3 / 10 + shift_y;
+    for (size_t i = 0; i < levels.size(); ++i) {
+      const float t = static_cast<float>(i) / levels.size();
+      const int baseline = std::max(2, height / 270);
+      const int bar = std::max(baseline, static_cast<int>(smooth[i] * height * 0.40f));
+      const float brightness = 0.20f + 0.80f * smooth[i];
+      auto rect = [](int x, int y, int w, int h) {
+        glScissor(x, y, std::max(1, w), std::max(1, h));
+        glClear(GL_COLOR_BUFFER_BIT);
+      };
+      if (mode == 0) {
+        glClearColor((0.06f + t * 0.08f) * brightness, 0.28f * brightness,
+                     (0.35f + t * 0.08f) * brightness, 1);
+        rect(left + static_cast<int>(i) * slot, bottom, slot * 3 / 5, bar);
+      } else if (mode == 1) {
+        glClearColor(0.28f * brightness, (0.10f + t * 0.18f) * brightness,
+                     0.36f * brightness, 1);
+        rect(left + static_cast<int>(i) * slot, height / 2 + shift_y - bar / 2,
+             slot * 3 / 5, bar);
+      } else {
+        const int row = std::max(1, height * 3 / 4 / static_cast<int>(levels.size()));
+        const int extent = std::max(baseline, static_cast<int>(smooth[i] * width * 0.65f));
+        glClearColor((0.35f - t * 0.12f) * brightness, 0.22f * brightness,
+                     0.07f * brightness, 1);
+        rect(width / 2 + shift_x - extent / 2,
+             height / 8 + shift_y + static_cast<int>(i) * row, extent, row * 3 / 5);
+      }
     }
   }
 
