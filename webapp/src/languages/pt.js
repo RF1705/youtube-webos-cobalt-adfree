@@ -1,5 +1,6 @@
 export default {
   ui: {
+    autoSubtitles: "Ativar legendas automaticamente",
     menuUnknown: "Desconhecido",
     menuTvModel: "Modelo da TV",
     menuWebosVersion: "Versão do webOS",

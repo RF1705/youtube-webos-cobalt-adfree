@@ -1,5 +1,6 @@
 export default {
   ui: {
+    autoSubtitles: "Ondertiteling automatisch inschakelen",
     menuUnknown: "Onbekend",
     menuTvModel: "Tv-model",
     menuWebosVersion: "webOS-versie",

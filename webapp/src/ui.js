@@ -458,6 +458,14 @@ export function userScriptStartUI() {
   );
   pages.playback.appendChild(
     checkboxTools.add(
+      '__auto_subtitles',
+      text('autoSubtitles'),
+      configRead('enableAutoSubtitles'),
+      callbackConfig('enableAutoSubtitles')
+    )
+  );
+  pages.playback.appendChild(
+    checkboxTools.add(
       '__disable_av1',
       text('disableAv1'),
       configRead('disableAv1'),
