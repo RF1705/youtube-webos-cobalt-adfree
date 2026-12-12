@@ -30,7 +30,6 @@ export function userScriptStartUI() {
   window.__ytafUiInitialized = true;
   console.info('[ytaf] userScriptStartUI() called');
 
-  const ARROW_KEY_CODE = { 37: 'left', 38: 'up', 39: 'right', 40: 'down' };
   // Keep the original quarter speeds alongside the finer decimal steps.
   const PLAYBACK_RATES = [
     0.25, 0.3, 0.4, 0.5, 0.6, 0.7, 0.75, 0.8, 0.9, 1,

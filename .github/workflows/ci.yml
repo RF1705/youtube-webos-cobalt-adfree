@@ -4,8 +4,18 @@ on:
   push:
     branches:
       - main
+    paths-ignore:
+      - 'docs/**'
+      - 'README.md'
   pull_request:
+    paths-ignore:
+      - 'docs/**'
+      - 'README.md'
   workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -14,7 +24,7 @@ jobs:
   background-audio-gesture-test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v6
       - name: Test release, repeat, debounce and native wake
         run: |
           c++ -std=c++14 -Wall -Wextra -Werror -fsanitize=undefined \
@@ -29,7 +39,7 @@ jobs:
   starfish-rate-replay-test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v6
       - name: Test bounded replay and actual native rate transitions
         run: |
           c++ -std=c++14 -Wall -Wextra -Werror -I cobalt-platform/webos/arm \
@@ -50,7 +60,7 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@v6
 
       - name: Install microphone test dependencies
         run: |
@@ -61,7 +71,7 @@ jobs:
         run: bash scripts/test-webos-microphone.sh
 
       - name: Check out clean Cobalt overlay fixture
-        uses: actions/checkout@v5
+        uses: actions/checkout@v6
         with:
           repository: youtube/cobalt
           ref: 23.lts.6
@@ -91,10 +101,10 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@v6
 
       - name: Check out Cobalt 23.lts.6 AAC adapter
-        uses: actions/checkout@v5
+        uses: actions/checkout@v6
         with:
           repository: youtube/cobalt
           ref: 007628df7bddd86e53d6d151ecd122614916223d
@@ -104,7 +114,7 @@ jobs:
             third_party/libfdkaac
 
       - name: Check out pinned FDK-AAC 2.0.3
-        uses: actions/checkout@v5
+        uses: actions/checkout@v6
         with:
           repository: mstorsjo/fdk-aac
           ref: 716f4394641d53f0d79c9ddac3fa93b03a49f278
@@ -136,7 +146,7 @@ jobs:
   stable-manifest-test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v6
       - name: Test stable Homebrew manifest updater
         run: python3 scripts/test-stable-manifest.py
 
@@ -145,7 +155,7 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@v6
 
       - name: Install tools
         run: |
@@ -153,7 +163,7 @@ jobs:
           sudo apt-get install -y jq git patch sed binutils squashfs-tools rename findutils xz-utils make g++ libsdl2-dev
 
       - name: Setup Node.js
-        uses: actions/setup-node@v5
+        uses: actions/setup-node@v6
         with:
           node-version: 24
           cache: npm
@@ -218,7 +228,8 @@ jobs:
       - name: Build injected web app
         working-directory: webapp
         run: |
-          npm ci
+          npm ci --no-fund --no-audit
+          npm run lint
           npm run build -- --env production --optimization-minimize
 
       - name: Run webapp tests
@@ -230,7 +241,7 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@v6
 
       - name: Install launch test dependencies
         run: |
@@ -244,7 +255,7 @@ jobs:
         run: bash scripts/test-webos-system-properties.sh
 
       - name: Check out pinned webOS SDL fixture
-        uses: actions/checkout@v5
+        uses: actions/checkout@v6
         with:
           repository: webosbrew/SDL-webOS
           ref: 263629dab0c89e75f9872eed66e197174952ce02

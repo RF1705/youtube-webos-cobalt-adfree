@@ -42,7 +42,7 @@ function wrapMethod(target, prop, createWrapper) {
   }
 
   const wrapper = createWrapper(original);
-  let installed = false;
+  let installed;
   let usedDefineProperty = false;
   let previousDescriptor;
 
