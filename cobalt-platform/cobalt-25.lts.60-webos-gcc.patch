@@ -231,3 +231,192 @@ diff --git a/third_party/opus/src/silk/fixed/encode_frame_FIX.c b/third_party/op
  
          /* Restore original gains */
          silk_memcpy( psEncCtrl->Gains_Q16, TempGains_Q16, psEnc->sCmn.nb_subfr * sizeof( opus_int32 ) );
+diff --git a/base/base64.cc b/base/base64.cc
+--- a/base/base64.cc
++++ b/base/base64.cc
+@@ -22,7 +22,8 @@
+     case Base64DecodePolicy::kForgiving:
+       return ModpDecodePolicy::kForgiving;
+   }
+-}
++  __builtin_trap();
++}
+ 
+ }  // namespace
+ 
+diff --git a/base/functional/callback_internal.cc b/base/functional/callback_internal.cc
+--- a/base/functional/callback_internal.cc
++++ b/base/functional/callback_internal.cc
+@@ -22,7 +22,8 @@
+       return true;
+   }
+   NOTREACHED();
+-}
++  __builtin_trap();
++}
+ 
+ }  // namespace
+ 
+diff --git a/base/message_loop/message_pump.cc b/base/message_loop/message_pump.cc
+--- a/base/message_loop/message_pump.cc
++++ b/base/message_loop/message_pump.cc
+@@ -83,6 +83,7 @@
+       return std::make_unique<MessagePumpDefault>();
+ #endif
+   }
+-}
++  __builtin_trap();
++}
+ 
+ }  // namespace base
+diff --git a/base/threading/platform_thread.cc b/base/threading/platform_thread.cc
+--- a/base/threading/platform_thread.cc
++++ b/base/threading/platform_thread.cc
+@@ -54,7 +54,8 @@
+     case  ThreadType::kRealtimeAudio:
+       return TlsValue::kRealtimeAudio;
+   }
+-}
++  __builtin_trap();
++}
+ 
+ ThreadType TlsValueToThreadType(TlsValue tls_value) {
+   if (tls_value == TlsValue::kMaxValue) {
+@@ -76,7 +77,8 @@
+     case TlsValue::kRealtimeAudio:
+       return ThreadType::kRealtimeAudio;
+   }
+-}
++  __builtin_trap();
++}
+ 
+ ABSL_CONST_INIT pthread_once_t s_once_flag = PTHREAD_ONCE_INIT;
+ ABSL_CONST_INIT pthread_key_t s_thread_local_key = 0;
+diff --git a/base/threading/hang_watcher.cc b/base/threading/hang_watcher.cc
+--- a/base/threading/hang_watcher.cc
++++ b/base/threading/hang_watcher.cc
+@@ -183,7 +183,8 @@
+       return g_threadpool_log_level.load(std::memory_order_relaxed) >=
+              logging_level;
+   }
+-}
++  __builtin_trap();
++}
+ 
+ }  // namespace
+ 
+diff --git a/base/process/current_process.cc b/base/process/current_process.cc
+--- a/base/process/current_process.cc
++++ b/base/process/current_process.cc
+@@ -97,7 +97,8 @@
+ #else
+   return "Null";
+ #endif  // BUILDFLAG(ENABLE_BASE_TRACING)
+-}
++  return "Unknown";
++}
+ 
+ }  // namespace
+ 
+@@ -165,7 +166,8 @@
+ #else
+   return ShortProcessType::kUnspecified;
+ #endif
+-}
++  return ShortProcessType::kUnspecified;
++}
+ 
+ // static
+ CurrentProcess& CurrentProcess::GetInstance() {
+diff --git a/base/strings/string_util_impl_helpers.h b/base/strings/string_util_impl_helpers.h
+--- a/base/strings/string_util_impl_helpers.h
++++ b/base/strings/string_util_impl_helpers.h
+@@ -230,7 +230,8 @@
+       return std::equal(search_for.begin(), search_for.end(), source.begin(),
+                         CaseInsensitiveCompareASCII<CharT>());
+   }
+-}
++  __builtin_trap();
++}
+ 
+ template <typename T, typename CharT = typename T::value_type>
+ bool EndsWithT(T str, T search_for, CompareCase case_sensitivity) {
+@@ -248,7 +249,8 @@
+       return std::equal(source.begin(), source.end(), search_for.begin(),
+                         CaseInsensitiveCompareASCII<CharT>());
+   }
+-}
++  __builtin_trap();
++}
+ 
+ // A Matcher for DoReplaceMatchesAfterOffset() that matches substrings.
+ template <class CharT>
+diff --git a/base/task/common/operations_controller.cc b/base/task/common/operations_controller.cc
+--- a/base/task/common/operations_controller.cc
++++ b/base/task/common/operations_controller.cc
+@@ -56,7 +56,8 @@
+       DecrementBy(1);
+       return OperationToken(nullptr);
+   }
+-}
++  __builtin_trap();
++}
+ 
+ void OperationsController::ShutdownAndWaitForZeroOperations() {
+   // Acquire semantics are required to guarantee that all memory side-effects
+diff --git a/base/task/sequence_manager/thread_controller.cc b/base/task/sequence_manager/thread_controller.cc
+--- a/base/task/sequence_manager/thread_controller.cc
++++ b/base/task/sequence_manager/thread_controller.cc
+@@ -432,7 +432,8 @@
+       return histogram_ && !last_phase_end_.is_null() &&
+              outer_->run_levels_.size() <= 2;
+   }
+-}
++  __builtin_trap();
++}
+ 
+ void ThreadController::RunLevelTracker::TimeKeeper::RecordTimeInPhase(
+     Phase phase,
+@@ -490,7 +491,8 @@
+       NOTREACHED();
+       return "";
+   }
+-}
++  __builtin_trap();
++}
+ 
+ }  // namespace internal
+ }  // namespace sequence_manager
+diff --git a/base/containers/stack_container.h b/base/containers/stack_container.h
+--- a/base/containers/stack_container.h
++++ b/base/containers/stack_container.h
+@@ -48,9 +48,13 @@
+     }
+ 
+     // Casts the buffer in its right type.
+-    NO_SANITIZE("cfi-unrelated-cast")
+-    T* stack_buffer() { return reinterpret_cast<T*>(stack_buffer_); }
+-    NO_SANITIZE("cfi-unrelated-cast")
++#if defined(__clang__)
++    NO_SANITIZE("cfi-unrelated-cast")
++#endif
++    T* stack_buffer() { return reinterpret_cast<T*>(stack_buffer_); }
++#if defined(__clang__)
++    NO_SANITIZE("cfi-unrelated-cast")
++#endif
+     const T* stack_buffer() const {
+       return reinterpret_cast<const T*>(&stack_buffer_);
+     }
+diff --git a/base/metrics/ranges_manager.cc b/base/metrics/ranges_manager.cc
+--- a/base/metrics/ranges_manager.cc
++++ b/base/metrics/ranges_manager.cc
+@@ -44,7 +44,8 @@
+ std::vector<const BucketRanges*> RangesManager::GetBucketRanges() {
+   std::vector<const BucketRanges*> out;
+   out.reserve(ranges_.size());
+-  out.assign(ranges_.begin(), ranges_.end());
++  for (const auto* range : ranges_)
++    out.push_back(range);
+   return out;
+ }
+ 
