@@ -612,3 +612,30 @@ diff --git a/cobalt/render_tree/composition_node.h b/cobalt/render_tree/composit
      explicit Builder(Moved moved) : offset_(moved->offset_) {
        children_.swap(moved->children_);
      }
+diff --git a/third_party/protobuf/src/google/protobuf/port_def.inc b/third_party/protobuf/src/google/protobuf/port_def.inc
+--- a/third_party/protobuf/src/google/protobuf/port_def.inc
++++ b/third_party/protobuf/src/google/protobuf/port_def.inc
+@@ -255,19 +255,19 @@
+ #define PROTOBUF_FALLTHROUGH_INTENDED
+ #endif
+ 
+ #if defined(__has_cpp_attribute)
+-#define HAS_ATTRIBUTE(attr) __has_cpp_attribute(attr)
++#define PROTOBUF_INTERNAL_HAS_CPP_ATTRIBUTE(attr) __has_cpp_attribute(attr)
+ #else
+-#define HAS_ATTRIBUTE(attr) 0
++#define PROTOBUF_INTERNAL_HAS_CPP_ATTRIBUTE(attr) 0
+ #endif
+ 
+-#if HAS_ATTRIBUTE(unused) || (defined(__GNUC__) && !defined(__clang__))
++#if PROTOBUF_INTERNAL_HAS_CPP_ATTRIBUTE(unused) || (defined(__GNUC__) && !defined(__clang__))
+ #define PROTOBUF_UNUSED __attribute__((__unused__))
+ #else
+ #define PROTOBUF_UNUSED
+ #endif
+ 
+-#undef HAS_ATTRIBUTE
++#undef PROTOBUF_INTERNAL_HAS_CPP_ATTRIBUTE
+ 
+ #ifdef _MSC_VER
+ #define PROTOBUF_LONGLONG(x) x##I64
