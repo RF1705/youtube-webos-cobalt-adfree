@@ -170,6 +170,7 @@ jobs:
           set -euo pipefail
           cd "$COBALT_SOURCE_DIR"
           export DOCKER_DEFAULT_PLATFORM=linux/amd64
+          export SB_API_VERSION="$SB_API"
           docker compose build base
           docker compose build build-base
           docker compose build build-evergreen

@@ -420,3 +420,195 @@ diff --git a/base/metrics/ranges_manager.cc b/base/metrics/ranges_manager.cc
    return out;
  }
  
+diff --git a/base/task/thread_pool/task_tracker.cc b/base/task/thread_pool/task_tracker.cc
+--- a/base/task/thread_pool/task_tracker.cc
++++ b/base/task/thread_pool/task_tracker.cc
+@@ -76,7 +76,8 @@
+     case TaskPriority::USER_BLOCKING:
+       return ChromeThreadPoolTask::PRIORITY_USER_BLOCKING;
+   }
+-}
++  __builtin_trap();
++}
+ 
+ ChromeThreadPoolTask::ExecutionMode ExecutionModeToProto(
+     TaskSourceExecutionMode mode) {
+@@ -90,7 +91,8 @@
+     case TaskSourceExecutionMode::kJob:
+       return ChromeThreadPoolTask::EXECUTION_MODE_JOB;
+   }
+-}
++  __builtin_trap();
++}
+ 
+ ChromeThreadPoolTask::ShutdownBehavior ShutdownBehaviorToProto(
+     TaskShutdownBehavior shutdown_behavior) {
+@@ -102,7 +104,8 @@
+     case TaskShutdownBehavior::BLOCK_SHUTDOWN:
+       return ChromeThreadPoolTask::SHUTDOWN_BEHAVIOR_BLOCK_SHUTDOWN;
+   }
+-}
++  __builtin_trap();
++}
+ #endif  //  BUILDFLAG(ENABLE_BASE_TRACING)
+ 
+ auto EmitThreadPoolTraceEventMetadata(perfetto::EventContext& ctx,
+diff --git a/base/threading/platform_thread_starboard.cc b/base/threading/platform_thread_starboard.cc
+--- a/base/threading/platform_thread_starboard.cc
++++ b/base/threading/platform_thread_starboard.cc
+@@ -149,7 +149,8 @@
+       return kSbThreadPriorityRealTime;
+   };
+   NOTREACHED();
+-}
++  __builtin_trap();
++}
+ }  // namespace
+ 
+ // static
+diff --git a/base/trace_event/memory_pressure_level_proto.cc b/base/trace_event/memory_pressure_level_proto.cc
+--- a/base/trace_event/memory_pressure_level_proto.cc
++++ b/base/trace_event/memory_pressure_level_proto.cc
+@@ -25,7 +25,8 @@
+     case MemoryPressureListener::MEMORY_PRESSURE_LEVEL_CRITICAL:
+       return ProtoLevel::MEMORY_PRESSURE_LEVEL_CRITICAL;
+   }
+-}
++  __builtin_trap();
++}
+ 
+ }  // namespace trace_event
+ }  // namespace base
+diff --git a/base/tracing/perfetto_platform.cc b/base/tracing/perfetto_platform.cc
+--- a/base/tracing/perfetto_platform.cc
++++ b/base/tracing/perfetto_platform.cc
+@@ -78,7 +78,8 @@
+       // StartTaskRunner).
+       return std::make_unique<PerfettoTaskRunner>(deferred_task_runner_);
+   }
+-}
++  __builtin_trap();
++}
+ 
+ // This method is used by the SDK to determine the producer name.
+ // Note that we override the producer name for the mojo backend in ProducerHost,
+diff --git a/base/i18n/break_iterator.cc b/base/i18n/break_iterator.cc
+--- a/base/i18n/break_iterator.cc
++++ b/base/i18n/break_iterator.cc
+@@ -198,7 +198,8 @@
+       }
+       return true;
+   }
+-}
++  __builtin_trap();
++}
+ 
+ bool BreakIterator::SetText(const char16_t* text, const size_t length) {
+   UErrorCode status = U_ZERO_ERROR;
+diff --git a/base/process/process_starboard.cc b/base/process/process_starboard.cc
+--- a/base/process/process_starboard.cc
++++ b/base/process/process_starboard.cc
+@@ -14,7 +14,9 @@
+ 
+ #include <cstdlib>
+ 
+-#include "base/process/process.h"
++#include "base/process/process.h"
++
++#include <cstdlib>
+ #include "base/process/process_handle.h"
+ #include "starboard/common/process.h"
+ 
+@@ -58,7 +60,9 @@
+ Process::Process(ProcessHandle handle) {}
+ Process::~Process() {}
+ 
+-void Process::TerminateCurrentProcessImmediately(int) {}
++void Process::TerminateCurrentProcessImmediately(int exit_code) {
++  std::_Exit(exit_code);
++}
+ 
+ bool Process::IsValid() const { return false; }
+ bool Process::WaitForExitWithTimeout(TimeDelta timeout, int* exit_code) const { return false; }
+diff --git a/base/cpu.h b/base/cpu.h
+--- a/base/cpu.h
++++ b/base/cpu.h
+@@ -5,7 +5,8 @@
+ #ifndef BASE_CPU_H_
+ #define BASE_CPU_H_
+ 
+-#include <string>
++#include <cstdint>
++#include <string>
+ 
+ #include "base/base_export.h"
+ #include "build/build_config.h"
+diff --git a/base/memory/ref_counted.h b/base/memory/ref_counted.h
+--- a/base/memory/ref_counted.h
++++ b/base/memory/ref_counted.h
+@@ -81,8 +81,9 @@
+     if (ref_count_ == 0)
+       in_dtor_ = true;
+ 
+-    if (ref_count_ >= 1)
+-      DCHECK(CalledOnValidSequence());
++    if (ref_count_ >= 1) {
++      DCHECK(CalledOnValidSequence());
++    }
+     if (ref_count_ == 1)
+       sequence_checker_.DetachFromSequence();
+ #endif
+diff --git a/cobalt/base/token.h b/cobalt/base/token.h
+--- a/cobalt/base/token.h
++++ b/cobalt/base/token.h
+@@ -23,7 +23,9 @@
+ #include "base/logging.h"
+ #include "starboard/common/string.h"
+ 
+-#define BASE_HASH_USE_HASH_STRUCT
++#ifndef BASE_HASH_USE_HASH_STRUCT
++#define BASE_HASH_USE_HASH_STRUCT
++#endif
+ 
+ namespace base_token {
+ 
+diff --git a/cobalt/render_tree/color_rgba.h b/cobalt/render_tree/color_rgba.h
+--- a/cobalt/render_tree/color_rgba.h
++++ b/cobalt/render_tree/color_rgba.h
+@@ -37,7 +37,8 @@
+ // specify a color.
+ struct ColorRGBA {
+  public:
+-  ColorRGBA() : r_(0), g_(0), b_(0), a_(0) {}
++  ColorRGBA() : r_(0), g_(0), b_(0), a_(0) {}
++  ColorRGBA(const ColorRGBA&) = default;
+ 
+   ColorRGBA(float red, float green, float blue) {
+     CheckRange(red);
+diff --git a/cobalt/render_tree/rounded_corners.h b/cobalt/render_tree/rounded_corners.h
+--- a/cobalt/render_tree/rounded_corners.h
++++ b/cobalt/render_tree/rounded_corners.h
+@@ -71,7 +71,9 @@
+       : top_left(radiuses.top_left),
+         top_right(radiuses.top_right),
+         bottom_right(radiuses.bottom_right),
+-        bottom_left(radiuses.bottom_left) {}
++        bottom_left(radiuses.bottom_left) {}
++
++  RoundedCorners& operator=(const RoundedCorners&) = default;
+ 
+   RoundedCorners(const RoundedCorner& top_left, const RoundedCorner& top_right,
+                  const RoundedCorner& bottom_right,
+diff --git a/cobalt/render_tree/composition_node.h b/cobalt/render_tree/composition_node.h
+--- a/cobalt/render_tree/composition_node.h
++++ b/cobalt/render_tree/composition_node.h
+@@ -70,7 +70,8 @@
+     }
+ 
+     Builder(const Builder& other)
+-        : offset_(other.offset_), children_(other.children_) {}
++        : offset_(other.offset_), children_(other.children_) {}
++    Builder& operator=(const Builder&) = default;
+     explicit Builder(Moved moved) : offset_(moved->offset_) {
+       children_.swap(moved->children_);
+     }
