@@ -481,6 +481,37 @@ export function userScriptStartUI() {
       callbackConfig('enableAutoLogin')
     )
   );
+  const deArrowOptions = document.createElement('div');
+  deArrowOptions.style.paddingLeft = '2em';
+  function showDeArrowOptions(enabled) {
+    deArrowOptions.style.display = enabled ? 'block' : 'none';
+    deArrowOptions.setAttribute('aria-hidden', enabled ? 'false' : 'true');
+    // Keep the original callback indices when restoring remote navigation.
+    Array.from(deArrowOptions.querySelectorAll('[tabindex]')).forEach((item) => {
+      if (!item.dataset.originalIndex) item.dataset.originalIndex = String(item.tabIndex);
+      item.setAttribute('tabindex', enabled ? item.dataset.originalIndex : '-1');
+    });
+  }
+  pages.general.appendChild(
+    checkboxTools.add('__dearrow', text('dearrow'), configRead('enableDeArrow'), (enabled) => {
+      configWrite('enableDeArrow', enabled);
+      showDeArrowOptions(enabled);
+    })
+  );
+  [
+    ['enableDeArrowTitles', 'dearrowTitles'],
+    ['enableDeArrowThumbnails', 'dearrowThumbnails']
+  ].forEach(([key, label]) => {
+    deArrowOptions.appendChild(
+      checkboxTools.add('__' + key, text(label), configRead(key), callbackConfig(key))
+    );
+  });
+  pages.general.appendChild(deArrowOptions);
+  showDeArrowOptions(configRead('enableDeArrow'));
+  pages.general.appendChild(
+    checkboxTools.add('__hide_youtube_logo', text('hideYouTubeLogo'),
+      configRead('hideYouTubeLogo'), callbackConfig('hideYouTubeLogo'))
+  );
   pages.appearance.appendChild(
     checkboxTools.add(
       '__return_youtube_dislike',

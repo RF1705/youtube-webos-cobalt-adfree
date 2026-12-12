@@ -1,0 +1,16 @@
+/*
+ * Cobalt 23 does not implement CSS attribute selectors (VisitAttributeSelector),
+ * so keep all logo-hiding rules strictly to tag and class selectors.
+ */
+html.ytaf-hide-youtube-logo ytlr-logo-entity,
+html.ytaf-hide-youtube-logo ytlr-logo-entity ytlr-thumbnail-details,
+html.ytaf-hide-youtube-logo .ytlr-logo-entity,
+html.ytaf-hide-youtube-logo ytlr-logo-renderer,
+html.ytaf-hide-youtube-logo ytlr-topbar-logo-renderer,
+html.ytaf-hide-youtube-logo .ytlr-logo-renderer,
+html.ytaf-hide-youtube-logo ytlr-guide-logo,
+html.ytaf-hide-youtube-logo ytlr-brand-logo {
+  display: none !important;
+  visibility: hidden !important;
+  opacity: 0 !important;
+}

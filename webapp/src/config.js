@@ -20,7 +20,11 @@ const defaultConfig = {
   qualityPreference: 'auto',
   disableAv1: false,
   oledBlackTheme: false,
-  hideEndscreenCards: false
+  hideEndscreenCards: false,
+  enableDeArrow: false,
+  enableDeArrowTitles: true,
+  enableDeArrowThumbnails: true,
+  hideYouTubeLogo: false
 };
 
 let localConfig = window.__ytafConfigState;

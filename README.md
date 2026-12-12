@@ -31,6 +31,8 @@ See the [release notes](https://github.com/RF1705/youtube-webos-cobalt-adfree/re
 - SponsorBlock support
 - Return YouTube Dislike support
 - Automatic account selection on startup, app return and cast/shared links
+- Optional [DeArrow](https://dearrow.ajay.app/) community titles and thumbnails (off by default)
+- Optional YouTube logo hiding
 - Smooth playback speed switching, including pause/resume and seeking
 - Optional playback quality preference (Auto, highest available, or a 2160p/1440p/1080p cap)
 - Optional automatic subtitle activation per video (off by default; respects manual changes)
@@ -60,6 +62,12 @@ While a video is playing, press **1** to decrease playback speed or **3** to inc
 | **Volume / Mute / Power** | Remain native system controls |
 
 Normal wake input is handled by webOS. Native Screen Off depends on firmware and TV power-service permissions. The visualizer uses actual decoded audio from the unencrypted shared Starfish playback path; legacy and DRM paths are not supported. Screen Off and both Opus VOD and AAC live-stream visualization (including the AAC transport fix) have been confirmed on a rooted LG webOS 6.5 TV. Non-rooted devices and webOS 26 still need verification. See the [hardware test results in #143](https://github.com/RF1705/youtube-webos-cobalt-adfree/issues/143#issuecomment-7564027667). See [background audio details and test notes](docs/background-audio-prototype.md).
+
+### DeArrow settings
+
+In **General**, enable DeArrow to show separate switches for community titles and thumbnails. Both start enabled and keep their settings when DeArrow is switched off. You can hide the YouTube logo independently.
+
+DeArrow uses the [SponsorBlock/DeArrow API](https://wiki.sponsor.ajay.app/w/API_Docs/DeArrow) and its thumbnail service. When enabled, video IDs are sent to these services; original branding is kept when no replacement is available. Community branding is provided by DeArrow contributors. See [DeArrow](https://dearrow.ajay.app/) for attribution and service information.
 
 ## Installation
 
@@ -154,3 +162,9 @@ Compatibility depends on the webOS version, TV platform, firmware and Cobalt/Sta
 ## License
 
 This is a **multi-license project**. The webapp is GPL-3.0-only; project-owned native Starboard/webOS integration uses BSD-3-Clause; upstream Cobalt, SDL-webOS, GCC runtimes, and other dependencies keep their respective terms. See [license scope and third-party notices](LICENSES/README.md). Redistributed IPKs include the relevant license texts in `content/licenses/`.
+
+DeArrow TV response and DOM integration follows the architectural approach of [NicholasBly/youtube-webos](https://github.com/NicholasBly/youtube-webos).
+
+### DeArrow implementation
+
+The DeArrow feature modules in `webapp/src/dearrow/` are ported from [NicholasBly/youtube-webos](https://github.com/NicholasBly/youtube-webos/tree/ff1c93e97d5059b4e206a1de57aab6a933676033/src/features/dearrow) (GPL-3.0). Changes: configuration, network/logging adapters, legacy title formatter, text badge and integration with this project's Cobalt preload. Press 7 with DeArrow enabled to toggle the diagnostic overlay. Original thumbnail fallback is retained.

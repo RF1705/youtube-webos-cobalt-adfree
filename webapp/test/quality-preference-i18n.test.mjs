@@ -143,6 +143,10 @@ function renderUiForLocale(navigatorLanguages, initialQualityPreference = 'auto'
     qualityPreference: initialQualityPreference,
     disableAv1: false,
     enableAutoLogin: false,
+    enableDeArrow: false,
+    enableDeArrowTitles: true,
+    enableDeArrowThumbnails: true,
+    hideYouTubeLogo: false,
     enableAutoSubtitles: false,
     enableReturnYouTubeDislike: true,
     enableShorts: true,
@@ -502,4 +506,40 @@ test('all settings pages leave a right gutter inside the clipping viewport', () 
   const css = readFileSync(new URL('../src/ui.css', import.meta.url), 'utf8');
   assert.match(css, /\.ytaf-ui-container \.ytaf-ui-viewport\s*\{[^}]*padding:\s*\.4vh 0;/);
   assert.match(css, /\.ytaf-ui-container \.ytaf-ui-content\s*\{[^}]*width:\s*96%/);
+});
+
+test('General skips collapsed DeArrow options and preserves individual choices', () => {
+  const ui = renderUiForLocale(['de']);
+  const down = () => ui.key('ArrowDown', 40);
+  const up = () => ui.key('ArrowUp', 38);
+  const enter = () => ui.key('Enter', 13);
+  ui.key('Green', 404);
+  ui.key('ArrowRight', 39);
+  down();
+  down();
+  down();
+  assert.equal(ui.active().id, '__dearrow');
+  down();
+  assert.equal(ui.active().id, '__hide_youtube_logo');
+  enter();
+  assert.equal(ui.getConfig('hideYouTubeLogo'), true);
+  up();
+  enter();
+  down();
+  assert.equal(ui.active().id, '__enableDeArrowTitles');
+  enter();
+  down();
+  assert.equal(ui.active().id, '__enableDeArrowThumbnails');
+  up();
+  up();
+  enter();
+  down();
+  assert.equal(ui.active().id, '__hide_youtube_logo');
+  up();
+  enter();
+  down();
+  assert.equal(ui.active().id, '__enableDeArrowTitles');
+  assert.equal(ui.getConfig('enableDeArrowTitles'), false);
+  assert.equal(ui.getConfig('enableDeArrowThumbnails'), true);
+  assert.equal(ui.getConfig('hideYouTubeLogo'), true);
 });
