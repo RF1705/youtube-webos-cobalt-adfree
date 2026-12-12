@@ -224,7 +224,7 @@ jobs:
           echo "archive=$archive" >> "$GITHUB_OUTPUT"
 
       - name: Upload Cobalt runtime
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: cobalt-${{ steps.meta.outputs.cobalt_slug }}-${{ steps.meta.outputs.short_sha }}
           path: |
@@ -236,7 +236,7 @@ jobs:
 
       - name: Upload Cobalt build log
         if: ${{ always() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: cobalt-build-log-${{ steps.meta.outputs.short_sha }}
           path: output/cobalt-${{ inputs.build_type }}.log
