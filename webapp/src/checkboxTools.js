@@ -71,10 +71,6 @@ function add(name, label, checked = false, callback = null, options = {}) {
     }
   };
 
-  const cb = (evt) => {
-    const newState = toggleCheck(name);
-  };
-
   wrapper.addEventListener(
     'click',
     (evt) => {
@@ -85,7 +81,7 @@ function add(name, label, checked = false, callback = null, options = {}) {
         return;
       }
       if (typeof checkboxSliderDiv.focus === 'function') checkboxSliderDiv.focus();
-      cb(evt);
+      toggleCheck(name);
     },
     true
   );

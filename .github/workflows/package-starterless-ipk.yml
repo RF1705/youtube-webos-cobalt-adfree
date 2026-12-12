@@ -83,10 +83,19 @@ jobs:
           echo "build_type=$build_type" >> "$GITHUB_OUTPUT"
 
       - name: Check out requested ref
-        uses: actions/checkout@v5
+        uses: actions/checkout@v6
         with:
           ref: ${{ github.ref }}
           fetch-depth: 1
+
+      - name: Setup Node.js for webapp and packaging
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            webapp/package-lock.json
 
       - name: Resolve package version
         id: version
@@ -176,7 +185,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          npm install --no-audit --no-fund
+          npm ci --no-audit --no-fund
           ./node_modules/.bin/ares-package --version
 
       - name: Download ARM runtime libraries
@@ -251,8 +260,9 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload IPK
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
+          compression-level: 0
           name: ipk-${{ steps.version.outputs.version }}-from-run-${{ inputs.cobalt_run_id }}
           path: |
             ${{ steps.package.outputs.package_path }}

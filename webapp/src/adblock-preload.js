@@ -191,10 +191,10 @@ if (!window.__ytafPreloadExecuted) {
         return 'parse-error';
       }
 
-      if (!Boolean(configRead('enableShorts'))) {
+      if (!configRead('enableShorts')) {
         stripShortsFromBrowseResponse(guideResponse);
       }
-      if (Boolean(configRead('enableAdBlock'))) {
+      if (configRead('enableAdBlock')) {
         stripAdditionalYouTubeAds(guideResponse);
         stripYouTubeAds(guideResponse);
       }
@@ -239,14 +239,14 @@ if (!window.__ytafPreloadExecuted) {
         }
 
         if (
-          !Boolean(configRead('enableShorts')) &&
+          !configRead('enableShorts') &&
           (isBrowseResponse(value) || guideResponse) &&
           stripShortsFromBrowseResponse(value)
         ) {
           console.log('[ytaf preload] Shorts blocker removed response entries');
         }
 
-        if (Boolean(configRead('enableAdBlock'))) {
+        if (configRead('enableAdBlock')) {
           // Remove full ad entries first, before removing ad-specific properties.
           const strippedEntries = stripAdditionalYouTubeAds(value);
           const strippedFields = stripYouTubeAds(value);
@@ -254,7 +254,7 @@ if (!window.__ytafPreloadExecuted) {
             console.log('[ytaf preload] Removed YouTube ads');
           }
         }
-        if (Boolean(configRead('enableSponsoredQrCodeBlock'))) {
+        if (configRead('enableSponsoredQrCodeBlock')) {
           stripSponsoredQrCodePopups(value);
         }
         if (

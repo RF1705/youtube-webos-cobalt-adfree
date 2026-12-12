@@ -6,7 +6,8 @@
   "scripts": {
     "build": "webpack",
     "test": "node --test test/*.test.mjs",
-    "watch": "webpack --watch"
+    "watch": "webpack --watch",
+    "lint": "eslint src"
   },
   "repository": {
     "type": "git",
@@ -30,19 +31,16 @@
     "@babel/core": "^7.29.7",
     "@babel/plugin-transform-runtime": "^7.29.7",
     "@babel/preset-env": "^7.29.7",
+    "@eslint/js": "^10.0.1",
     "babel-loader": "^10.1.1",
     "babel-plugin-polyfill-corejs3": "^0.14.2",
     "babel-plugin-polyfill-regenerator": "^0.6.8",
-    "copy-webpack-plugin": "^14.0.0",
     "css-loader": "^7.1.4",
-    "eslint": "^8.57.1",
+    "eslint": "^10.17.0",
     "eslint-config-prettier": "^10.1.8",
-    "html-inline-css-webpack-plugin": "^1.11.2",
-    "html-loader": "^5.1.0",
-    "html-webpack-plugin": "^5.6.7",
+    "globals": "^17.15.0",
     "mini-css-extract-plugin": "^2.10.2",
     "prettier": "^3.9.5",
-    "style-loader": "^4.0.0",
     "webpack": "^5.108.4",
     "webpack-cli": "^7.2.1"
   }
