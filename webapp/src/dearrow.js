@@ -6,7 +6,15 @@ let installed = false;
 export function installDeArrow() {
   if (installed) return;
   installed = true;
-  const sync = () => document.documentElement.classList.toggle('ytaf-hide-youtube-logo', Boolean(configRead('hideYouTubeLogo')));
+  const sync = () => {
+    const root = document.documentElement;
+    if (!root || !root.classList) return;
+    if (configRead('hideYouTubeLogo')) {
+      root.classList.add('ytaf-hide-youtube-logo');
+    } else {
+      root.classList.remove('ytaf-hide-youtube-logo');
+    }
+  };
   document.addEventListener('ytaf-config-changed', e => { if (e.detail?.key === 'hideYouTubeLogo') sync(); });
   sync();
   // Diagnostic shortcut: press 7 while DeArrow is enabled to display counters.

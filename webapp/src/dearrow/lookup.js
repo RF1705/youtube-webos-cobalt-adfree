@@ -60,7 +60,7 @@ async function resolveThumb(videoId, video, gen, show) {
   }
 
   const custom = video.raw && video.raw.thumbnails ? video.raw.thumbnails[0] : null;
-  if (isTrusted(custom) && custom.timestamp != null) {
+  if (isTrusted(custom) && typeof custom.timestamp === 'number' && custom.timestamp >= 0) {
     show(await loadThumb(thumbnailUrl(videoId, custom.timestamp), videoId), true);
     return;
   }

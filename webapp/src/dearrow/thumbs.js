@@ -9,7 +9,8 @@ import {
   DATA_URL_WIDTH,
   BLOB_BUDGET,
   DATA_URL_BUDGET,
-  CACHE_LIMIT
+  CACHE_LIMIT,
+  FETCH_TIMEOUT_MS
 } from './constants.js';
 
 // copy width + ' ' + source URL -> the copy's URL
@@ -25,6 +26,17 @@ let keptWeight = 0;
 /** Whether canvas can make blobs here (Chrome 50+); webOS 3 and 4 make data URLs. */
 const canBlob = () =>
   typeof HTMLCanvasElement !== 'undefined' && !!HTMLCanvasElement.prototype.toBlob;
+
+/** Whether the runtime supports cropping a loaded image through a 2D canvas. */
+function canDrawCanvas(img) {
+  return (
+    typeof HTMLCanvasElement !== 'undefined' &&
+    typeof document !== 'undefined' &&
+    typeof document.createElement === 'function' &&
+    img.naturalWidth > 0 &&
+    img.naturalHeight > 0
+  );
+}
 
 /** The video a copy shows, or undefined for any other URL. */
 export const thumbOwner = (url) => thumbOwners.get(url);
@@ -49,60 +61,83 @@ export function copyWidth() {
 /**
  * Downloads `url` and resolves with a copy `width` wide (never wider than the
  * source), cropped to 16:9 (which also trims the letterbox of YouTube's 4:3
- * hq1 to hq3 frames); null when the image does not load (the thumbnail server
- * answers 204 for a frame it has not rendered yet) or cannot be drawn.
+ * hq1 to hq3 frames); on engines without canvas or naturalWidth (Cobalt 23),
+ * resolves with the validated `url` itself once loaded. Resolves with null
+ * when the image does not load (e.g. 204 for a frame not rendered yet) or
+ * times out.
  */
 function drawCopy(url, videoId, width, key) {
   return new Promise((done) => {
+    let settled = false;
+    let timer = null;
     const img = new Image();
-    img.crossOrigin = 'anonymous';
+
+    /** Resolves once, clearing the timeout and handlers. */
+    const finish = (copy, weight) => {
+      if (settled) return;
+      settled = true;
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      img.onload = null;
+      img.onerror = null;
+      if (copy) {
+        copies.set(key, copy);
+        thumbOwners.set(copy, videoId);
+        keptWeight += weight;
+      }
+      done(copy);
+    };
+
+    if (typeof HTMLCanvasElement !== 'undefined') {
+      img.crossOrigin = 'anonymous';
+    }
     /** Not loaded (204 for a frame not rendered yet, a network error): no copy. */
-    img.onerror = () => done(null);
-    /** Loaded: draws the copy. */
+    img.onerror = () => finish(null, 0);
+    /** Loaded: draws a 16:9 canvas copy when supported, else uses the loaded URL directly. */
     img.onload = () => {
-      const w = img.naturalWidth;
-      const h = img.naturalHeight;
-      if (!w || !h) {
-        done(null);
+      if (!canDrawCanvas(img)) {
+        finish(url, url.length);
         return;
       }
-      /** Remembers the copy and its weight, if there is one, and resolves with it. */
-      const finish = (copy, weight) => {
-        if (copy) {
-          copies.set(key, copy);
-          thumbOwners.set(copy, videoId);
-          keptWeight += weight;
-        }
-        done(copy);
-      };
+      const w = img.naturalWidth;
+      const h = img.naturalHeight;
       try {
         const cropW = Math.min(w, (h * 16) / 9);
         const cropH = (cropW * 9) / 16;
         const outW = Math.round(Math.min(width, cropW));
         const outH = Math.round((outW * 9) / 16);
         const canvas = document.createElement('canvas');
+        const ctx = canvas && typeof canvas.getContext === 'function' ? canvas.getContext('2d') : null;
+        if (!ctx) {
+          finish(url, url.length);
+          return;
+        }
         canvas.width = outW;
         canvas.height = outH;
-        canvas
-          .getContext('2d')
-          .drawImage(img, (w - cropW) / 2, (h - cropH) / 2, cropW, cropH, 0, 0, outW, outH);
+        ctx.drawImage(img, (w - cropW) / 2, (h - cropH) / 2, cropW, cropH, 0, 0, outW, outH);
         if (canvas.toBlob) {
           canvas.toBlob(
-            (blob) => finish(blob ? URL.createObjectURL(blob) : null, blob ? blob.size : 0),
+            (blob) =>
+              blob ? finish(URL.createObjectURL(blob), blob.size) : finish(url, url.length),
             'image/jpeg',
             0.85
           );
-        } else {
+        } else if (canvas.toDataURL) {
           // toBlob is Chrome 50+. Two videos with the same frame would share a
           // data URL, so the copy carries its video in the fragment.
           const copy = canvas.toDataURL('image/jpeg', 0.85) + '#videoID=' + videoId;
           finish(copy, copy.length);
+        } else {
+          finish(url, url.length);
         }
       } catch {
-        // A tainted canvas or no memory: YouTube's thumbnail stays.
-        finish(null, 0);
+        // A tainted canvas or unsupported 2D context: use the validated URL directly.
+        finish(url, url.length);
       }
     };
+    timer = setTimeout(() => finish(null, 0), FETCH_TIMEOUT_MS);
     img.src = url;
   });
 }

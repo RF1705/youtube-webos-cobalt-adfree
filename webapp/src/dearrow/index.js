@@ -20,7 +20,7 @@ import { CACHE_LIMIT, DEARROW_CONFIG_KEYS, SWEEP_DELAY } from './constants.js';
 import { videos, nextGeneration } from './state.js';
 import { forgetThumbs, thumbsFull } from './thumbs.js';
 import { patchResponseTiles, unpatchResponses, applyToVideo } from './tiles.js';
-import { sweepTiles } from './sweep.js';
+import { sweepTiles, seedVisibleTiles } from './sweep.js';
 import { queueLookups, clearQueue, setChangeHandler } from './lookup.js';
 import { log } from './log.js';
 
@@ -40,7 +40,7 @@ function scheduleSweep() {
   if (sweepTimer || !configRead('enableDeArrow')) return;
   sweepTimer = setTimeout(() => {
     sweepTimer = null;
-    sweepTiles(false);
+    sweepTiles(false, queueLookups);
   }, SWEEP_DELAY);
 }
 
@@ -85,8 +85,8 @@ export function applyDeArrow(data, responseType) {
 
 /**
  * A DeArrow setting changed: everything is decided again (answers already
- * fetched are reused), newest first, since those are the videos likely on
- * screen. Turned off, YouTube's own come back everywhere and everything
+ * fetched are reused), visible screen tiles first, then remaining cached videos
+ * newest first. Turned off, YouTube's own come back everywhere and everything
  * DeArrow kept goes with them: up to BLOB_BUDGET of thumbnail copies would
  * otherwise stay in memory for the rest of the session.
  */
@@ -103,7 +103,20 @@ function onSettingsChange() {
   videos.forEach((video, videoId) => {
     ids.push(videoId);
   });
-  queueLookups(ids.reverse());
+  // Seed tiles already visible on screen (e.g. when toggled ON after page load).
+  const visible = seedVisibleTiles();
+  const seen = new Set(visible);
+  const ordered = visible.slice();
+  for (let i = ids.length - 1; i >= 0; i--) {
+    if (!seen.has(ids[i])) {
+      seen.add(ids[i]);
+      ordered.push(ids[i]);
+    }
+  }
+  if (ordered.length) {
+    queueLookups(ordered);
+    scheduleSweep();
+  }
 }
 
 // A video decided: the tiles of the stored responses get it now, for the next
@@ -121,7 +134,7 @@ DEARROW_CONFIG_KEYS.forEach((key) => {
 document.addEventListener(
   'keydown',
   () => {
-    if (videos.size) scheduleSweep();
+    if (configRead('enableDeArrow')) scheduleSweep();
   },
   true
 );
