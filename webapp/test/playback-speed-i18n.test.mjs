@@ -105,7 +105,7 @@ test('ui.js formats localized playback speed toast for en, pt, de, and fr', () =
   ];
 
   for (const [languages, expected] of cases) {
-    const { video, notifications, adjust } = setupAdjustPlaybackRate(1.25);
+    const { video, notifications, adjust } = setupAdjustPlaybackRate(1.4);
     const handled = withNavigatorLanguages(languages, () => adjust(1));
     assert.equal(handled, true);
     assert.equal(video.playbackRate, 1.5);
@@ -116,11 +116,30 @@ test('ui.js formats localized playback speed toast for en, pt, de, and fr', () =
 });
 
 test('ui.js falls back to English playback speed toast for unknown locales', () => {
-  const { video, notifications, adjust } = setupAdjustPlaybackRate(1.25);
+  const { video, notifications, adjust } = setupAdjustPlaybackRate(1.4);
   const handled = withNavigatorLanguages(['ja-JP', 'ko'], () => adjust(1));
   assert.equal(handled, true);
   assert.equal(video.playbackRate, 1.5);
   assert.deepEqual(notifications, [
     { message: 'Playback speed: 1.5x', time: 1800, variant: 'green' }
   ]);
+});
+
+test('speed shortcuts traverse decimal and quarter speeds in both directions', () => {
+  const { video, adjust, notifications } = setupAdjustPlaybackRate(1);
+  const rates = [25, 30, 40, 50, 60, 70, 75, 80, 90, 100, 110, 120, 125,
+    130, 140, 150, 160, 170, 175, 180, 190, 200].map(value => value / 100);
+  withNavigatorLanguages(['en'], () => {
+    for (const direction of [1, -1, 1]) {
+      const start = rates.indexOf(video.playbackRate);
+      for (let i = start + direction; i >= 0 && i < rates.length; i += direction) {
+        assert.equal(adjust(direction), true);
+        assert.equal(video.playbackRate, rates[i]);
+      }
+      const count = notifications.length;
+      assert.equal(adjust(direction), true);
+      assert.equal(video.playbackRate, direction === 1 ? 2 : 0.25);
+      assert.equal(notifications.length, count);
+    }
+  });
 });

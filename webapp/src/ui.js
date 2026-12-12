@@ -30,7 +30,11 @@ export function userScriptStartUI() {
   window.__ytafUiInitialized = true;
   console.info('[ytaf] userScriptStartUI() called');
 
-  const PLAYBACK_RATES = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
+  // Keep the original quarter speeds alongside the finer decimal steps.
+  const PLAYBACK_RATES = [
+    0.25, 0.3, 0.4, 0.5, 0.6, 0.7, 0.75, 0.8, 0.9, 1,
+    1.1, 1.2, 1.25, 1.3, 1.4, 1.5, 1.6, 1.7, 1.75, 1.8, 1.9, 2
+  ];
   let lastGreenKeyAt = 0;
   let activePage = 'general';
   const pages = {};
