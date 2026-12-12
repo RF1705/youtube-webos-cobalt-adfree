@@ -23,3 +23,39 @@ index ec5057e99..8fafc0831 100644
    public_configs = net_configs
  
    if (use_gio) {
+diff --git a/third_party/ffmpeg_includes/ffmpeg.57.107.100/libavutil/mem.h b/third_party/ffmpeg_includes/ffmpeg.57.107.100/libavutil/mem.h
+--- a/third_party/ffmpeg_includes/ffmpeg.57.107.100/libavutil/mem.h
++++ b/third_party/ffmpeg_includes/ffmpeg.57.107.100/libavutil/mem.h
+@@ -338,7 +338,7 @@
+  * @warning Unlike av_malloc(), the allocated memory is not guaranteed to be
+  *          correctly aligned.
+  */
+-av_alloc_size(2, 3) int av_reallocp_array(void *ptr, size_t nmemb, size_t size);
++int av_reallocp_array(void *ptr, size_t nmemb, size_t size);
+ 
+ /**
+  * Reallocate the given buffer if it is not large enough, otherwise do nothing.
+diff --git a/third_party/ffmpeg_includes/ffmpeg.58.35.100/libavutil/mem.h b/third_party/ffmpeg_includes/ffmpeg.58.35.100/libavutil/mem.h
+--- a/third_party/ffmpeg_includes/ffmpeg.58.35.100/libavutil/mem.h
++++ b/third_party/ffmpeg_includes/ffmpeg.58.35.100/libavutil/mem.h
+@@ -339,7 +339,7 @@
+  * @warning Unlike av_malloc(), the allocated memory is not guaranteed to be
+  *          correctly aligned.
+  */
+-av_alloc_size(2, 3) int av_reallocp_array(void *ptr, size_t nmemb, size_t size);
++int av_reallocp_array(void *ptr, size_t nmemb, size_t size);
+ 
+ /**
+  * Reallocate the given buffer if it is not large enough, otherwise do nothing.
+diff --git a/third_party/ffmpeg_includes/libav.56.1.0/libavutil/mem.h b/third_party/ffmpeg_includes/libav.56.1.0/libavutil/mem.h
+--- a/third_party/ffmpeg_includes/libav.56.1.0/libavutil/mem.h
++++ b/third_party/ffmpeg_includes/libav.56.1.0/libavutil/mem.h
+@@ -171,7 +171,7 @@
+  *          The situation is undefined according to POSIX and may crash with
+  *          some libc implementations.
+  */
+-av_alloc_size(2, 3) int av_reallocp_array(void *ptr, size_t nmemb, size_t size);
++int av_reallocp_array(void *ptr, size_t nmemb, size_t size);
+ 
+ /**
+  * Free a memory block which has been allocated with av_malloc(z)() or
