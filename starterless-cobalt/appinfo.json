@@ -13,6 +13,7 @@
   "largeIcon": "largeIcon.png",
   "iconColor": "#173f5f",
   "spinnerOnLaunch": false,
+  "checkUpdateOnLaunch": false,
   "transparent": true,
   "handlesRelaunch": true,
   "supportGIP": true,

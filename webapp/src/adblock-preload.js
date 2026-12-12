@@ -1,7 +1,17 @@
+import { installDeArrowPreload } from './dearrow-preload.js';
 import { configRead } from './config.js';
 import { installPlaybackSpeedCapabilities } from './playback-speed-capabilities.mjs';
+import {
+  DISABLE_AV1_CONFIG_KEY,
+  installAv1Capabilities
+} from './av1-capabilities.mjs';
+import { installDeepLinkHook } from './deep-link-hook.mjs';
 import { stripYouTubeAds, stripAdditionalYouTubeAds } from './ad-response-filter.mjs';
 import { stripSponsoredQrCodePopups } from './sponsored-qr-code-block.mjs';
+import {
+  HIDE_ENDSCREEN_CARDS_CONFIG_KEY,
+  stripEndscreenCards
+} from './endscreen-cards-block.mjs';
 import {
   isBrowseResponse,
   isGuideResponse,
@@ -9,6 +19,11 @@ import {
 } from './shorts-response-filter.mjs';
 
 installPlaybackSpeedCapabilities(window);
+installAv1Capabilities(window, () =>
+  Boolean(configRead(DISABLE_AV1_CONFIG_KEY))
+);
+installDeepLinkHook(window);
+installDeArrowPreload();
 
 if (!window.__ytafPreloadExecuted) {
   window.__ytafPreloadExecuted = true;
@@ -242,7 +257,17 @@ if (!window.__ytafPreloadExecuted) {
         if (Boolean(configRead('enableSponsoredQrCodeBlock'))) {
           stripSponsoredQrCodePopups(value);
         }
+        if (
+          Boolean(configRead(HIDE_ENDSCREEN_CARDS_CONFIG_KEY)) &&
+          stripEndscreenCards(value)
+        ) {
+          console.log('[ytaf preload] Removed endscreen cards');
+        }
 
+        if (typeof window.__ytafDeArrowResponse === 'function' && configRead('enableDeArrow')) {
+          try { window.__ytafDeArrowResponse(value); }
+          catch (error) { console.warn('[DeArrow] response processing failed', error); }
+        }
         return value;
       } finally {
         parsing = false;

@@ -104,3 +104,33 @@ index 6685f739c..10884a12f 100644
      if ((window = SDL_GL_GetCurrentWindow()) == NULL) {
          window = _this->windows;
          while (window != NULL) {
+diff --git a/src/video/wayland/SDL_waylandmouse.c b/src/video/wayland/SDL_waylandmouse.c
+index 1d440c6f3..8b5b67c8a 100644
+--- a/src/video/wayland/SDL_waylandmouse.c
++++ b/src/video/wayland/SDL_waylandmouse.c
+@@ -646,6 +646,25 @@ static int Wayland_ShowCursor(SDL_Cursor *cursor)
+     if (cursor) {
+         Wayland_CursorData *data = cursor->driverdata;
+ 
++#ifdef SDL_VIDEO_DRIVER_WAYLAND_WEBOS
++        if (!data->shm_data && data->system_cursor == SDL_SYSTEM_CURSOR_ARROW) {
++            /* Delegate the default arrow cursor to webOS's compositor (LSM)
++             * via its reserved restore hotspot (255, 255) so the TV's
++             * accessibility pointer size and theme are preserved. */
++            wl_pointer_set_cursor(pointer, pointer_enter_serial,
++                                  data->surface, 255, 255);
++            wl_surface_commit(data->surface);
++
++            input->cursor_visible = SDL_TRUE;
++
++            if (input->relative_mode_override) {
++                Wayland_input_unlock_pointer(input);
++                input->relative_mode_override = SDL_FALSE;
++            }
++            return 0;
++        }
++#endif
++
+         /* TODO: High-DPI custom cursors? -flibit */
+         if (!data->shm_data) {
+             if (!wayland_get_system_cursor(d, data, &scale)) {

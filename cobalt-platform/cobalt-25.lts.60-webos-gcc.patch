@@ -1,0 +1,25 @@
+diff --git a/net/BUILD.gn b/net/BUILD.gn
+index ec5057e99..8fafc0831 100644
+--- a/net/BUILD.gn
++++ b/net/BUILD.gn
+@@ -124,6 +124,10 @@ buildflag_header("cronet_buildflags") {
+   flags = [ "CRONET_BUILD=$is_cronet_build" ]
+ }
+ 
++config("webos_gcc_compat") {
++  cflags_cc = [ "-Wno-invalid-offsetof" ]
++}
++
+ component("net") {
+   sources = [
+     "base/address_family.cc",
+@@ -1723,6 +1727,9 @@ source_set("net_deps") {
+     public_deps += [ "//starboard/common" ]
+   }
+ 
++  if (target_platform == "webos-arm") {
++    configs += [ ":webos_gcc_compat" ]
++  }
+   public_configs = net_configs
+ 
+   if (use_gio) {

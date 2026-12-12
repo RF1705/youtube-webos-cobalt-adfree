@@ -1,0 +1,14 @@
+--- a/starboard/linux/shared/BUILD.gn
++++ b/starboard/linux/shared/BUILD.gn
+@@ -430,6 +430,11 @@
+     sources -= [ "//starboard/shared/stub/system_raise_platform_error.cc" ]
+   }
+ 
++  # webOS supplies TV device type instead of the Linux desktop default.
++  if (target_platform == "webos-arm") {
++    sources -= [ "//starboard/linux/shared/system_get_device_type.cc" ]
++  }
++
+   sources += common_player_sources
+ 
+   sources -= [ "//starboard/shared/starboard/player/player_set_bounds.cc" ]

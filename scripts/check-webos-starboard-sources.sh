@@ -40,9 +40,14 @@ common_flags=(
 
 for source in \
   application_sdl.cc \
+  get_home_directory.cc \
+  log.cc \
   main.cc \
   player_set_bounds.cc \
+  system_get_device_type.cc \
+  system_get_property.cc \
   system_raise_platform_error.cc \
+  webos_system_properties.cc \
   window_create.cc \
   window_destroy.cc \
   window_get_platform_handle.cc \

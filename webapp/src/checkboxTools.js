@@ -36,7 +36,18 @@ function add(name, label, checked = false, callback = null, options = {}) {
 
   const divabel = document.createElement('div');
   divabel.classList.add('desc');
-  divabel.textContent = label;
+  if (options.hint) {
+    const labelText = document.createElement('div');
+    labelText.classList.add('ytaf-desc-title');
+    labelText.textContent = label;
+    const hintText = document.createElement('div');
+    hintText.classList.add('ytaf-desc-hint');
+    hintText.textContent = options.hint;
+    divabel.appendChild(labelText);
+    divabel.appendChild(hintText);
+  } else {
+    divabel.textContent = label;
+  }
 
   wrapper.appendChild(checkboxSliderDiv);
   wrapper.appendChild(divabel);
@@ -73,6 +84,7 @@ function add(name, label, checked = false, callback = null, options = {}) {
         evt.stopPropagation();
         return;
       }
+      if (typeof checkboxSliderDiv.focus === 'function') checkboxSliderDiv.focus();
       cb(evt);
     },
     true

@@ -14,8 +14,13 @@ import { userScriptStartAdBlock } from './adblock.js';
 import { userScriptStartShortsBlockUI } from './shorts-block.js';
 import { userScriptStartSponsorBlock } from './sponsorblock.js';
 import { userScriptStartReturnYouTubeDislike } from './returnyoutubedislike.js';
+import { installDeArrow } from './dearrow.js';
 import { resetAutoLogin } from './auto-login.js';
 import { installQualityPreference } from './quality-preference.mjs';
+import { installAutoSubtitles } from './auto-subtitles.mjs';
+import { createAutoSubtitleAccess } from './subtitle-shortcut.js';
+import { userScriptStartOledBlackTheme } from './oled-black-theme.js';
+import { userScriptStartEndscreenCards } from './endscreen-cards.js';
 
 console.info('[ytaf] adblock-main.js LOADED, all imports successful');
 
@@ -107,8 +112,11 @@ export async function startUserScript() {
 
   try {
     userScriptStartUI();
+    installDeArrow();
     userScriptStartShortsBlockUI();
     userScriptStartSponsoredQrCodeUI();
+    userScriptStartOledBlackTheme();
+    userScriptStartEndscreenCards();
     if (
       installQualityPreference(window, () =>
         configRead('qualityPreference')
@@ -116,6 +124,8 @@ export async function startUserScript() {
     ) {
       console.info('[ytaf] quality preference controller installed');
     }
+    installAutoSubtitles(window, () => configRead('enableAutoSubtitles'),
+      createAutoSubtitleAccess(document));
     startDebugOverlay();
     console.info('[ytaf] UI started');
   } catch (err) {

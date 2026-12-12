@@ -16,7 +16,15 @@ const defaultConfig = {
   enableAutoLogin: true,
   enableReturnYouTubeDislike: true,
   enableShorts: true,
-  qualityPreference: 'auto'
+  enableAutoSubtitles: false,
+  qualityPreference: 'auto',
+  disableAv1: false,
+  oledBlackTheme: false,
+  hideEndscreenCards: false,
+  enableDeArrow: false,
+  enableDeArrowTitles: true,
+  enableDeArrowThumbnails: true,
+  hideYouTubeLogo: false
 };
 
 let localConfig = window.__ytafConfigState;

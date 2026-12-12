@@ -9,7 +9,11 @@ codec_image="${WEBOS_CODEC_BUILD_IMAGE:-cobalt-build-webos-codecs:latest}"
 parallel="${VPX_PARALLEL:-4}"
 build_dir="$cobalt_root/out/libvpx-webos"
 
-if [[ ! -x "$cobalt_root/third_party/libvpx/configure" ]]; then
+configure=third_party/libvpx/configure
+if [[ -x "$cobalt_root/third_party/libvpx/source/libvpx/configure" ]]; then
+  configure=third_party/libvpx/source/libvpx/configure
+fi
+if [[ ! -x "$cobalt_root/$configure" ]]; then
   echo "Cobalt's bundled libvpx source is missing: $cobalt_root" >&2
   exit 2
 fi
@@ -27,7 +31,7 @@ if [[ ! -f "$build_dir/Makefile" ]]; then
     -w /code/out/libvpx-webos \
     -e CROSS=/sdk/arm-webos-linux-gnueabi_sdk-buildroot/bin/arm-webos-linux-gnueabi- \
     "$codec_image" \
-    ../../third_party/libvpx/configure \
+    "../../$configure" \
       --target=armv7-linux-gcc \
       --disable-vp8 \
       --disable-examples \

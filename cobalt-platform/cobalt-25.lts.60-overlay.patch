@@ -1,0 +1,169 @@
+diff --git a/starboard/webos/arm/application_sdl.h b/starboard/webos/arm/application_sdl.h
+index 47b8628..81076fb 100644
+--- a/starboard/webos/arm/application_sdl.h
++++ b/starboard/webos/arm/application_sdl.h
+@@ -7,6 +7,7 @@
+ #include <string>
+ 
+ #include "starboard/common/mutex.h"
++#include "starboard/time.h"
+ #include "starboard/shared/starboard/queue_application.h"
+ 
+ namespace starboard {
+diff --git a/starboard/webos/arm/args.gn b/starboard/webos/arm/args.gn
+index ddf3fc8..606578c 100644
+--- a/starboard/webos/arm/args.gn
++++ b/starboard/webos/arm/args.gn
+@@ -2,4 +2,4 @@ target_platform = "webos-arm"
+ target_os = "linux"
+ target_cpu = "arm"
+ is_clang = false
+-sb_api_version = 13
++sb_api_version = 14
+diff --git a/starboard/webos/arm/platform_configuration/BUILD.gn b/starboard/webos/arm/platform_configuration/BUILD.gn
+index 279bbb8..9d28cbc 100644
+--- a/starboard/webos/arm/platform_configuration/BUILD.gn
++++ b/starboard/webos/arm/platform_configuration/BUILD.gn
+@@ -35,7 +35,7 @@ config("compiler_flags") {
+     "-Wno-unused-variable",
+   ]
+   cflags_c = [ "-std=c11" ]
+-  cflags_cc = [ "-std=gnu++14" ]
++  cflags_cc = [ "-std=gnu++17" ]
+   ldflags = [
+     "--sysroot=$webos_sdk_root/arm-webos-linux-gnueabi/sysroot",
+     "-no-pie",
+diff --git a/starboard/webos/arm/starfish_av_components.cc b/starboard/webos/arm/starfish_av_components.cc
+index 485746b..0ffb4ad 100644
+--- a/starboard/webos/arm/starfish_av_components.cc
++++ b/starboard/webos/arm/starfish_av_components.cc
+@@ -418,7 +418,8 @@ class Owner : public player::JobQueue::JobOwner {
+         FailLocked("unsupported raw packet timestamp"); return;
+       }
+       if (stream == Stream::kAudio) {
+-        const auto& info = buffer->audio_sample_info();
++        SbMediaAudioSampleInfo info{};
++        buffer->audio_sample_info().ConvertTo(&info);
+         if (audio_.is_opus) {
+           StarfishOpusConfig config;
+           StarfishAudioTiming timing;
+@@ -461,7 +462,8 @@ class Owner : public player::JobQueue::JobOwner {
+           // Raw AAC frames carry no container delay: PTS is presentation time.
+         }
+       } else {
+-        const auto& info = buffer->video_sample_info();
++        SbMediaVideoSampleInfo info{};
++        buffer->video_sample_info().ConvertTo(&info);
+         if (info.codec != video_codec_ ||
+             !IsVideoConfigurationSupported(video_codec_, info, mode_)) {
+           FailLocked("unsupported shared A/V video configuration"); return;
+@@ -506,12 +508,12 @@ class Owner : public player::JobQueue::JobOwner {
+     }
+     if (stream == Stream::kVideo && !first_video_) {
+       first_video_ = true; first_video_pts_ = packets.front().pts_us;
+-      width_ = packets.front().buffer->video_sample_info().frame_width;
+-      height_ = packets.front().buffer->video_sample_info().frame_height;
++      width_ = packets.front().buffer->video_stream_info().frame_width;
++      height_ = packets.front().buffer->video_stream_info().frame_height;
+       video_hdr_ = IsHdrTransfer(
+-          packets.front().buffer->video_sample_info().color_metadata.transfer);
++          packets.front().buffer->video_stream_info().color_metadata.transfer);
+       video_bits_ =
+-          packets.front().buffer->video_sample_info().color_metadata.bits_per_channel;
++          packets.front().buffer->video_stream_info().color_metadata.bits_per_channel;
+       Trace("first-input generation=%llu stream=video pts_us=%lld wait_us=%lld packets=%zu",
+             static_cast<unsigned long long>(state_.generation()),
+             static_cast<long long>(first_video_pts_),
+@@ -1038,7 +1040,8 @@ class Owner : public player::JobQueue::JobOwner {
+       }
+       if (ticket.generation != session.generation) return;
+       if (stream == Stream::kVideo) {
+-        const auto& info = ticket.packet.buffer->video_sample_info();
++        SbMediaVideoSampleInfo info{};
++        ticket.packet.buffer->video_sample_info().ConvertTo(&info);
+         const int old_width = session.video_configuration.width();
+         const int old_height = session.video_configuration.height();
+         const auto configuration_result = session.video_configuration.Update(
+@@ -1736,7 +1739,7 @@ class Components : public filter::PlayerComponents {
+ 
+ bool TryCreateStarfishAvComponents(
+     const filter::PlayerComponents::Factory::CreationParameters& parameters,
+-    scoped_ptr<filter::PlayerComponents>* components, std::string* error_message) {
++    std::unique_ptr<filter::PlayerComponents>* components, std::string* error_message) {
+   const int mode = SharedAvBackendMode();
+   if (mode == 0) return false;
+   // A still-owned or quarantined native session can retain both the exported
+@@ -1764,8 +1767,10 @@ bool TryCreateStarfishAvComponents(
+           parameters.audio_codec(), parameters.video_codec());
+     return false;
+   }
+-  const auto& audio = parameters.audio_sample_info();
+-  const auto& video = parameters.video_sample_info();
++  SbMediaAudioStreamInfo audio{};
++  parameters.audio_stream_info().ConvertTo(&audio);
++  SbMediaVideoStreamInfo video{};
++  parameters.video_stream_info().ConvertTo(&video);
+   SharedAudioSelection selection;
+   if (opus_audio) {
+     if (!audio.mime || !std::strstr(audio.mime, "webm") ||
+diff --git a/starboard/webos/arm/starfish_av_components.h b/starboard/webos/arm/starfish_av_components.h
+index 88d1d26..6141763 100644
+--- a/starboard/webos/arm/starfish_av_components.h
++++ b/starboard/webos/arm/starfish_av_components.h
+@@ -1,6 +1,7 @@
+ #ifndef STARBOARD_WEBOS_ARM_STARFISH_AV_COMPONENTS_H_
+ #define STARBOARD_WEBOS_ARM_STARFISH_AV_COMPONENTS_H_
+ 
++#include <memory>
+ #include "starboard/shared/starboard/player/filter/player_components.h"
+ 
+ namespace starboard {
+@@ -18,7 +19,7 @@ namespace webos {
+ bool TryCreateStarfishAvComponents(
+     const ::starboard::shared::starboard::player::filter::PlayerComponents::
+         Factory::CreationParameters& parameters,
+-    scoped_ptr<::starboard::shared::starboard::player::filter::PlayerComponents>*
++    std::unique_ptr<::starboard::shared::starboard::player::filter::PlayerComponents>*
+         components,
+     std::string* error_message);
+ 
+diff --git a/starboard/webos/arm/starfish_video_decoder.cc b/starboard/webos/arm/starfish_video_decoder.cc
+index 1a7eee5..6f8f5d4 100644
+--- a/starboard/webos/arm/starfish_video_decoder.cc
++++ b/starboard/webos/arm/starfish_video_decoder.cc
+@@ -371,7 +371,9 @@ void StarfishVideoDecoder::WriteInputBuffers(
+ void StarfishVideoDecoder::FeedBuffer(
+     const scoped_refptr<InputBuffer>& input_buffer) {
+   SB_DCHECK(decoder_thread_->BelongsToCurrentThread());
+-  InitializePipeline(input_buffer->video_sample_info());
++  SbMediaVideoSampleInfo sample{};
++  input_buffer->video_sample_info().ConvertTo(&sample);
++  InitializePipeline(sample);
+   if (!pipeline_loaded_) {
+     return;
+   }
+diff --git a/starboard/webos/arm/starfish_video_decoder.h b/starboard/webos/arm/starfish_video_decoder.h
+index c1d2d20..2a2897e 100644
+--- a/starboard/webos/arm/starfish_video_decoder.h
++++ b/starboard/webos/arm/starfish_video_decoder.h
+@@ -8,7 +8,8 @@
+ 
+ #include "starboard/common/condition_variable.h"
+ #include "starboard/common/mutex.h"
+-#include "starboard/common/scoped_ptr.h"
++#include "starboard/time.h"
++#include <memory>
+ #include "starboard/media.h"
+ #include "starboard/shared/starboard/player/filter/video_decoder_internal.h"
+ #include "starboard/shared/starboard/player/job_queue.h"
+@@ -62,8 +63,8 @@ class StarfishVideoDecoder
+                              void* context);
+ 
+   SbMediaVideoCodec codec_;
+-  scoped_ptr<StarfishMediaAPIs> media_api_;
+-  scoped_ptr<starboard::player::JobThread> decoder_thread_;
++  std::unique_ptr<StarfishMediaAPIs> media_api_;
++  std::unique_ptr<starboard::player::JobThread> decoder_thread_;
+   DecoderStatusCB decoder_status_cb_;
+   ErrorCB error_cb_;
+   scoped_refptr<InputBuffer> pending_buffer_;

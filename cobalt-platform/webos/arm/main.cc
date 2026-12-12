@@ -18,6 +18,7 @@
 #include "starboard/shared/starboard/link_receiver.h"
 #include "starboard/webos/arm/application_sdl.h"
 #include "starboard/webos/arm/launch_parameters.h"
+#include "starboard/webos/arm/stdout_log_config.h"
 
 namespace {
 
@@ -67,84 +68,71 @@ extern "C" SB_EXPORT_PLATFORM int main(int argc, char** argv) {
   constexpr off_t kRetainedLogBytes = 8 * 1024 * 1024;
   const char* log_path = "/tmp/cobalt-starterless.log";
 
-  auto trim_log = [log_path, kMaxLogBytes, kRetainedLogBytes](off_t size) {
-    if (size < kMaxLogBytes) return;
-
-    const off_t source_start = size - kRetainedLogBytes;
-    int fd = open(log_path, O_RDWR);
-    if (fd < 0) return;
-
-    char buffer[64 * 1024];
-    off_t copied = 0;
-    while (copied < kRetainedLogBytes) {
-      const size_t chunk = static_cast<size_t>(
-          std::min<off_t>(sizeof(buffer), kRetainedLogBytes - copied));
-      const ssize_t bytes_read =
-          pread(fd, buffer, chunk, source_start + copied);
-      if (bytes_read <= 0) break;
-
-      ssize_t written = 0;
-      while (written < bytes_read) {
-        const ssize_t result =
-            pwrite(fd, buffer + written,
-                   static_cast<size_t>(bytes_read - written),
-                   copied + written);
-        if (result <= 0) {
-          close(fd);
-          return;
-        }
-        written += result;
-      }
-      copied += bytes_read;
-    }
-
-    if (copied == kRetainedLogBytes) {
-      ftruncate(fd, kRetainedLogBytes);
-    }
-    close(fd);
-  };
-
   struct stat log_stat;
   if (stat(log_path, &log_stat) == 0) {
-    trim_log(log_stat.st_size);
+    starboard::shared::webos::TrimLogFileIfOversized(
+        log_path, log_stat.st_size, kMaxLogBytes, kRetainedLogBytes);
   }
 
-  FILE* stdout_log = std::freopen(log_path, "a", stdout);
-  FILE* stderr_log = std::freopen(log_path, "a", stderr);
-  if (stdout_log) {
-    std::setvbuf(stdout_log, nullptr, _IOLBF, 0);
-  }
-  if (stderr_log) {
-    // Cobalt 23 logs unsupported modern YouTube selectors in large bursts.
-    // Buffer those diagnostics so thousands of small writes cannot starve the
-    // real-time PulseAudio thread during playback startup.
-    std::setvbuf(stderr_log, nullptr, _IOFBF, 256 * 1024);
-  }
+  const std::string persistent_stdout_marker =
+      starboard::shared::webos::PersistentStdoutLogMarkerPath();
+  const char* stdout_source = nullptr;
+  const bool capture_stdout =
+      starboard::shared::webos::ReadConfiguredStdoutLogEnabled(
+          starboard::shared::webos::kVolatileStdoutLogMarkerPath,
+          persistent_stdout_marker.c_str(), &stdout_source);
+  const starboard::shared::webos::ProcessLogStreamResult stream_result =
+      starboard::shared::webos::ConfigureProcessLogStreams(log_path,
+                                                           capture_stdout);
+  const bool flush_stdout = capture_stdout && stream_result.stdout_ok;
+  const bool flush_stderr = stream_result.stderr_ok;
 
-  std::thread([log_path, trim_log, kMaxLogBytes]() {
-    while (true) {
-      sleep(1);
-      struct stat current_stat;
-      if (stat(log_path, &current_stat) != 0 ||
-          current_stat.st_size < kMaxLogBytes) {
-        continue;
+  if (flush_stderr || flush_stdout) {
+    std::thread([log_path, kMaxLogBytes, kRetainedLogBytes, flush_stdout,
+                 flush_stderr]() {
+      while (true) {
+        sleep(1);
+        if (flush_stdout) {
+          flockfile(stdout);
+        }
+        if (flush_stderr) {
+          flockfile(stderr);
+        }
+        if (flush_stdout) {
+          std::fflush(stdout);
+        }
+        if (flush_stderr) {
+          std::fflush(stderr);
+        }
+
+        struct stat current_stat;
+        if (stat(log_path, &current_stat) == 0 &&
+            current_stat.st_size >= kMaxLogBytes) {
+          starboard::shared::webos::TrimLogFileIfOversized(
+              log_path, current_stat.st_size, kMaxLogBytes, kRetainedLogBytes);
+        }
+
+        if (flush_stderr) {
+          funlockfile(stderr);
+        }
+        if (flush_stdout) {
+          funlockfile(stdout);
+        }
       }
+    }).detach();
+  }
 
-      flockfile(stdout);
-      flockfile(stderr);
-      std::fflush(stdout);
-      std::fflush(stderr);
-
-      if (stat(log_path, &current_stat) == 0) {
-        trim_log(current_stat.st_size);
-      }
-
-      funlockfile(stderr);
-      funlockfile(stdout);
+  if (stream_result.stderr_ok) {
+    std::fprintf(stderr, "\n=== Cobalt starterless process started ===\n");
+    std::fprintf(stderr, "[YTAF log] stdout %s (%s)\n",
+                 capture_stdout ? "captured" : "discarded",
+                 stdout_source ? stdout_source : "default");
+    if (!stream_result.stdout_ok) {
+      std::fprintf(stderr,
+                   "[YTAF log] warning: failed to redirect stdout (errno=%d)\n",
+                   stream_result.stdout_errno);
     }
-  }).detach();
-
-  std::fprintf(stderr, "\n=== Cobalt starterless process started ===\n");
+  }
 
   ApplySystemLocale();
   tzset();
@@ -159,8 +147,7 @@ extern "C" SB_EXPORT_PLATFORM int main(int argc, char** argv) {
   std::string launch_url;
   for (int i = 1; i < argc; ++i) {
     if (argv[i] && argv[i][0] == '{') {
-      if (std::strstr(argv[i], "\"preload\":\"semi-full\"") != nullptr ||
-          std::strstr(argv[i], "\"event\":\"preload\"") != nullptr) {
+      if (starboard::shared::webos::WebosIsPreload(argv[i])) {
         preload = true;
       }
       const std::string target =

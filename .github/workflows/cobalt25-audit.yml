@@ -6,6 +6,11 @@ on:
     paths:
       - '.github/workflows/cobalt25-audit.yml'
       - 'scripts/audit-cobalt25-patches.py'
+      - 'scripts/test-cobalt25-sources.sh'
+      - 'scripts/install-webos-starboard-platform.sh'
+      - 'scripts/patch-webos-*.py'
+      - 'cobalt-platform/**'
+      - 'cobalt-patches/**'
 permissions:
   contents: read
 jobs:
@@ -13,20 +18,15 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - name: Fetch latest Cobalt 25 LTS tag
+      - uses: actions/checkout@v5
+      - name: Fetch pinned Cobalt 25 LTS
+        run: git clone --depth 1 --branch 25.lts.60 https://github.com/youtube/cobalt.git "$RUNNER_TEMP/cobalt25"
+      - name: Install and syntax-check the webOS port
         shell: bash
         run: |
           set -euo pipefail
-          upstream=https://github.com/youtube/cobalt.git
-          tag=$(git ls-remote --tags --refs "$upstream" 'refs/tags/25.lts.*' | awk '{sub("refs/tags/","",$2); print $2}' | grep -E '^25\.lts\.[0-9]+$' | sort -V | tail -1)
-          test -n "$tag"
-          git clone --depth 1 --branch "$tag" "$upstream" "$RUNNER_TEMP/cobalt25"
-      - name: Audit patches
-        shell: bash
-        run: |
-          set -o pipefail
-          python3 scripts/audit-cobalt25-patches.py "$RUNNER_TEMP/cobalt25" 2>&1 | tee cobalt25-audit.log
+          python3 scripts/audit-cobalt25-patches.py "$RUNNER_TEMP/cobalt25" --install 2>&1 | tee cobalt25-audit.log
+          bash scripts/test-cobalt25-sources.sh "$RUNNER_TEMP/cobalt25" 2>&1 | tee -a cobalt25-audit.log
       - name: Upload report
         if: always()
         uses: actions/upload-artifact@v4

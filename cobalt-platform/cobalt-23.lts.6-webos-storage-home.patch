@@ -1,0 +1,14 @@
+--- a/starboard/linux/shared/BUILD.gn
++++ b/starboard/linux/shared/BUILD.gn
+@@ -409,6 +409,11 @@
+       "//starboard/shared/linux/dev_input/dev_input.cc",
+     ]
+   }
++
++  # webOS supplies a storage home that the jailed app user can write.
++  if (target_platform == "webos-arm") {
++    sources -= [ "//starboard/shared/linux/get_home_directory.cc" ]
++  }
+
+   # LG voiceconductor supplies microphone capture for webOS.
+   if (target_platform == "webos-arm") {

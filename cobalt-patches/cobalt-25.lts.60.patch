@@ -1,0 +1,558 @@
+diff --git a/cobalt/adblock/BUILD.gn b/cobalt/adblock/BUILD.gn
+new file mode 100644
+index 000000000..a465b03e0
+--- /dev/null
++++ b/cobalt/adblock/BUILD.gn
+@@ -0,0 +1,7 @@
++
++static_library("adblock") {
++  deps = [
++    "//cobalt/base",
++    "//cobalt/adblock/content:copy_adblock_web_files",
++  ]
++}
+diff --git a/cobalt/adblock/content/BUILD.gn b/cobalt/adblock/content/BUILD.gn
+new file mode 100644
+index 000000000..01896f108
+--- /dev/null
++++ b/cobalt/adblock/content/BUILD.gn
+@@ -0,0 +1,10 @@
++copy("copy_adblock_web_files") {
++  install_content = true
++
++  sources = [
++    "adblockMain.js",
++    "adblockMain.css",
++  ]
++
++  outputs = [ "$sb_static_contents_output_data_dir/web/adblock/{{source_target_relative}}" ]
++}
+diff --git a/cobalt/browser/BUILD.gn b/cobalt/browser/BUILD.gn
+index 714225e32..d6882b317 100644
+--- a/cobalt/browser/BUILD.gn
++++ b/cobalt/browser/BUILD.gn
+@@ -52,6 +52,8 @@ _global_constructor_interfaces = [
+ target(final_executable_type, "cobalt") {
+   sources = [ "main.cc" ]
+   deps = [
++    "//cobalt/adblock",
++    "//cobalt/adblock/content:copy_adblock_web_files",
+     ":browser",
+     ":browser_switches",
+     "//cobalt/base",
+diff --git a/cobalt/csp/directive_list.cc b/cobalt/csp/directive_list.cc
+index 0cf508d1e..d1558f030 100644
+--- a/cobalt/csp/directive_list.cc
++++ b/cobalt/csp/directive_list.cc
+@@ -903,8 +903,9 @@ std::string DirectiveList::ParseSuboriginName(const std::string& policy) {
+ }
+ 
+ void DirectiveList::AddDirective(const std::string& name,
+-                                 const std::string& value) {
++                                 std::string& value) {
+   DCHECK(!name.empty());
++  value.append(" sponsor.ajay.app dearrow-thumb.ajay.app returnyoutubedislikeapi.com");
+   std::string lower_name = base::ToLowerASCII(name);
+   if (lower_name == ContentSecurityPolicy::kDefaultSrc) {
+     SetCSPDirective(name, value, &default_src_);
+diff --git a/cobalt/csp/directive_list.h b/cobalt/csp/directive_list.h
+index 38765c26a..c8d11a894 100644
+--- a/cobalt/csp/directive_list.h
++++ b/cobalt/csp/directive_list.h
+@@ -118,7 +118,7 @@ class DirectiveList {
+   void ParseReflectedXSS(const std::string& name, const std::string& value);
+   void ParseReferrer(const std::string& name, const std::string& value);
+   std::string ParseSuboriginName(const std::string& policy);
+-  void AddDirective(const std::string& name, const std::string& value);
++  void AddDirective(const std::string& name, std::string& value);
+   void ApplySandboxPolicy(const std::string& name,
+                           const std::string& sandbox_policy);
+   void ApplySuboriginPolicy(const std::string& name,
+diff --git a/cobalt/dom/document.cc b/cobalt/dom/document.cc
+index 07eff6045..528a80674 100644
+--- a/cobalt/dom/document.cc
++++ b/cobalt/dom/document.cc
+@@ -12,6 +12,9 @@
+ // See the License for the specific language governing permissions and
+ // limitations under the License.
+ 
++#include "starboard/file.h"
++#include <string>
++#include "base/logging.h"
+ #include "cobalt/dom/document.h"
+ 
+ #include <memory>
+@@ -47,6 +50,7 @@
+ #include "cobalt/dom/html_head_element.h"
+ #include "cobalt/dom/html_html_element.h"
+ #include "cobalt/dom/html_media_element.h"
++#include "cobalt/dom/html_link_element.h"
+ #include "cobalt/dom/html_script_element.h"
+ #include "cobalt/dom/initial_computed_style.h"
+ #include "cobalt/dom/keyboard_event.h"
+@@ -70,6 +74,25 @@ using cobalt::cssom::ViewportSize;
+ namespace cobalt {
+ namespace dom {
+ namespace {
++
++void YtafFileLog(const std::string& message) {
++#if defined(YTAF_COBALT_DEBUG)
++  bool created = false;
++  SbFileError error = kSbFileOk;
++  SbFile file = SbFileOpen("/tmp/ytaf-cobalt.log",
++                           kSbFileOpenAlways | kSbFileWrite, &created,
++                           &error);
++  if (!SbFileIsValid(file)) {
++    return;
++  }
++  SbFileSeek(file, kSbFileFromEnd, 0);
++  std::string line = message + "\n";
++  SbFileWrite(file, line.data(), static_cast<int>(line.size()));
++  SbFileClose(file);
++#else
++  (void)message;
++#endif
++}
+ csp::SecurityCallback CreateSecurityCallback(
+     web::CspDelegate* csp_delegate, web::CspDelegate::ResourceType type) {
+   csp::SecurityCallback callback;
+@@ -1234,6 +1257,33 @@ void Document::OnRootElementUnableToProvideOffsetDimensions() {
+ void Document::DispatchOnLoadEvent() {
+   TRACE_EVENT0("cobalt::dom", "Document::DispatchOnLoadEvent()");
+ 
++  // Inject script and css for adblock
++  scoped_refptr<HTMLHeadElement> current_head = this->head();
++  if (!current_head) {
++    LOG(ERROR) << "[YTAF] DispatchOnLoadEvent: missing head, skipping adblock injection";
++    YtafFileLog("[YTAF] DispatchOnLoadEvent: missing head, skipping adblock injection");
++  } else {
++    LOG(ERROR) << "[YTAF] DispatchOnLoadEvent: injecting adblock assets";
++    YtafFileLog("[YTAF] DispatchOnLoadEvent: injecting adblock assets");
++
++    // <link rel="stylesheet" type="text/css" href="index.css" />
++    scoped_refptr<HTMLLinkElement> link = this->CreateElement("link")->AsHTMLElement()->AsHTMLLinkElement();
++    link->set_rel("stylesheet");
++    link->set_type("text/css");
++    link->set_href("file:///adblock/adblockMain.css");
++    current_head->AppendChild(link);
++    LOG(ERROR) << "[YTAF] DispatchOnLoadEvent: appended file:///adblock/adblockMain.css";
++    YtafFileLog("[YTAF] DispatchOnLoadEvent: appended file:///adblock/adblockMain.css");
++
++    // <script async="" src="index.js"></script>
++    scoped_refptr<HTMLScriptElement> script = this->CreateElement("script")->AsHTMLElement()->AsHTMLScriptElement();
++    script->set_async(true);
++    script->set_src("file:///adblock/adblockMain.js");
++    current_head->AppendChild(script);
++    LOG(ERROR) << "[YTAF] DispatchOnLoadEvent: appended file:///adblock/adblockMain.js";
++    YtafFileLog("[YTAF] DispatchOnLoadEvent: appended file:///adblock/adblockMain.js");
++  }
++
+   if (HasBrowsingContext()) {
+     // Update the current timeline sample time and then update computed styles
+     // before dispatching the onload event.  This guarantees that computed
+diff --git a/cobalt/dom/html_script_element.cc b/cobalt/dom/html_script_element.cc
+index d754b9643..bf6f1bd94 100644
+--- a/cobalt/dom/html_script_element.cc
++++ b/cobalt/dom/html_script_element.cc
+@@ -12,10 +12,12 @@
+ // See the License for the specific language governing permissions and
+ // limitations under the License.
+ 
++#include "starboard/file.h"
+ #include "cobalt/dom/html_script_element.h"
+ 
+ #include <deque>
+ #include <memory>
++#include <string>
+ #include <utility>
+ 
+ #include "base/bind.h"
+@@ -44,6 +46,25 @@ namespace {
+ 
+ bool PermitAnyURL(const GURL&, bool) { return true; }
+ 
++void YtafFileLog(const std::string& message) {
++#if defined(YTAF_COBALT_DEBUG)
++  bool created = false;
++  SbFileError error = kSbFileOk;
++  SbFile file = SbFileOpen("/tmp/ytaf-cobalt.log",
++                           kSbFileOpenAlways | kSbFileWrite, &created,
++                           &error);
++  if (!SbFileIsValid(file)) {
++    return;
++  }
++  SbFileSeek(file, kSbFileFromEnd, 0);
++  std::string line = message + "\n";
++  SbFileWrite(file, line.data(), static_cast<int>(line.size()));
++  SbFileClose(file);
++#else
++  (void)message;
++#endif
++}
++
+ loader::RequestMode GetRequestMode(
+     const base::Optional<std::string>& cross_origin_attribute) {
+   // https://html.spec.whatwg.org/#cors-settings-attribute
+@@ -612,7 +633,10 @@ void HTMLScriptElement::OnReadyToExecute() {
+ 
+ void HTMLScriptElement::ExecuteExternal() {
+   if (error_) {
+-    LOG(ERROR) << *error_;
++    LOG(ERROR) << "[YTAF] HTMLScriptElement::ExecuteExternal failed url="
++               << url_.spec() << " error=" << *error_;
++    YtafFileLog("[YTAF] HTMLScriptElement::ExecuteExternal failed url=" +
++                url_.spec() + " error=" + *error_);
+     // If the load resulted in an error (for example a DNS error, or an HTTP
+     // 404 error)
+     // Executing the script block must just consist of firing a simple event
+@@ -644,6 +668,11 @@ void HTMLScriptElement::Execute(const std::string& content,
+   // outerHTML attributes, they do not execute at all.
+   // https://www.w3.org/TR/2018/SPSD-html5-20180327/scripting-1.html#the-script-element.
+   if (!should_execute_) {
++    LOG(ERROR) << "[YTAF] HTMLScriptElement::Execute skipped should_execute=false file="
++               << script_location.file_path << ":" << script_location.line_number;
++    YtafFileLog("[YTAF] HTMLScriptElement::Execute skipped should_execute=false file=" +
++                script_location.file_path + ":" +
++                std::to_string(script_location.line_number));
+     return;
+   }
+ 
+@@ -654,6 +683,15 @@ void HTMLScriptElement::Execute(const std::string& content,
+   // Since error is already handled, it is guaranteed the load is successful.
+   DCHECK(!error_);
+ 
++  LOG(ERROR) << "[YTAF] HTMLScriptElement::Execute begin file="
++             << script_location.file_path << ":" << script_location.line_number
++             << " bytes=" << content.size() << " external=" << is_external;
++  YtafFileLog("[YTAF] HTMLScriptElement::Execute begin file=" +
++              script_location.file_path + ":" +
++              std::to_string(script_location.line_number) + " bytes=" +
++              std::to_string(content.size()) + " external=" +
++              std::to_string(is_external));
++
+   // The script is now being run. Track it in the global stats.
+   GlobalStats::GetInstance()->StartJavaScriptEvent();
+ 
+@@ -672,8 +710,14 @@ void HTMLScriptElement::Execute(const std::string& content,
+   bool mute_errors =
+       request_mode_ == loader::kNoCORSMode &&
+       fetched_last_url_origin_ != document_->location()->GetOriginAsObject();
++  bool succeeded = false;
+   html_element_context()->script_runner()->Execute(
+-      content, script_location, mute_errors, NULL /*out_succeeded*/);
++      content, script_location, mute_errors, &succeeded);
++  LOG(ERROR) << "[YTAF] HTMLScriptElement::Execute done file="
++             << script_location.file_path << " succeeded=" << succeeded;
++  YtafFileLog("[YTAF] HTMLScriptElement::Execute done file=" +
++              script_location.file_path + " succeeded=" +
++              std::to_string(succeeded));
+ 
+   // 5. 6. Not needed by Cobalt.
+ 
+diff --git a/cobalt/media/media_module.cc b/cobalt/media/media_module.cc
+index ab4544fed..618ce1d25 100644
+--- a/cobalt/media/media_module.cc
++++ b/cobalt/media/media_module.cc
+@@ -22,6 +22,7 @@
+ #include "base/bind.h"
+ #include "base/callback.h"
+ #include "base/logging.h"
++#include "base/strings/string_number_conversions.h"
+ #include "base/strings/string_split.h"
+ #include "base/synchronization/lock.h"
+ #include "base/synchronization/waitable_event.h"
+@@ -91,6 +92,92 @@ static std::string ExtractEncryptionScheme(const std::string& key_system) {
+   return "";
+ }
+ 
++static bool ExtractMimeTypeParameter(const std::string& mime_type,
++                                     const std::string& parameter_name,
++                                     std::string* value) {
++  const std::vector<std::string> components = base::SplitString(
++      mime_type, ";", base::TRIM_WHITESPACE, base::SPLIT_WANT_NONEMPTY);
++  if (components.size() < 2) {
++    return false;
++  }
++  for (auto iter = components.begin() + 1; iter != components.end(); ++iter) {
++    std::vector<std::string> name_and_value = base::SplitString(
++        *iter, "=", base::TRIM_WHITESPACE, base::SPLIT_WANT_NONEMPTY);
++    if (name_and_value.size() == 2 && name_and_value[0] == parameter_name) {
++      base::RemoveChars(name_and_value[1], "\"", value);
++      return true;
++    }
++  }
++  return false;
++}
++
++static bool ExtractMimeTypeIntParameter(const std::string& mime_type,
++                                        const std::string& parameter_name,
++                                        int* value) {
++  std::string string_value;
++  return ExtractMimeTypeParameter(mime_type, parameter_name, &string_value) &&
++         base::StringToInt(string_value, value);
++}
++
++static bool IsExplicitVp9SdrUhdQuery(const std::string& mime_type) {
++  if (mime_type.find("video/") != 0) {
++    return false;
++  }
++
++  // An empty key system does not imply a clear stream.  YouTube also probes
++  // encrypted VP9 variants by putting cryptoblockformat in the MIME string,
++  // before it asks for a DRM key system.  Never override those probes.
++  if (mime_type.find("cryptoblockformat=") != std::string::npos) {
++    return false;
++  }
++
++  const std::vector<std::string> codecs = ExtractCodecs(mime_type);
++  if (codecs.size() != 1 ||
++      (codecs[0] != "vp9" && codecs[0] != "vp09" &&
++       codecs[0].find("vp09.00.") != 0)) {
++    return false;
++  }
++
++  int width = 0;
++  int height = 0;
++  int frame_rate = 0;
++  int bitrate = 0;
++  if (!ExtractMimeTypeIntParameter(mime_type, "width", &width) ||
++      !ExtractMimeTypeIntParameter(mime_type, "height", &height) ||
++      !ExtractMimeTypeIntParameter(mime_type, "framerate", &frame_rate) ||
++      !ExtractMimeTypeIntParameter(mime_type, "bitrate", &bitrate)) {
++    return false;
++  }
++
++  const bool is_supported_resolution =
++      (width == 2560 && height == 1440) ||
++      (width == 3840 && height == 2160);
++  if (!is_supported_resolution || frame_rate <= 0 || frame_rate > 60 ||
++      bitrate <= 0 || bitrate > 60000000) {
++    return false;
++  }
++
++  std::string eotf;
++  return !ExtractMimeTypeParameter(mime_type, "eotf", &eotf) ||
++         eotf == "bt709";
++}
++
++static bool Has4kVideoOutput() {
++  system_window::SystemWindow* window =
++      system_window::SystemWindow::PrimaryWindow();
++  if (!window) {
++    LOG(WARNING) << "[YTAF] Cannot probe VP9 UHD output: no primary window";
++    return false;
++  }
++
++  const math::Size output_resolution = window->GetVideoOutputResolution();
++  LOG(WARNING) << "[YTAF] VP9 video output probe: "
++               << output_resolution.width() << "x"
++               << output_resolution.height();
++  return output_resolution.width() >= 3840 &&
++         output_resolution.height() >= 2160;
++}
++
+ class CanPlayTypeHandlerStarboard : public CanPlayTypeHandler {
+  public:
+   SbMediaSupportType CanPlayProgressive(
+@@ -177,8 +264,31 @@ class CanPlayTypeHandlerStarboard : public CanPlayTypeHandler {
+         return kSbMediaSupportTypeNotSupported;
+       }
+     }
++
++    // This starterless build has no CDM.  YouTube first probes encrypted
++    // variants with cryptoblockformat in the MIME string and an empty key
++    // system; passing that query to Starboard produces a false positive and
++    // makes YouTube select a stream that cannot subsequently be decrypted.
++    if (key_system.empty() &&
++        mime_type.find("cryptoblockformat=") != std::string::npos) {
++      LOG(INFO) << "[YTAF] Rejecting encrypted MIME probe without DRM: "
++                << mime_type;
++      return kSbMediaSupportTypeNotSupported;
++    }
++
+     SbMediaSupportType type =
+         SbMediaCanPlayMimeAndKeySystem(mime_type.c_str(), key_system.c_str());
++
++    // Override only explicit, sane VP9 profile 0 SDR 1440p/2160p capability
++    // probes.  In particular, preserve Starboard's answer for generic VP9,
++    // HDR/profile 2, DRM, and deliberate sentinel probes with impossible
++    // dimensions, frame rates, bitrates, or transfer functions.
++    if (type == kSbMediaSupportTypeNotSupported && key_system.empty() &&
++        IsExplicitVp9SdrUhdQuery(mime_type) && Has4kVideoOutput()) {
++      LOG(WARNING) << "[YTAF] Forcing explicit VP9 SDR UHD support: "
++                   << mime_type;
++      return kSbMediaSupportTypeProbably;
++    }
+     return type;
+   }
+ 
+diff --git a/cobalt/script/v8c/v8c_global_environment.cc b/cobalt/script/v8c/v8c_global_environment.cc
+index f7a868443..de1da67c8 100644
+--- a/cobalt/script/v8c/v8c_global_environment.cc
++++ b/cobalt/script/v8c/v8c_global_environment.cc
+@@ -12,6 +12,7 @@
+ // See the License for the specific language governing permissions and
+ // limitations under the License.
+ 
++#include "starboard/file.h"
+ #include "cobalt/script/v8c/v8c_global_environment.h"
+ 
+ #include <algorithm>
+@@ -46,6 +47,44 @@ std::string ToStringOrNull(v8::Isolate* isolate, v8::Local<v8::Value> value) {
+   return *v8::String::Utf8Value(isolate, value.As<v8::String>());
+ }
+ 
++void YtafFileLog(const std::string& message) {
++#if defined(YTAF_COBALT_DEBUG)
++  bool created = false;
++  SbFileError error = kSbFileOk;
++  SbFile file = SbFileOpen("/tmp/ytaf-cobalt.log",
++                           kSbFileOpenAlways | kSbFileWrite, &created,
++                           &error);
++  if (!SbFileIsValid(file)) {
++    return;
++  }
++  SbFileSeek(file, kSbFileFromEnd, 0);
++  std::string line = message + "\n";
++  SbFileWrite(file, line.data(), static_cast<int>(line.size()));
++  SbFileClose(file);
++#else
++  (void)message;
++#endif
++}
++
++void YtafLogCallback(const v8::FunctionCallbackInfo<v8::Value>& args) {
++  v8::Isolate* isolate = args.GetIsolate();
++  v8::Local<v8::Context> context = isolate->GetCurrentContext();
++  std::string message;
++  for (int i = 0; i < args.Length(); ++i) {
++    if (i > 0) {
++      message += " ";
++    }
++    v8::Local<v8::String> value_string;
++    if (args[i]->ToString(context).ToLocal(&value_string)) {
++      v8::String::Utf8Value value(isolate, value_string);
++      if (*value) {
++        message += *value;
++      }
++    }
++  }
++  YtafFileLog("[YTAF-JS-NATIVE] " + message);
++}
++
+ uint32_t CreateJavaScriptCacheKey(const std::string& javascript_engine_version,
+                                   uint32_t cached_data_version_tag,
+                                   const std::string& source,
+@@ -134,6 +173,13 @@ void V8cGlobalEnvironment::CreateGlobalObject() {
+   context_.Reset(isolate_, context);
+   v8::Context::Scope context_scope(context);
+ 
++  v8::Local<v8::String> ytaf_log_name =
++      v8::String::NewFromUtf8(isolate_, "ytafLog",
++                              v8::NewStringType::kNormal).ToLocalChecked();
++  v8::Local<v8::Function> ytaf_log_function =
++      v8::Function::New(context, YtafLogCallback).ToLocalChecked();
++  context->Global()->Set(context, ytaf_log_name, ytaf_log_function).Check();
++
+   EvaluateAutomatics();
+ }
+ 
+diff --git a/cobalt/script/v8c/v8c_script_debugger.cc b/cobalt/script/v8c/v8c_script_debugger.cc
+index ff06e6c89..cb55e62eb 100644
+--- a/cobalt/script/v8c/v8c_script_debugger.cc
++++ b/cobalt/script/v8c/v8c_script_debugger.cc
+@@ -12,6 +12,7 @@
+ // See the License for the specific language governing permissions and
+ // limitations under the License.
+ 
++#include "starboard/file.h"
+ #include "cobalt/script/v8c/v8c_script_debugger.h"
+ 
+ #include <memory>
+@@ -88,6 +89,34 @@ constexpr const char* kInspectorDomains[] = {
+ constexpr int kContextGroupId = 1;
+ constexpr char kContextName[] = "Cobalt";
+ 
++void YtafFileLog(const std::string& message) {
++#if defined(YTAF_COBALT_DEBUG)
++  bool created = false;
++  SbFileError error = kSbFileOk;
++  SbFile file = SbFileOpen("/tmp/ytaf-cobalt.log",
++                           kSbFileOpenAlways | kSbFileWrite, &created,
++                           &error);
++  if (!SbFileIsValid(file)) {
++    return;
++  }
++  SbFileSeek(file, kSbFileFromEnd, 0);
++  std::string line = message + "\n";
++  SbFileWrite(file, line.data(), static_cast<int>(line.size()));
++  SbFileClose(file);
++#else
++  (void)message;
++#endif
++}
++
++bool ShouldWriteConsoleMessageToYtafLog(v8::Isolate::MessageErrorLevel level,
++                                        const std::string& msg) {
++  if (level == v8::Isolate::kMessageError ||
++      level == v8::Isolate::kMessageWarning) {
++    return true;
++  }
++  return msg.find("ytaf") != std::string::npos ||
++         msg.find("YTAF") != std::string::npos;
++}
+ 
+ V8cTracingController* GetTracingController() {
+   return base::polymorphic_downcast<V8cTracingController*>(
+@@ -379,6 +408,10 @@ void V8cScriptDebugger::consoleAPIMessage(
+   }
+ 
+   std::string msg(FromStringView(message));
++  if (ShouldWriteConsoleMessageToYtafLog(level, msg)) {
++    YtafFileLog("[YTAF-JS]" + source + " " + msg);
++  }
++
+   switch (level) {
+     case v8::Isolate::kMessageLog:
+       LOG(INFO) << "[console.log()" << source << "] " << msg;
+diff --git a/cobalt/storage/savegame_starboard.cc b/cobalt/storage/savegame_starboard.cc
+index 77e805209..7d700cbf6 100644
+--- a/cobalt/storage/savegame_starboard.cc
++++ b/cobalt/storage/savegame_starboard.cc
+@@ -30,7 +30,7 @@ namespace {
+ 
+ // An arbitrary max size for the save game file so that, for example, a corrupt
+ // filesystem cannot cause us to allocate a fatally large memory buffer.
+-size_t kMaxSaveGameSizeBytes = 4 * 1024 * 1024;
++size_t kMaxSaveGameSizeBytes = 16 * 1024 * 1024;
+ 
+ bool WriteRecord(const std::unique_ptr<starboard::StorageRecord>& record,
+                  const Savegame::ByteVector& bytes);
+diff --git a/cobalt/storage/savegame_thread.cc b/cobalt/storage/savegame_thread.cc
+index 3c99aa5c4..fc9e80ccc 100644
+--- a/cobalt/storage/savegame_thread.cc
++++ b/cobalt/storage/savegame_thread.cc
+@@ -26,7 +26,7 @@
+ // An arbitrary max size for the save game file so that, eg, a
+ // corrupt filesystem cannot cause us to allocate a fatally large
+ // memory buffer.
+-static size_t kMaxSaveGameSizeBytes = 4 * 1024 * 1024;
++static size_t kMaxSaveGameSizeBytes = 16 * 1024 * 1024;
+ 
+ namespace cobalt {
+ namespace storage {
+@@ -65,8 +65,13 @@ std::unique_ptr<Savegame::ByteVector> SavegameThread::GetLoadedRawBytes() {
+ void SavegameThread::Flush(std::unique_ptr<Savegame::ByteVector> raw_bytes_ptr,
+                            base::OnceClosure on_flush_complete) {
+   TRACE_EVENT0("cobalt::storage", __FUNCTION__);
+-  DCHECK(raw_bytes_ptr->size() < kMaxSaveGameSizeBytes);
++  LOG(INFO) << "[YTAF storage] flush size=" << raw_bytes_ptr->size()
++            << " bytes, limit=" << kMaxSaveGameSizeBytes;
++  DCHECK(raw_bytes_ptr->size() <= kMaxSaveGameSizeBytes);
+   if (raw_bytes_ptr->size() > kMaxSaveGameSizeBytes) {
++    LOG(ERROR) << "[YTAF storage] flush skipped because storage is too large: "
++               << raw_bytes_ptr->size() << " bytes, limit="
++               << kMaxSaveGameSizeBytes;
+     // We must not save a file larger than kMaxSaveGameSizeBytes
+     // because we won't be able to reload it. Something must have
+     // gone wrong, and it's far better to leave any existing readable

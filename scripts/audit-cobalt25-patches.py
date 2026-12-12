@@ -1,67 +1,87 @@
 #!/usr/bin/env python3
-"""Check existing Cobalt 23 patches against a clean Cobalt 25 checkout.
-
-The target checkout is never modified. Patches are tested in installer order
-in a temporary Git index, so dependent patches see earlier successful changes.
-"""
+"""Stage and test the Cobalt 25 webOS port in a temporary Git index."""
 import argparse
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
+import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
+VERSION = "25.lts.60"
+REVISION = "da2dfd8b59d31d4540128dfcda67ce40404577eb"
+
+
+def inventory():
+    installer = (ROOT / "scripts/install-webos-starboard-platform.sh").read_text()
+    patches = dict(re.findall(r'(\w+_patch)="\$repo_root/(cobalt-platform/[^"]+\.patch)"', installer))
+    order = re.findall(r'git -C "\$cobalt_root" apply "\$(\w+_patch)"', installer)
+    if not order or set(order) != set(patches) or len(order) != len(patches):
+        sys.exit("Installer patch inventory changed. Inspect it before auditing.")
+    yield ROOT / f"cobalt-patches/cobalt-{VERSION}.patch"
+    yield ROOT / f"cobalt-platform/cobalt-{VERSION}-ytaf-preload.patch"
+    for key in order:
+        if key == "demuxer_stop_race_patch":
+            # 25.lts.60 checks stopped_ before looking up the stream.
+            continue
+        original = ROOT / patches[key]
+        ported = original.with_name(original.name.replace("23.lts.6", VERSION, 1))
+        yield ported if ported.is_file() else original
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("checkout", type=Path)
+    parser.add_argument("--install", action="store_true",
+                        help="Apply the checked changes to a fresh checkout")
     args = parser.parse_args()
     checkout = args.checkout.resolve()
+
     def git(*argv, **kwargs):
-        return subprocess.run(["git", "-C", str(checkout), *argv],
-                              text=True, capture_output=True, **kwargs)
-    top = git("rev-parse", "--show-toplevel")
-    if top.returncode or Path(top.stdout.strip()).resolve() != checkout:
+        return subprocess.check_output(["git", "-C", checkout, *argv], **kwargs)
+
+    if Path(git("rev-parse", "--show-toplevel").decode().strip()).resolve() != checkout:
         parser.error("Provide the root of a Cobalt Git checkout")
-    version = git("describe", "--tags", "--always").stdout.strip()
-    if not version.startswith("25.lts."):
-        parser.error("Expected a Cobalt 25 LTS checkout, got " + version)
-    installer = (ROOT / "scripts/install-webos-starboard-platform.sh").read_text()
-    patches = dict(re.findall(r'(\w+_patch)="\$repo_root/(cobalt-platform/[^"]+\.patch)"', installer))
-    order = re.findall(r'git -C "\$cobalt_root" apply "\$(\w+_patch)"', installer)
-    if not order or set(order) != set(patches):
-        parser.error("Installer patch inventory changed; inspect it before auditing")
-    counts = {"applies": 0, "reverse": 0, "needs review": 0}
+    if git("rev-parse", "HEAD").decode().strip() != REVISION:
+        parser.error(f"Expected Cobalt {VERSION} at {REVISION}")
+    print("Target:", VERSION, REVISION, flush=True)
     with tempfile.TemporaryDirectory(prefix="cobalt25-audit-") as tmp:
         env = dict(os.environ, GIT_INDEX_FILE=str(Path(tmp) / "index"))
-        def indexed(*argv):
-            return git(*argv, env=env)
-        result = indexed("read-tree", "HEAD")
-        if result.returncode:
-            parser.error(result.stderr)
-        print("Target:", version)
-        for key in order:
-            original = ROOT / patches[key]
-            ported = original.with_name(original.name.replace("23.lts.6", version, 1))
-            selected = ported if ported.is_file() else original
-            patch = str(selected)
-            result = indexed("apply", "--cached", patch)
-            if result.returncode == 0:
-                status = "applies"
-            elif indexed("apply", "--cached", "--reverse", "--check", patch).returncode == 0:
-                status = "reverse"
-            else:
-                status = "needs review"
-            counts[status] += 1
-            print(f"{status:12} {selected.relative_to(ROOT)}")
-            if status == "needs review":
-                print(result.stderr.strip())
-    print(counts)
-    print("Reverse applicability is not proof of an upstream fix.")
-    print("Failures may depend on earlier failed patches; inspect manually.")
-    print("Overlay files and generated font-path edits are not included.")
-    return int(counts["needs review"] > 0)
+        git("read-tree", "HEAD", env=env)
+        errors = []
+        for patch in inventory():
+            try:
+                git("apply", "--cached", patch, env=env)
+                print("applies", patch.relative_to(ROOT), flush=True)
+            except subprocess.CalledProcessError:
+                errors.append(patch.name)
+        if errors:
+            sys.exit("Review failed patches and their dependencies: " + ", ".join(errors))
+
+        # Exercise the generated edits and the version-specific overlay in
+        # isolation. Only install after every step has succeeded.
+        stage = Path(tmp) / "source"
+        stage.mkdir()
+        generated = ["starboard/linux/shared/system_get_path.cc",
+                     "cobalt/renderer/backend/egl/graphics_context.cc",
+                     "cobalt/renderer/pipeline.cc"]
+        git("checkout-index", f"--prefix={stage}/", "--", *generated, env=env)
+        for script in ("system-font-paths", "background-audio-renderer"):
+            subprocess.run([sys.executable, ROOT / f"scripts/patch-webos-{script}.py",
+                            stage], check=True)
+        shutil.copytree(ROOT / "cobalt-platform/webos", stage / "starboard/webos")
+        subprocess.run(["git", "apply", ROOT / f"cobalt-platform/cobalt-{VERSION}-overlay.patch"],
+                       cwd=stage, check=True)
+        git(f"--work-tree={stage}", "add", "-f", "--", *generated, "starboard/webos", env=env)
+        if args.install:
+            delta = git("diff", "--cached", "--binary", "--no-renames", "HEAD", env=env)
+            git("apply", "--check", "-", input=delta)
+            git("apply", "-", input=delta)
+            print("Installed Cobalt 25 webOS sources. Web assets must be built separately.")
+        print("Cobalt 25 source checks passed.")
+
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    main()

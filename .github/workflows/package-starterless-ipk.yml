@@ -146,6 +146,8 @@ jobs:
           echo "Build type: ${{ steps.cobalt.outputs.build_type }}"
 
       - name: Build current webapp
+        env:
+          YTAF_PACKAGE_VERSION: ${{ steps.version.outputs.version }}
         shell: bash
         run: |
           set -euo pipefail

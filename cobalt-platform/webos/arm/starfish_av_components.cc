@@ -21,9 +21,11 @@
 #include "starboard/shared/starboard/player/job_queue.h"
 #include "starboard/shared/starboard/player/filter/video_frame_internal.h"
 #include "starboard/webos/arm/application_sdl.h"
+#include "starboard/webos/arm/background_audio_visualizer.h"
 #include "starboard/webos/arm/shared_av_experiment.h"
 #include "starboard/webos/arm/starfish_audio_timing.h"
 #include "starboard/webos/arm/starfish_av_session_state.h"
+#include "starboard/webos/arm/starfish_optional_apis.h"
 #include "starboard/webos/arm/starfish_video_configuration.h"
 #include "starboard/webos/arm/starfish_rate_replay.h"
 #include "starboard/webos/arm/starfish_rate_transition.h"
@@ -268,6 +270,7 @@ struct NativeSession {
 
   using Replay = StarfishRateReplay<State::Packet>;
   Replay audio_history{1024, 1024 * 1024, false};
+  uint32_t visualizer_revision = 0;
   Replay video_history{2048, 16 * 1024 * 1024, true};
   std::deque<Replay::Entry> audio_replay, video_replay;
   bool replaying = false;
@@ -290,6 +293,9 @@ struct NativeSession {
   std::atomic<int> last_event{0};
   std::atomic<int64_t> last_event_value{0};
 
+  enum : unsigned { kMaxEosPauseAttempts = 3 };
+  static constexpr SbTime kEosPauseRetryIntervalUs = 250000;
+
   explicit NativeSession(uint64_t id) : generation(id) {}
   const uint64_t generation;
   std::atomic<bool> loaded{false}, unloaded{false}, failed{false}, ended{false};
@@ -300,6 +306,11 @@ struct NativeSession {
   StarfishSharedSessionPlan plan;
   bool window = false, audio_fed = false, video_fed = false;
   bool playing = false, was_loaded = false;
+  unsigned eos_pause_attempts = 0;
+  SbTime last_eos_pause_attempt = 0;
+  bool native_unload_attempted = false;
+  bool native_unloaded = false;
+  bool unload_accepted = false;
   double rate = 1, volume = -1;
   SbTime created = SbTimeGetMonotonicNow(), last_play_attempt = 0;
   SbTime last_progress = created, last_frame = -1;
@@ -365,6 +376,7 @@ class Owner : public player::JobQueue::JobOwner {
         // The video budget covers one held GOP during a seek retarget; normal
         // playback keeps the much smaller CanAccept() thresholds.
         state_({256, 1024 * 1024}, {kStarfishSeekHoldPackets, 32 * 1024 * 1024}) {
+    BackgroundAudioSource(true);
     api_thread_ = std::thread([this] { Run(); });
     Schedule([this] { PollWorker(); }, kPoll);
   }
@@ -373,6 +385,7 @@ class Owner : public player::JobQueue::JobOwner {
     { Guard guard(mutex_); stopping_ = true; }
     wake_.notify_one();
     api_thread_.join();
+    BackgroundAudioSource(false);
     bool release_window;
     {
       Guard guard(mutex_);
@@ -545,6 +558,7 @@ class Owner : public player::JobQueue::JobOwner {
     TraceRate("seek generation=%llu target_us=%lld requested_rate=%.6g",
               static_cast<unsigned long long>(state_.generation()),
               static_cast<long long>(target), rate_);
+    BackgroundAudioReset();
     target_ = current_ = target;
     applied_rate_ = 1;
     input_wait_started_ = SbTimeGetMonotonicNow();
@@ -567,6 +581,7 @@ class Owner : public player::JobQueue::JobOwner {
     Guard guard(mutex_);
     if (paused_ != paused) ++request_revision_;
     paused_ = paused;
+    if (paused) BackgroundAudioClock(current_, false);
     wake_.notify_one();
   }
   void Rate(double rate) {
@@ -581,6 +596,7 @@ class Owner : public player::JobQueue::JobOwner {
                   static_cast<long long>(current_), RateReplayEnabled());
       }
       rate_ = rate;
+      if (rate == 0) BackgroundAudioClock(current_, false);
     }
     wake_.notify_one();
   }
@@ -650,21 +666,30 @@ class Owner : public player::JobQueue::JobOwner {
   bool Close(std::unique_ptr<NativeSession>& session) {
     if (!session) return true;
     ApplicationSdl::Get()->SetVideoPaused(true);
-    session->api->notifyBackground();
-    const bool accepted = session->api->Unload();
-    const auto deadline = SbTimeGetMonotonicNow() + 3 * kSecond;
-    while (!session->unloaded.load() && SbTimeGetMonotonicNow() < deadline)
-      std::this_thread::sleep_for(std::chrono::milliseconds(5));
-    if (!session->unloaded.load()) {
-      // No owner pointer in the callback. One retained context, not one leak
-      // per seek. No more player components may start until Cobalt restarts.
-      lease.store(2);
-      window_prearmed_ = false;  // the quarantined session keeps the window
-      session.release();
-      Fail("Starfish Unload completion missing; native session quarantined until restart");
-      return false;
+    bool accepted = session->unload_accepted;
+    if (!session->native_unloaded) {
+      if (!session->native_unload_attempted && session->api) {
+        session->native_unload_attempted = true;
+        session->api->notifyBackground();
+        accepted = session->api->Unload();
+        session->unload_accepted = accepted;
+      }
+      const auto deadline = SbTimeGetMonotonicNow() + 3 * kSecond;
+      while (!session->unloaded.load() && SbTimeGetMonotonicNow() < deadline)
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+      if (!session->unloaded.load()) {
+        // No owner pointer in the callback. One retained context, not one leak
+        // per seek. No more player components may start until Cobalt restarts.
+        lease.store(2);
+        window_prearmed_ = false;  // the quarantined session keeps the window
+        session.release();
+        Fail("Starfish Unload completion missing; native session quarantined until restart");
+        return false;
+      }
+      session->native_unloaded = true;
+      session->loaded.store(false);
+      session->api.reset(); // callback context remains live during destruction
     }
-    session->api.reset(); // callback context remains live during destruction
     if (session->window) {
       // Replacing a session is a seek or a downward rate change. Handing the
       // exported window to the next session keeps the last frame on screen;
@@ -841,6 +866,7 @@ class Owner : public player::JobQueue::JobOwner {
           return nullptr;
         }
       }
+      BackgroundAudioReset();
       current_ = target;
       applied_rate_ = 1;
       playing_ = have_frame_ = false;
@@ -969,7 +995,28 @@ class Owner : public player::JobQueue::JobOwner {
     return session;
   }
 
+  void TapVisualizerAudio(const State::Packet& packet) {
+    BackgroundAudioPacket(audio_.is_opus,
+        audio_.is_opus ? audio_.opus.header[9] : audio_.aac.channels,
+        audio_.aac.asc.data(), audio_.aac.asc.size(),
+        packet.buffer->data(), packet.bytes, packet.pts_us);
+  }
+
   void Feed(NativeSession& session, Stream stream) {
+    if (session.native_unloaded || !session.api) return;
+    if (stream == Stream::kAudio) {
+      const uint32_t revision = BackgroundAudioRevision();
+      if (revision && session.visualizer_revision != revision) {
+        Guard guard(mutex_);
+        if (state_.generation() != session.generation) return;
+        session.visualizer_revision = revision;
+        // Prime with already accepted compressed audio near presentation time.
+        // This is a bounded copy, without changing replay or native feed state.
+        session.audio_history.VisitAudio(current_, 512, [this, revision](const State::Packet& packet) {
+          if (BackgroundAudioRevision() == revision) TapVisualizerAudio(packet);
+        });
+      }
+    }
     for (unsigned i = 0; i < 8 && Current(session.generation); ++i) {
       State::FeedTicket ticket{};
       auto& replay = stream == Stream::kAudio ? session.audio_replay : session.video_replay;
@@ -1042,6 +1089,13 @@ class Owner : public player::JobQueue::JobOwner {
             history.Accept(ticket.packet, stream == Stream::kVideo &&
                            ticket.packet.buffer->video_sample_info().is_key_frame, current_);
           }
+        }
+        if (result == State::FeedResult::kAccepted && stream == Stream::kAudio &&
+            BackgroundAudioActive() &&
+            BackgroundAudioRevision() == session.visualizer_revision) {
+          // Best-effort copy only after Starfish accepts the packet. Never
+          // decode on this thread, and never affect native Feed accounting.
+          TapVisualizerAudio(ticket.packet);
         }
         if (result == State::FeedResult::kError) FailLocked("shared Starfish Feed rejected");
         queued_packets = state_.queued_packets(stream);
@@ -1161,8 +1215,13 @@ class Owner : public player::JobQueue::JobOwner {
     bool audio_ok = false, video_ok = false;
     {
       Guard guard(mutex_);
-      if (state_.generation() != session.generation || state_.ended() ||
+      if (state_.generation() != session.generation ||
           rate_ != rate || paused != (paused_ || rate_ == 0)) return false;
+      if (state_.ended() || session.ended.load()) {
+        input.paused = true;
+        session.rate_transition.Decide(input);
+        return true;
+      }
       input.revision = request_revision_;
       position = current_;
       input.input_drained = audio_eos_ && video_eos_ && !session.replaying &&
@@ -1192,8 +1251,13 @@ class Owner : public player::JobQueue::JobOwner {
     if (loaded && !paused && rate > 0 && std::fabs(rate - session.rate) > 0.0001) {
       {
         Guard guard(mutex_);
-        if (state_.generation() != session.generation || state_.ended() ||
+        if (state_.generation() != session.generation ||
             rate_ != rate || paused != (paused_ || rate_ == 0)) return false;
+        if (state_.ended() || session.ended.load()) {
+          input.paused = true;
+          session.rate_transition.Decide(input);
+          return true;
+        }
       }
       const auto payload = FormatString("{\"playRate\":%.4f,\"audioOutput\":true}", rate);
       if (session.api->SetPlayRate(payload.c_str())) {
@@ -1223,6 +1287,7 @@ class Owner : public player::JobQueue::JobOwner {
       Guard guard(mutex_);
       if (state_.generation() != session.generation || request_revision_ != input.revision ||
           rate_ != rate || paused_ || stopping_) return false;
+      if (state_.ended() || session.ended.load()) return true;
       TraceEssential("rate-transition-unavailable generation=%llu requested=%.6g applied=%.6g audio_covered=%d video_covered=%d frames=%llu",
                      static_cast<unsigned long long>(session.generation), rate, session.rate,
                      audio_ok, video_ok,
@@ -1241,6 +1306,7 @@ class Owner : public player::JobQueue::JobOwner {
       Guard guard(mutex_);
       if (state_.generation() != session.generation || request_revision_ != input.revision ||
           rate_ != rate || paused_ || stopping_ || !error_.empty()) return false;
+      if (state_.ended() || session.ended.load()) return true;
       // Only a Normal reload needs owning snapshots; it starts a new pipeline.
       if (!session.audio_history.Snapshot(position, &audio) ||
           !session.video_history.Snapshot(position, &video)) return false;
@@ -1285,7 +1351,8 @@ class Owner : public player::JobQueue::JobOwner {
       ready_ = session.audio_fed && session.video_fed;
     }
     const auto now = SbTimeGetMonotonicNow();
-    const bool loaded = session.loaded.load();
+    const bool loaded =
+        !session.native_unloaded && session.api && session.loaded.load();
     if (loaded && !session.was_loaded)
       Trace("load-completed generation=%llu", static_cast<unsigned long long>(session.generation));
     if (loaded && hdr_expected && hdr_payload.empty() && !session.hdr_auto_logged) {
@@ -1294,10 +1361,14 @@ class Owner : public player::JobQueue::JobOwner {
             static_cast<unsigned long long>(session.generation));
     } else if (loaded && !hdr_payload.empty() &&
                hdr_payload != session.applied_hdr_payload) {
-      const bool accepted = session.api->setHdrInfo(hdr_payload.c_str());
+      const auto status =
+          TrySetStarfishHdrInfo(session.api.get(), hdr_payload.c_str());
       session.applied_hdr_payload = hdr_payload;
-      Trace("HDR metadata generation=%llu accepted=%d",
-            static_cast<unsigned long long>(session.generation), accepted);
+      if (status != StarfishSetHdrInfoStatus::kUnavailable) {
+        Trace("HDR metadata generation=%llu accepted=%d",
+              static_cast<unsigned long long>(session.generation),
+              status == StarfishSetHdrInfoStatus::kAccepted);
+      }
     }
     if (loaded && volume != session.volume) {
       const auto payload = FormatString("{\"volume\":%d}", int(std::lround(volume * 100)));
@@ -1308,7 +1379,8 @@ class Owner : public player::JobQueue::JobOwner {
     if (session.initial_play_pending && loaded && !paused && session.audio_fed &&
         session.video_fed && std::fabs(rate - session.rate) < 0.0001)
       session.initial_play_pending = false;
-    if (paused && session.playing) {
+    const bool ended = session.ended.load();
+    if (paused && !ended && session.playing) {
       if (!session.api->Pause()) { FailSession(session, "shared Pause rejected"); return; }
       session.playing = false;
       // Pause stops the decoder, but Play restores the previous trick speed
@@ -1317,7 +1389,7 @@ class Owner : public player::JobQueue::JobOwner {
       // instead of playing the old speed while the app reports the new one.
       Trace("paused generation=%llu", static_cast<unsigned long long>(session.generation));
       ApplicationSdl::Get()->SetVideoPaused(true);
-    } else if (!paused && !session.initial_play_pending &&
+    } else if (!paused && !ended && !session.initial_play_pending &&
                session.audio_fed && session.video_fed &&
                ((!session.playing && now - session.last_play_attempt >= 250000) ||
                 (loaded && !session.was_loaded))) {
@@ -1370,7 +1442,7 @@ class Owner : public player::JobQueue::JobOwner {
       session.next_rate_trace = now + kSecond;
     }
     // Devel-only drift diagnostics: one snapshot per 10 s of playback.
-    if (!paused && now >= session.next_position_trace) {
+    if (!paused && !ended && now >= session.next_position_trace) {
       const bool first = session.next_position_trace == 0;
       session.next_position_trace = now + 10 * kSecond;
       if (!first) RateSnapshot(session, "position");
@@ -1427,9 +1499,11 @@ class Owner : public player::JobQueue::JobOwner {
         }
         have_frame_ = true; frame_time_ = now;
       }
+      BackgroundAudioClock(current_, session.playing && !paused &&
+                           !state_.ended() && error_.empty());
       submit_eos = !session.replaying && state_.ReadyToSubmitEos();
     }
-    if (submit_eos) {
+    if (submit_eos && session.api) {
       const bool accepted = session.api->pushEOS();
       TraceEssential("push-eos generation=%llu accepted=%d",
             static_cast<unsigned long long>(session.generation), accepted);
@@ -1440,18 +1514,90 @@ class Owner : public player::JobQueue::JobOwner {
     }
     if (session.ended.load()) {
       bool newly_ended = false;
+      bool valid_eos = false;
       {
         Guard guard(mutex_);
-        if (state_.generation() == session.generation && !state_.ended()) {
+        if (state_.generation() != session.generation || stopping_) return;
+        if (!state_.ended()) {
           newly_ended = state_.NativeEnded(session.generation);
           if (!newly_ended)
             FailLocked("unexpected shared native EOS before input drain");
         }
+        valid_eos = state_.ended();
       }
       if (newly_ended)
         TraceEssential("native-eos generation=%llu",
               static_cast<unsigned long long>(session.generation));
-      ApplicationSdl::Get()->SetVideoPaused(true);
+      if (valid_eos && session.playing && !session.native_unloaded && session.api) {
+        // Starfish/uMediaServer keeps its fullscreen playback inhibit active
+        // until Pause() or Unload() leaves the native PLAYING state. Keep
+        // session.playing true across bounded retries; if Pause() is still
+        // rejected, unload the ended native pipeline as a safe fallback.
+        if (session.eos_pause_attempts == 0 ||
+            now - session.last_eos_pause_attempt >=
+                NativeSession::kEosPauseRetryIntervalUs) {
+          if (!Current(session.generation)) return;
+          ++session.eos_pause_attempts;
+          session.last_eos_pause_attempt = now;
+          if (session.api->Pause()) {
+            session.playing = false;
+            {
+              Guard guard(mutex_);
+              if (state_.generation() != session.generation || stopping_) return;
+              playing_ = false;
+            }
+            Trace("eos-paused generation=%llu accepted=1 attempt=%u",
+                  static_cast<unsigned long long>(session.generation),
+                  session.eos_pause_attempts);
+          } else if (session.eos_pause_attempts <
+                     NativeSession::kMaxEosPauseAttempts) {
+            Trace("eos-pause-retry generation=%llu attempt=%u/%u",
+                  static_cast<unsigned long long>(session.generation),
+                  session.eos_pause_attempts,
+                  unsigned(NativeSession::kMaxEosPauseAttempts));
+          } else {
+            if (!Current(session.generation)) return;
+            ApplicationSdl::Get()->SetVideoPaused(true);
+            session.native_unload_attempted = true;
+            session.api->notifyBackground();
+            const bool accepted = session.api->Unload();
+            session.unload_accepted = accepted;
+            const auto deadline = SbTimeGetMonotonicNow() + 3 * kSecond;
+            while (!session.unloaded.load() &&
+                   SbTimeGetMonotonicNow() < deadline)
+              std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            if (!session.unloaded.load()) {
+              Trace("eos-pause-fallback-unload-timeout generation=%llu attempts=%u accepted=%d",
+                    static_cast<unsigned long long>(session.generation),
+                    session.eos_pause_attempts, accepted);
+              FailSession(
+                  session,
+                  "Starfish Unload completion missing; native session quarantined until restart");
+              return;
+            }
+            session.native_unloaded = true;
+            session.loaded.store(false);
+            session.was_loaded = false;
+            session.playing = false;
+            session.api.reset();
+            {
+              Guard guard(mutex_);
+              if (state_.generation() != session.generation || stopping_) return;
+              playing_ = false;
+            }
+            Trace("eos-pause-fallback-unload generation=%llu attempts=%u accepted=%d",
+                  static_cast<unsigned long long>(session.generation),
+                  session.eos_pause_attempts, accepted);
+          }
+        }
+      }
+      {
+        Guard guard(mutex_);
+        if (state_.generation() != session.generation || stopping_) return;
+      }
+      if (!valid_eos || !session.playing) {
+        ApplicationSdl::Get()->SetVideoPaused(true);
+      }
     } else if (!paused && now - session.last_progress > 20 * kSecond) {
       RateSnapshot(session, "stall");
       FailSession(session, "shared A/V presentation stalled for 20 seconds");

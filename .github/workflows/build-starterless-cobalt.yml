@@ -6,7 +6,7 @@ on:
       cobalt_ref:
         description: Upstream youtube/cobalt branch or tag
         required: true
-        default: 23.lts.6
+        default: 25.lts.60
         type: string
       build_type:
         description: Cobalt build type
@@ -42,6 +42,7 @@ jobs:
       COBALT_SOURCE_DIR: ${{ github.workspace }}/workdir/cobalt-source
       SDL2_BUNDLE_DIR: ${{ github.workspace }}/workdir/deps/SDL2-2.30.12-webos-abi
       WEBOS_LINUX_SDK_VOLUME: ytaf-webos-linux-sdk
+      SB_API: ${{ inputs.cobalt_ref == '25.lts.60' && '14' || '13' }}
       COBALT_BUILD_TYPE: ${{ inputs.build_type }}
       NINJA_PARALLEL: ${{ inputs.build_parallel }}
       COBALT_BUILD_LOG: ${{ github.workspace }}/output/cobalt-${{ inputs.build_type }}.log
@@ -142,7 +143,16 @@ jobs:
             git -C "$COBALT_SOURCE_DIR" checkout --detach FETCH_HEAD
           fi
 
+      - name: Prepare Cobalt 25 Docker definitions
+        if: env.SB_API == '14'
+        run: |
+          # Preserve the official image's apt sources. The marketplace image
+          # removes deb.debian.org entries and enables its own mirrors.
+          sed -i -e 's/^FROM .*/FROM debian:11-slim/' -e '/^RUN sed .*sources.list/d' "$COBALT_SOURCE_DIR/docker/linux/base/Dockerfile"
+          perl -0pi -e 's/&& \. \/tmp\/install\.sh/&& bash \/tmp\/install.sh/g; s/nvm install --lts \$\{LTS_VERSION\}/nvm install 16/g; s/nvm alias default \$\{LTS_VERSION\}\/\*/nvm alias default 16\/*/g' "$COBALT_SOURCE_DIR/docker/linux/base/build/Dockerfile"
+
       - name: Prepare legacy Cobalt Docker definitions
+        if: env.SB_API == '13'
         shell: bash
         run: |
           set -euo pipefail
@@ -200,14 +210,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          build_dir="$COBALT_SOURCE_DIR/out/webos-arm-sbversion-13_${BUILD_TYPE}"
+          build_dir="$COBALT_SOURCE_DIR/out/webos-arm-sbversion-${SB_API}_${BUILD_TYPE}"
           test -x "$build_dir/cobalt"
           test -d "$build_dir/content"
-          archive="cobalt-${COBALT_SLUG}-sb13-${BUILD_TYPE}-${SHORT_SHA}.tar.xz"
+          archive="cobalt-${COBALT_SLUG}-sb${SB_API}-${BUILD_TYPE}-${SHORT_SHA}.tar.xz"
           archive_path="$GITHUB_WORKSPACE/output/$archive"
           tar -C "$build_dir" -cJf "$archive_path" cobalt content lib/libfdk-aac.so lib/fdk-aac-build.txt
           sha256sum "$archive_path" > "$archive_path.sha256"
-          printf '%s\n' "repository=$GITHUB_REPOSITORY" "source_ref=$GITHUB_REF_NAME" "source_sha=$SOURCE_SHA" "cobalt_ref=$COBALT_REF" "starboard_api=13" "build_type=$BUILD_TYPE" "archive=$archive" > "$GITHUB_WORKSPACE/output/cobalt-build.txt"
+          printf '%s\n' "repository=$GITHUB_REPOSITORY" "source_ref=$GITHUB_REF_NAME" "source_sha=$SOURCE_SHA" "cobalt_ref=$COBALT_REF" "starboard_api=${SB_API}" "build_type=$BUILD_TYPE" "archive=$archive" > "$GITHUB_WORKSPACE/output/cobalt-build.txt"
           echo "archive=$archive" >> "$GITHUB_OUTPUT"
 
       - name: Upload Cobalt runtime

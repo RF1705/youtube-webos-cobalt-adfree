@@ -1,36 +1,41 @@
-# Cobalt 25 LTS migration — v3.0.0
+# Cobalt 25 LTS migration for webOS
 
-Development branch: experimental/cobalt25. Keep main on Cobalt 23 until the new port is validated.
+Use `experimental/cobalt25` and upstream `25.lts.60` at
+`da2dfd8b59d31d4540128dfcda67ce40404577eb`. The first ARMv7 softfp
+experiment uses Starboard API 14 (the minimum on this tag), C++17 and
+the existing webOS SDK. Keep production on Cobalt 23 pending TV tests.
 
-## Phase 1: baseline and patch audit
-
-Use a clean upstream Cobalt 25 LTS checkout at a verified release tag. Record its exact commit and SDK version.
+## Source checks
 
 ```sh
-python3 scripts/audit-cobalt25-patches.py /path/to/cobalt25
+git clone --depth 1 --branch 25.lts.60 https://github.com/youtube/cobalt.git /tmp/cobalt25
+python3 scripts/audit-cobalt25-patches.py /tmp/cobalt25
+# Optional installation and host syntax checks on a disposable checkout
+python3 scripts/audit-cobalt25-patches.py /tmp/cobalt25 --install
+bash scripts/test-cobalt25-sources.sh /tmp/cobalt25
 ```
 
-The audit uses a temporary Git index and checks the existing 27 patches in installer order. A reverse-applicable patch is only a candidate for removal. A failed patch may depend on an earlier failure. Review the platform overlay and font-path script separately.
+The audit stages both YTAF patches, then the platform patches in installer
+order, generated font and renderer edits and the versioned webOS overlay.
+The Cobalt 23 demuxer stop patch is redundant on this revision.
+`SbPlayerPipeline::OnDemuxerStreamRead` checks `stopped_` before looking
+up the stream and guards both the stream and bridge before use.
 
-## Phase 2: minimal ARM build
+The default audit leaves the working tree and index untouched. The install
+option requires fresh sources and applies the staged changes in one Git operation.
+The host test checks selected C++ units on x86-64. It does not link Cobalt
+or compile the SDK-dependent SDL and Starfish implementations.
 
-- Verify Starboard API/ABI and platform registration.
-- Evaluate modular build and Clang targeting the existing webOS ARM sysroot; verify libc, C++ runtime, linker and dynamic dependencies.
-- Keep the existing SDK and minimum supported webOS version as compatibility targets.
-- Bring up SDL/EGL, input, lifecycle and direct startup before enabling media.
+## First ARM build
 
-## Phase 3: media and features
+In Actions choose **Build starterless Cobalt**, select **experimental/cobalt25**
+and explicitly enter **25.lts.60**, **devel** and **4** jobs. GitHub may show
+the default branch's Cobalt 23 input. The workflow prepares a fresh checkout,
+installs the patches, copies the generated web assets and attempts GN/Ninja.
+A successful run produces a runtime archive marked `sb14` and a build log.
 
-Port Starfish hardware video, audio, codec capability checks, seek/preroll, microphone and remote input. Re-evaluate upstream bug fixes individually. Preserve ad blocking, SponsorBlock and DeArrow behavior.
-
-## Phase 4: validation
-
-- Existing regression suites plus new Cobalt 25 tests.
-- Test on rooted and unrooted TVs; never force root or change ownership at runtime.
-- No splash screen; direct YouTube startup.
-- Test startup, memory, hardware playback, codec switching, repeated seeks, resume, network recovery and shutdown.
-- Use a separate test package before replacing the stable app.
-
-## Status
-
-Branch and patch audit utility created. No Cobalt 25 build, patch compatibility results or hardware validation yet. Existing Cobalt 23 installer and production workflows intentionally unchanged.
+Before releasing, verify SDK and runtime compatibility, direct startup, remote
+input, microphone, Starfish video, audio sync, codec changes, repeated seeks,
+background playback, resume, network recovery and shutdown. Test with a
+separate package ID on rooted and unrooted TVs. No ARM build or hardware
+validation has been confirmed yet.

@@ -50,6 +50,7 @@ rsync -ac "$overlay/" "$platform_target/"
 # Linux shared provides SbSystemGetPath for this port. Keep that implementation
 # and only replace its font paths with the paths used by stock LG Cobalt.
 python3 "$repo_root/scripts/patch-webos-system-font-paths.py" "$cobalt_root"
+python3 "$repo_root/scripts/patch-webos-background-audio-renderer.py" "$cobalt_root"
 
 if ! grep -q "'webos-arm': 'starboard/webos/arm'" "$platforms_file"; then
   git -C "$cobalt_root" apply --check "$registration_patch"
@@ -203,6 +204,20 @@ if ! grep -q 'webOS retries connection errors asynchronously' \
   git -C "$cobalt_root" apply "$platform_error_patch"
 fi
 
+storage_home_patch="$repo_root/cobalt-platform/cobalt-23.lts.6-webos-storage-home.patch"
+if ! grep -q 'webOS supplies a storage home' \
+  "$cobalt_root/starboard/linux/shared/BUILD.gn"; then
+  git -C "$cobalt_root" apply --check "$storage_home_patch"
+  git -C "$cobalt_root" apply "$storage_home_patch"
+fi
+
+system_identity_patch="$repo_root/cobalt-platform/cobalt-23.lts.6-webos-system-identity.patch"
+if ! grep -q 'webOS supplies TV device type' \
+  "$cobalt_root/starboard/linux/shared/BUILD.gn"; then
+  git -C "$cobalt_root" apply --check "$system_identity_patch"
+  git -C "$cobalt_root" apply "$system_identity_patch"
+fi
+
 webos4_av1_gate_patch="$repo_root/cobalt-platform/cobalt-23.lts.6-webos4-av1-gate.patch"
 if ! grep -q 'WebOsMajorVersion' "$cobalt_root/starboard/linux/shared/media_is_video_supported.cc"; then
   git -C "$cobalt_root" apply --check "$webos4_av1_gate_patch"
@@ -213,6 +228,12 @@ signal_thread_join_patch="$repo_root/cobalt-platform/cobalt-23.lts.6-webos-signa
 if ! grep -q '~SignalHandlerThread' "$cobalt_root/starboard/shared/signal/suspend_signals.cc"; then
   git -C "$cobalt_root" apply --check "$signal_thread_join_patch"
   git -C "$cobalt_root" apply "$signal_thread_join_patch"
+fi
+
+log_stderr_patch="$repo_root/cobalt-platform/cobalt-23.lts.6-webos-log-stderr.patch"
+if ! grep -q 'routes all Starboard log levels to stderr' "$cobalt_root/starboard/linux/shared/BUILD.gn"; then
+  git -C "$cobalt_root" apply --check "$log_stderr_patch"
+  git -C "$cobalt_root" apply "$log_stderr_patch"
 fi
 
 echo "Installed webos-arm Starboard platform into: $platform_target"

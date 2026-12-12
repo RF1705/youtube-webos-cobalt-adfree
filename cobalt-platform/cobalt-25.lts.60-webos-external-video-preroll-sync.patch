@@ -1,0 +1,34 @@
+diff --git a/starboard/shared/starboard/player/filter/filter_based_player_worker_handler.cc b/starboard/shared/starboard/player/filter/filter_based_player_worker_handler.cc
+index 16174d99a..617b4ad43 100644
+--- a/starboard/shared/starboard/player/filter/filter_based_player_worker_handler.cc
++++ b/starboard/shared/starboard/player/filter/filter_based_player_worker_handler.cc
+@@ -187,7 +187,10 @@ HandlerResult FilterBasedPlayerWorkerHandler::Init(
+                   kSbMediaTypeVideo),
+         std::bind(&FilterBasedPlayerWorkerHandler::OnEnded, this,
+                   kSbMediaTypeVideo));
+-    video_renderer_->SetPause(paused_);
++    // Hold an external video pipeline at its preroll target until the audio
++    // media-time provider is ready. Otherwise video can start its independent
++    // hardware clock well before PulseAudio starts.
++    video_renderer_->SetPause(true);
+     video_renderer_->SetPlaybackRate(playback_rate_);
+   }
+ 
+@@ -213,6 +216,7 @@ HandlerResult FilterBasedPlayerWorkerHandler::Seek(int64_t seek_to_time,
+ 
+   media_time_provider_->Pause();
+   if (video_renderer_) {
++    video_renderer_->SetPause(true);
+     video_renderer_->Seek(seek_to_time);
+   }
+   media_time_provider_->Seek(seek_to_time);
+@@ -469,6 +473,9 @@ void FilterBasedPlayerWorkerHandler::OnPrerolled(SbMediaType media_type) {
+     if (!paused_) {
+       media_time_provider_->Play();
+     }
++    if (video_renderer_) {
++      video_renderer_->SetPause(paused_);
++    }
+   }
+ }
+ 
