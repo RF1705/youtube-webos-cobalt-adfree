@@ -33,11 +33,12 @@ index ddf3fc8..606578c 100644
 -sb_api_version = 13
 +sb_api_version = 14
 diff --git a/starboard/webos/arm/platform_configuration/BUILD.gn b/starboard/webos/arm/platform_configuration/BUILD.gn
-index 279bbb8..9d28cbc 100644
 --- a/starboard/webos/arm/platform_configuration/BUILD.gn
 +++ b/starboard/webos/arm/platform_configuration/BUILD.gn
-@@ -35,7 +35,7 @@ config("compiler_flags") {
+@@ -35,7 +35,9 @@ config("compiler_flags") {
      "-Wno-unused-variable",
++    # Starboard 14 uses defined() through SB_IS and related macros.
++    "-Wno-expansion-to-defined",
    ]
    cflags_c = [ "-std=c11" ]
 -  cflags_cc = [ "-std=gnu++14" ]
