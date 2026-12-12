@@ -11,6 +11,12 @@ sb_api=13
 if [[ "$(git -C "$cobalt_root" describe --tags --exact-match 2>/dev/null || true)" == 25.lts.60 ]]; then
   sb_api=14
 fi
+# Collect several independent compiler failures during the Cobalt 25 port.
+# Keep the stable Cobalt 23 build fail-fast.
+ninja_keep_going=1
+if [[ "$sb_api" == 14 ]]; then
+  ninja_keep_going=20
+fi
 out_dir="out/webos-arm-sbversion-${sb_api}_${build_type}"
 build_log="${COBALT_BUILD_LOG:-$repo_root/output/starterless-cobalt-${build_type}.log}"
 
@@ -85,7 +91,7 @@ docker run --rm --platform linux/amd64 \
   -e WEBOS_SDK_ROOT=/sdk/arm-webos-linux-gnueabi_sdk-buildroot \
   -e SDL2_BUNDLE_DIR=/sdl \
   cobalt-build-evergreen:latest \
-  sh -c "git config --global --add safe.directory /code && gn --script-executable=python3 gen '$out_dir' --args='target_platform=\"webos-arm\" build_type=\"$build_type\" target_cpu=\"arm\" sb_api_version=$sb_api is_clang=false' && ninja -v -j '$parallel' -C '$out_dir' cobalt && \
+  sh -c "git config --global --add safe.directory /code && gn --script-executable=python3 gen '$out_dir' --args='target_platform=\"webos-arm\" build_type=\"$build_type\" target_cpu=\"arm\" sb_api_version=$sb_api is_clang=false' && ninja -v -k '$ninja_keep_going' -j '$parallel' -C '$out_dir' cobalt && \
     mkdir -p '$out_dir/lib' '$out_dir/content/licenses' && \
     cp out/fdk-aac-webos/bundle/libfdk-aac.so out/fdk-aac-webos/bundle/fdk-aac-build.txt '$out_dir/lib/' && \
     cp out/fdk-aac-webos/bundle/fdk-aac.txt '$out_dir/content/licenses/'" \
