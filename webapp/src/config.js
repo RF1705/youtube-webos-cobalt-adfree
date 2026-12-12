@@ -17,6 +17,7 @@ const defaultConfig = {
   enableReturnYouTubeDislike: true,
   enableShorts: true,
   qualityPreference: 'auto',
+  disableAv1: false,
   oledBlackTheme: false,
   hideEndscreenCards: false
 };

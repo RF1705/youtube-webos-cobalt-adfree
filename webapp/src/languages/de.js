@@ -48,6 +48,8 @@ export default {
     qualityPreference: 'Bevorzugte Qualität',
     qualityAuto: 'Automatisch',
     qualityMax: 'Höchste verfügbare',
+    disableAv1: 'AV1 deaktivieren (VP9 bevorzugen)',
+    disableAv1Hint: 'Zum Anwenden App neu starten. 8K erfordert AV1.',
     sponsor: 'Sponsor-Segmente überspringen',
     intro: 'Intro überspringen',
     outro: 'Outro überspringen',

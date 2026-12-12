@@ -33,6 +33,7 @@ See the [release notes](https://github.com/RF1705/youtube-webos-cobalt-adfree/re
 - Automatic account selection on startup, app return and cast/shared links
 - Smooth playback speed switching, including pause/resume and seeking
 - Optional playback quality preference (Auto, highest available, or a 2160p/1440p/1080p cap)
+- Optional **Disable AV1 (prefer VP9)** toggle in Playback settings for preferring VP9 bitrate/detail or troubleshooting AV1 playback (8K streams require AV1; restart the app after toggling)
 - Optional Shorts visibility and hiding of video end-screen cards
 - Optional pure-black OLED menus
 - Native screen-off background audio (device-dependent)
