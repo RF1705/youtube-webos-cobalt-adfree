@@ -881,3 +881,181 @@ diff --git a/cobalt/network/disk_cache/cobalt_backend_impl.cc b/cobalt/network/d
    int64_t total_size = 0;
    for (int i = 0; i < kTypeCount; i++) {
      ResourceType resource_type = (ResourceType)i;
+diff --git a/net/cert/pki/path_builder.cc b/net/cert/pki/path_builder.cc
+--- a/net/cert/pki/path_builder.cc
++++ b/net/cert/pki/path_builder.cc
+@@ -151,6 +151,7 @@
+           return kDistrustedAndKeyIdMismatch;
+       }
+   }
++  __builtin_trap();
+ }
+ 
+ // CertIssuersIter iterates through the intermediates from |cert_issuer_sources|
+diff --git a/net/base/network_anonymization_key.cc b/net/base/network_anonymization_key.cc
+--- a/net/base/network_anonymization_key.cc
++++ b/net/base/network_anonymization_key.cc
+@@ -64,6 +64,7 @@
+           network_isolation_key.GetIsCrossSite().value(),
+           network_isolation_key.GetNonce());
+   }
++  __builtin_trap();
+ }
+ 
+ NetworkAnonymizationKey::NetworkAnonymizationKey()
+diff --git a/net/nqe/network_quality_estimator.cc b/net/nqe/network_quality_estimator.cc
+--- a/net/nqe/network_quality_estimator.cc
++++ b/net/nqe/network_quality_estimator.cc
+@@ -921,6 +921,7 @@
+       NOTREACHED();
+       return base::TimeDelta();
+   }
++  __builtin_trap();
+ }
+ 
+ int32_t NetworkQualityEstimator::GetDownlinkThroughputKbpsEstimateInternal(
+diff --git a/net/quic/crypto/proof_verifier_chromium.cc b/net/quic/crypto/proof_verifier_chromium.cc
+--- a/net/quic/crypto/proof_verifier_chromium.cc
++++ b/net/quic/crypto/proof_verifier_chromium.cc
+@@ -551,6 +551,7 @@
+     case TransportSecurityState::CT_NOT_REQUIRED:
+       return OK;
+   }
++  return ERR_CERTIFICATE_TRANSPARENCY_REQUIRED;
+ }
+ 
+ ProofVerifierChromium::ProofVerifierChromium(
+diff --git a/net/quic/web_transport_client.cc b/net/quic/web_transport_client.cc
+--- a/net/quic/web_transport_client.cc
++++ b/net/quic/web_transport_client.cc
+@@ -53,6 +53,7 @@
+     case WebTransportState::NUM_STATES:
+       return "UNKNOWN";
+   }
++  return "UNKNOWN";
+ }
+ 
+ WebTransportCloseInfo::WebTransportCloseInfo() = default;
+diff --git a/net/socket/transport_connect_job.cc b/net/socket/transport_connect_job.cc
+--- a/net/socket/transport_connect_job.cc
++++ b/net/socket/transport_connect_job.cc
+@@ -167,6 +167,7 @@
+     case STATE_NONE:
+       return LOAD_STATE_IDLE;
+   }
++  __builtin_trap();
+ }
+ 
+ bool TransportConnectJob::HasEstablishedConnection() const {
+diff --git a/net/dns/dns_query.cc b/net/dns/dns_query.cc
+--- a/net/dns/dns_query.cc
++++ b/net/dns/dns_query.cc
+@@ -57,6 +57,7 @@
+       DCHECK_EQ((unpadded_size + padding_size) % 128, 0u);
+       return padding_size;
+   }
++  __builtin_trap();
+ }
+ 
+ std::unique_ptr<OptRecordRdata> AddPaddingIfNecessary(
+diff --git a/net/dns/dns_util.cc b/net/dns/dns_util.cc
+--- a/net/dns/dns_util.cc
++++ b/net/dns/dns_util.cc
+@@ -137,6 +137,7 @@
+     case DnsQueryType::HTTPS:
+       return dns_protocol::kTypeHttps;
+   }
++  __builtin_trap();
+ }
+ 
+ DnsQueryType AddressFamilyToDnsQueryType(AddressFamily address_family) {
+@@ -207,6 +208,7 @@
+     case SecureDnsMode::kSecure:
+       return "Secure";
+   }
++  __builtin_trap();
+ }
+ 
+ }  // namespace net
+diff --git a/net/dns/host_resolver_internal_result.cc b/net/dns/host_resolver_internal_result.cc
+--- a/net/dns/host_resolver_internal_result.cc
++++ b/net/dns/host_resolver_internal_result.cc
+@@ -123,6 +123,7 @@
+     case HostResolverInternalResult::Type::kAlias:
+       return base::Value("alias");
+   }
++  __builtin_trap();
+ }
+ 
+ absl::optional<HostResolverInternalResult::Type> TypeFromValue(
+@@ -153,6 +154,7 @@
+     case HostResolverInternalResult::Source::kUnknown:
+       return base::Value("unknown");
+   }
++  __builtin_trap();
+ }
+ 
+ absl::optional<HostResolverInternalResult::Source> SourceFromValue(
+@@ -198,6 +200,7 @@
+     case Type::kAlias:
+       return HostResolverInternalAliasResult::FromValue(value);
+   }
++  return nullptr;
+ }
+ 
+ const HostResolverInternalDataResult& HostResolverInternalResult::AsData()
+diff --git a/net/dns/host_resolver_system_task.cc b/net/dns/host_resolver_system_task.cc
+--- a/net/dns/host_resolver_system_task.cc
++++ b/net/dns/host_resolver_system_task.cc
+@@ -371,6 +371,7 @@
+     case ADDRESS_FAMILY_UNSPECIFIED:
+       return AF_UNSPEC;
+   }
++  __builtin_trap();
+ }
+ 
+ }  // namespace
+diff --git a/net/dns/dns_response_result_extractor.cc b/net/dns/dns_response_result_extractor.cc
+--- a/net/dns/dns_response_result_extractor.cc
++++ b/net/dns/dns_response_result_extractor.cc
+@@ -610,6 +610,7 @@
+       return ExtractHttpsResults(*response_, original_domain_name, request_port,
+                                  out_results);
+   }
++  __builtin_trap();
+ }
+ 
+ // static
+diff --git a/net/dns/host_resolver_mdns_listener_impl.cc b/net/dns/host_resolver_mdns_listener_impl.cc
+--- a/net/dns/host_resolver_mdns_listener_impl.cc
++++ b/net/dns/host_resolver_mdns_listener_impl.cc
+@@ -25,6 +25,7 @@
+     case net::MDnsListener::RECORD_REMOVED:
+       return MdnsListenerUpdateType::kRemoved;
+   }
++  __builtin_trap();
+ }
+ 
+ }  // namespace
+diff --git a/net/dns/host_resolver_mdns_task.cc b/net/dns/host_resolver_mdns_task.cc
+--- a/net/dns/host_resolver_mdns_task.cc
++++ b/net/dns/host_resolver_mdns_task.cc
+@@ -228,6 +228,7 @@
+       return ParseHostnameResult(parsed->rdata<SrvRecordRdata>()->target(),
+                                  parsed->rdata<SrvRecordRdata>()->port());
+   }
++  __builtin_trap();
+ }
+ 
+ void HostResolverMdnsTask::CheckCompletion(bool post_needed) {
+diff --git a/net/dns/mapped_host_resolver.cc b/net/dns/mapped_host_resolver.cc
+--- a/net/dns/mapped_host_resolver.cc
++++ b/net/dns/mapped_host_resolver.cc
+@@ -57,6 +57,7 @@
+           std::move(host), std::move(network_anonymization_key),
+           std::move(source_net_log), std::move(optional_parameters));
+   }
++  return CreateFailingRequest(ERR_NAME_NOT_RESOLVED);
+ }
+ 
+ std::unique_ptr<HostResolver::ResolveHostRequest>
