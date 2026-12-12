@@ -18,6 +18,11 @@ class AppInfoTest(unittest.TestCase):
     def test_keeps_original_application_id(self):
         self.assertEqual(self.appinfo["id"], "youtube.leanback.v4")
 
+    def test_disables_check_update_on_launch(self):
+        # webOS 4 defaults omitted checkUpdateOnLaunch to true and prompts to
+        # overwrite the modded app with the LG Store version on launch.
+        self.assertIs(self.appinfo.get("checkUpdateOnLaunch"), False)
+
 
 if __name__ == "__main__":
     unittest.main()
