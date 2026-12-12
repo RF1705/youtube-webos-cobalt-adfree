@@ -103,9 +103,8 @@ void TestRealLg55Nano80SpaWebOs65Fixture() {
   AssertPropertyEquals(id, kSbSystemPropertyChipsetModelNumber, "LM21A_ATSC");
   AssertPropertyEquals(id, kSbSystemPropertyFirmwareVersion, "03.51.17");
 
-  // Unknown commercial launch year must return false instead of inventing a year.
-  assert(id.model_year.empty());
-  AssertPropertyFailsUntouched(id, kSbSystemPropertyModelYear);
+  // Model year is resolved from hardware_id ("HE_DTV_W21A_AFADATAA" -> "2021").
+  AssertPropertyEquals(id, kSbSystemPropertyModelYear, "2021");
   AssertPropertyFailsUntouched(id, kSbSystemPropertyCertificationScope);
   AssertPropertyFailsUntouched(id, kSbSystemPropertySpeechApiKey);
   AssertPropertyFailsUntouched(id, kSbSystemPropertyUserAgentAuxField);
@@ -120,9 +119,8 @@ void TestRealLg55Nano80SpaWebOs65Fixture() {
   }
 }
 
-void TestWebOsGenerationsAndNoInventedModelYears() {
+void TestWebOsGenerationsAndModelYears() {
   // 1. webOS 4.x (2019 OLED55B9PLA on webOS 4.10.2 / 5.5 UI, goldilocks2):
-  // Must NOT map webOS 4.x to "2018" or invent any model year.
   {
     const std::string device_json = R"({
       "board_type": "M16PP_DVB",
@@ -141,8 +139,7 @@ void TestWebOsGenerationsAndNoInventedModelYears() {
     AssertPropertyEquals(id, kSbSystemPropertyModelName, "OLED55B9PLA");
     AssertPropertyEquals(id, kSbSystemPropertyChipsetModelNumber, "M16PP_DVB");
     AssertPropertyEquals(id, kSbSystemPropertyFirmwareVersion, "05.50.00");
-    assert(id.model_year.empty());
-    AssertPropertyFailsUntouched(id, kSbSystemPropertyModelYear);
+    AssertPropertyEquals(id, kSbSystemPropertyModelYear, "2019");
   }
 
   // 2. webOS 5.x (OLED55BX9LB, jhericurl):
@@ -163,8 +160,7 @@ void TestWebOsGenerationsAndNoInventedModelYears() {
     AssertPropertyEquals(id, kSbSystemPropertyModelName, "OLED55BX9LB");
     AssertPropertyEquals(id, kSbSystemPropertyChipsetModelNumber, "O20N_DVB");
     AssertPropertyEquals(id, kSbSystemPropertyFirmwareVersion, "04.64.00");
-    assert(id.model_year.empty());
-    AssertPropertyFailsUntouched(id, kSbSystemPropertyModelYear);
+    AssertPropertyEquals(id, kSbSystemPropertyModelYear, "2020");
   }
 
   // 3. webOS 22->23 Re:New upgrade (OLED55C24LA running webOS 8.3.0) and
@@ -185,8 +181,8 @@ void TestWebOsGenerationsAndNoInventedModelYears() {
     AssertPropertyEquals(c2, kSbSystemPropertyModelName, "OLED55C24LA");
     AssertPropertyEquals(c2, kSbSystemPropertyChipsetModelNumber, "O22_DVB");
     AssertPropertyEquals(c2, kSbSystemPropertyFirmwareVersion, "13.30.85");
-    assert(c2.model_year.empty());
-    AssertPropertyFailsUntouched(c2, kSbSystemPropertyModelYear);
+    // hardware_id ("_W22O") takes precedence over Re:New webos_release ("8.3.0").
+    AssertPropertyEquals(c2, kSbSystemPropertyModelYear, "2022");
 
     // Projector / newer TV fixture where board_type and manufacturing_version
     // are omitted: falls back to shared hardware_id and webos_release.
@@ -206,8 +202,98 @@ void TestWebOsGenerationsAndNoInventedModelYears() {
     AssertPropertyEquals(qned, kSbSystemPropertyChipsetModelNumber,
                          "HE_DTV_W25M_AFABATAA");
     AssertPropertyEquals(qned, kSbSystemPropertyFirmwareVersion, "10.3.1");
-    assert(qned.model_year.empty());
-    AssertPropertyFailsUntouched(qned, kSbSystemPropertyModelYear);
+    AssertPropertyEquals(qned, kSbSystemPropertyModelYear, "2025");
+  }
+}
+
+void TestModelYearResolutionAndFallbacks() {
+  // Primary: hardware_id _W<YY> parsing across generations and Re:New upgrades.
+  {
+    const WebOsSystemIdentity w21 = ParseWebOsSystemIdentity(
+        R"({"hardware_id": "HE_DTV_W21A_AFADATAA"})",
+        R"({"webos_release": "6.5.0"})");
+    AssertPropertyEquals(w21, kSbSystemPropertyModelYear, "2021");
+
+    const WebOsSystemIdentity w18 = ParseWebOsSystemIdentity(
+        R"({"hardware_id": "HE_DTV_W18L_AFADABAA"})",
+        R"({"webos_release": "4.1.0"})");
+    AssertPropertyEquals(w18, kSbSystemPropertyModelYear, "2018");
+
+    // 2024 TV upgraded to webOS 25 (10.3.1) via Re:New keeps 2024 from hardware_id.
+    const WebOsSystemIdentity w24_renew = ParseWebOsSystemIdentity(
+        R"({"hardware_id": "HE_DTV_W24H_AFABATAA"})",
+        R"({"webos_release": "10.3.1"})");
+    AssertPropertyEquals(w24_renew, kSbSystemPropertyModelYear, "2024");
+
+    // End-of-string and underscore-delimited _W<YY> tokens and bounds (14..39).
+    AssertPropertyEquals(
+        ParseWebOsSystemIdentity(R"({"hardware_id": "HE_DTV_W24"})", "{}"),
+        kSbSystemPropertyModelYear, "2024");
+    AssertPropertyEquals(
+        ParseWebOsSystemIdentity(R"({"hardware_id": "HE_DTV_W24_AFABATAA"})",
+                                 "{}"),
+        kSbSystemPropertyModelYear, "2024");
+    AssertPropertyEquals(
+        ParseWebOsSystemIdentity(R"({"hardware_id": "HE_DTV_W14A_TEST"})",
+                                 "{}"),
+        kSbSystemPropertyModelYear, "2014");
+    AssertPropertyEquals(
+        ParseWebOsSystemIdentity(R"({"hardware_id": "HE_DTV_W39Z_TEST"})",
+                                 "{}"),
+        kSbSystemPropertyModelYear, "2039");
+    AssertPropertyEquals(
+        ParseWebOsSystemIdentity(R"({"hardware_id": "FOO_WXX_W23P_BAR"})",
+                                 "{}"),
+        kSbSystemPropertyModelYear, "2023");
+
+    // Out-of-range or invalid-suffix _W tokens must not match and must fall
+    // back to webos_release.
+    AssertPropertyEquals(
+        ParseWebOsSystemIdentity(R"({"hardware_id": "HE_DTV_W13A_TEST"})",
+                                 R"({"webos_release": "6.5.0"})"),
+        kSbSystemPropertyModelYear, "2021");
+    AssertPropertyEquals(
+        ParseWebOsSystemIdentity(R"({"hardware_id": "HE_DTV_W40A_TEST"})",
+                                 R"({"webos_release": "6.5.0"})"),
+        kSbSystemPropertyModelYear, "2021");
+    AssertPropertyEquals(
+        ParseWebOsSystemIdentity(R"({"hardware_id": "HE_DTV_W21-BAD"})",
+                                 R"({"webos_release": "8.3.0"})"),
+        kSbSystemPropertyModelYear, "2023");
+  }
+
+  // Secondary: webos_release fallback when hardware_id is missing/unrecognized.
+  struct ReleaseCase {
+    const char* release;
+    const char* expected_year;
+  };
+  const ReleaseCase kReleaseCases[] = {
+      {"3.0", "2016"},    {"3.4", "2016"},    {"3.5", "2017"},
+      {"4.1", "2018"},    {"4.4", "2018"},    {"4.5", "2019"},
+      {"4.10.2", "2019"}, {"5.5.0", "2020"},  {"6.5.0", "2021"},
+      {"7.3.1", "2022"},  {"8.3.0", "2023"},  {"9.2.0", "2024"},
+      {"10.3.1", "2025"}, {"11.0.0", "2026"}, {"25.0.0", "2040"},
+  };
+  for (const ReleaseCase& tc : kReleaseCases) {
+    const std::string os_json =
+        std::string(R"({"webos_release": ")") + tc.release + R"("})";
+    const WebOsSystemIdentity missing_hw =
+        ParseWebOsSystemIdentity("{}", os_json);
+    AssertPropertyEquals(missing_hw, kSbSystemPropertyModelYear,
+                         tc.expected_year);
+
+    const WebOsSystemIdentity unrecognized_hw = ParseWebOsSystemIdentity(
+        R"({"hardware_id": "UNRECOGNIZED_HW_TOKEN"})", os_json);
+    AssertPropertyEquals(unrecognized_hw, kSbSystemPropertyModelYear,
+                         tc.expected_year);
+  }
+
+  // Final fallback ("2022") when webos_release is out-of-range or malformed.
+  for (const char* bad_release : {"2.0.0", "26.0.0", "6.5abc", "invalid"}) {
+    const std::string os_json =
+        std::string(R"({"webos_release": ")") + bad_release + R"("})";
+    AssertPropertyEquals(ParseWebOsSystemIdentity("{}", os_json),
+                         kSbSystemPropertyModelYear, "2022");
   }
 }
 
@@ -273,7 +359,7 @@ void TestEmptyMissingMalformedAndStarboardEntrypoints() {
   AssertPropertyEquals(empty_id, kSbSystemPropertyModelName, "webOS_TV");
   AssertPropertyFailsUntouched(empty_id, kSbSystemPropertyChipsetModelNumber);
   AssertPropertyFailsUntouched(empty_id, kSbSystemPropertyFirmwareVersion);
-  AssertPropertyFailsUntouched(empty_id, kSbSystemPropertyModelYear);
+  AssertPropertyEquals(empty_id, kSbSystemPropertyModelYear, "2022");
 
   const WebOsSystemIdentity missing_id = LoadWebOsSystemIdentityFromPaths(
       "/nonexistent/webos/device_info.json", "/nonexistent/webos/os_info.json");
@@ -281,7 +367,7 @@ void TestEmptyMissingMalformedAndStarboardEntrypoints() {
   assert(missing_id.model_name == "webOS_TV");
   assert(missing_id.chipset_model_number.empty());
   assert(missing_id.firmware_version.empty());
-  assert(missing_id.model_year.empty());
+  assert(missing_id.model_year == "2022");
 
   // Malformed JSON, non-object roots, embedded raw NUL, and non-string values.
   std::string out;
@@ -300,9 +386,10 @@ void TestEmptyMissingMalformedAndStarboardEntrypoints() {
   assert(truncated.platform_name == "webOS.TV");
   assert(truncated.chipset_model_number.empty());
   assert(truncated.firmware_version.empty());
-  assert(truncated.model_year.empty());
+  assert(truncated.model_year == "2022");
 
-  // Exercise SbSystemGetProperty entrypoint directly (null/zero/bogus IDs).
+  // Exercise SbSystemGetProperty entrypoint directly (null/zero/bogus IDs and
+  // model_year buffer bounds).
   char buf[128];
   assert(!SbSystemGetProperty(kSbSystemPropertyBrandName, nullptr, 128));
   assert(!SbSystemGetProperty(kSbSystemPropertyBrandName, buf, 0));
@@ -311,10 +398,22 @@ void TestEmptyMissingMalformedAndStarboardEntrypoints() {
   assert(!SbSystemGetProperty(static_cast<SbSystemPropertyId>(15), buf,
                               static_cast<int>(sizeof(buf))));
   assert(buf[0] == '\xCD');
+
+  assert(!SbSystemGetProperty(kSbSystemPropertyModelYear, nullptr, 128));
+  assert(!SbSystemGetProperty(kSbSystemPropertyModelYear, buf, 0));
+  assert(!SbSystemGetProperty(kSbSystemPropertyModelYear, buf, -1));
   std::memset(buf, 0xCD, sizeof(buf));
-  assert(!SbSystemGetProperty(kSbSystemPropertyModelYear, buf,
-                              static_cast<int>(sizeof(buf))));
-  assert(buf[0] == '\xCD');
+  assert(!SbSystemGetProperty(kSbSystemPropertyModelYear, buf, 4));
+  for (char ch : buf) {
+    assert(ch == '\xCD');
+  }
+  assert(SbSystemGetProperty(kSbSystemPropertyModelYear, buf, 5));
+  assert(std::string(buf) == "2022");
+  std::memset(buf, 0xCD, sizeof(buf));
+  assert(SbSystemGetProperty(kSbSystemPropertyModelYear, buf,
+                             static_cast<int>(sizeof(buf))));
+  assert(std::string(buf) == "2022");
+
   assert(SbSystemGetProperty(kSbSystemPropertyBrandName, buf,
                              static_cast<int>(sizeof(buf))));
   assert(std::string(buf) == "LG");
@@ -351,14 +450,15 @@ void TestFileLoadingFromDisk() {
   assert(loaded.model_name == "55NANO80SPA");
   assert(loaded.chipset_model_number == "LM21A_ATSC");
   assert(loaded.firmware_version == "03.51.17");
-  assert(loaded.model_year.empty());
+  assert(loaded.model_year == "2021");
 }
 
 }  // namespace
 
 int main() {
   TestRealLg55Nano80SpaWebOs65Fixture();
-  TestWebOsGenerationsAndNoInventedModelYears();
+  TestWebOsGenerationsAndModelYears();
+  TestModelYearResolutionAndFallbacks();
   TestDeviceNameNeverExposedAsModelFallback();
   TestUnicodeEscapesViaJsonC();
   TestEmptyMissingMalformedAndStarboardEntrypoints();
