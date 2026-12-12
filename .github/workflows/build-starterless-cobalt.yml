@@ -48,7 +48,7 @@ jobs:
 
     steps:
       - name: Check out requested ref
-        uses: actions/checkout@v5
+        uses: actions/checkout@v6
         with:
           ref: ${{ github.ref }}
           fetch-depth: 1
@@ -211,8 +211,9 @@ jobs:
           echo "archive=$archive" >> "$GITHUB_OUTPUT"
 
       - name: Upload Cobalt runtime
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
+          compression-level: 0
           name: cobalt-${{ steps.meta.outputs.cobalt_slug }}-${{ steps.meta.outputs.short_sha }}
           path: |
             output/${{ steps.archive.outputs.archive }}
@@ -223,7 +224,7 @@ jobs:
 
       - name: Upload Cobalt build log
         if: ${{ always() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: cobalt-build-log-${{ steps.meta.outputs.short_sha }}
           path: output/cobalt-${{ inputs.build_type }}.log

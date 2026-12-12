@@ -2,6 +2,6 @@
   "name": "app",
   "private": true,
   "devDependencies": {
-    "@webos-tools/cli": "^3.2.5"
+    "@webos-tools/cli": "^3.2.6"
   }
 }

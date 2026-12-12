@@ -73,7 +73,7 @@ export function installPlaybackSpeedCapabilities(win) {
   function isTypeSupported(mime) {
     const nativeResult = original.apply(this, arguments);
     if (nativeResult) return nativeResult;
-    let rates = [];
+    let rates;
     try {
       const video = win.document.querySelector('video');
       const player = win.document.getElementById(

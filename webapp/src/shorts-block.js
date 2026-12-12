@@ -13,7 +13,7 @@ export function userScriptStartShortsBlockUI() {
     description.textContent = label;
   }
 
-  const blocked = !Boolean(configRead('enableShorts'));
+  const blocked = !configRead('enableShorts');
   if (blocked) {
     control.setAttribute('checked', 'checked');
   } else {
