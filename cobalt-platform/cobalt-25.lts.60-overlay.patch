@@ -1,3 +1,15 @@
+diff --git a/starboard/webos/arm/BUILD.gn b/starboard/webos/arm/BUILD.gn
+--- a/starboard/webos/arm/BUILD.gn
++++ b/starboard/webos/arm/BUILD.gn
+@@ -58,7 +58,7 @@ static_library("starboard_platform") {
+     "//starboard/shared/starboard/player:video_dmp",
+   ]
+   deps = [
+-    "//third_party/libjpeg-turbo:libjpeg",
++    "//third_party/libjpeg_turbo:libjpeg",
+     "//third_party/opus",
+   ]
+   configs += [ "//starboard/build/config:starboard_implementation" ]
 diff --git a/starboard/webos/arm/application_sdl.h b/starboard/webos/arm/application_sdl.h
 index 47b8628..81076fb 100644
 --- a/starboard/webos/arm/application_sdl.h
