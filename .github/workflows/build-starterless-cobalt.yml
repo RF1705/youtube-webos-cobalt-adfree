@@ -145,10 +145,13 @@ jobs:
 
       - name: Prepare Cobalt 25 Docker definitions
         if: env.SB_API == '14'
+        shell: bash
         run: |
-          # Preserve the official image's apt sources. The marketplace image
-          # removes deb.debian.org entries and enables its own mirrors.
+          set -euo pipefail
+          # Bullseye reached LTS end-of-life; use its signed archive repositories.
+          # Keep Debian 11 for compatibility with the Cobalt 25 build tools.
           sed -i -e 's/^FROM .*/FROM debian:11-slim/' -e '/^RUN sed .*sources.list/d' "$COBALT_SOURCE_DIR/docker/linux/base/Dockerfile"
+          sed -i '/^FROM debian:11-slim$/a RUN printf "%s\\n" "deb [check-valid-until=no] http://archive.debian.org/debian bullseye main" "deb [check-valid-until=no] http://archive.debian.org/debian-security bullseye-security main" > /etc/apt/sources.list \&\& rm -rf /var/lib/apt/lists/*' "$COBALT_SOURCE_DIR/docker/linux/base/Dockerfile"
           perl -0pi -e 's/&& \. \/tmp\/install\.sh/&& bash \/tmp\/install.sh/g; s/nvm install --lts \$\{LTS_VERSION\}/nvm install 16/g; s/nvm alias default \$\{LTS_VERSION\}\/\*/nvm alias default 16\/*/g' "$COBALT_SOURCE_DIR/docker/linux/base/build/Dockerfile"
 
       - name: Prepare legacy Cobalt Docker definitions
