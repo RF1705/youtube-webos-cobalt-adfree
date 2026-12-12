@@ -639,3 +639,245 @@ diff --git a/third_party/protobuf/src/google/protobuf/port_def.inc b/third_party
  
  #ifdef _MSC_VER
  #define PROTOBUF_LONGLONG(x) x##I64
+diff --git a/crypto/unexportable_key_metrics.cc b/crypto/unexportable_key_metrics.cc
+--- a/crypto/unexportable_key_metrics.cc
++++ b/crypto/unexportable_key_metrics.cc
+@@ -42,6 +42,7 @@
+     case KeyType::kVirtualizedKey:
+       return "Virtual.";
+   }
++  __builtin_trap();
+ }
+ 
+ std::string GetHistogramSuffixForOperation(TPMOperation operation) {
+diff --git a/net/base/ip_address.cc b/net/base/ip_address.cc
+--- a/net/base/ip_address.cc
++++ b/net/base/ip_address.cc
+@@ -673,6 +673,7 @@
+     case Dns64PrefixLength::kInvalid:
+       return ipv4_address;
+   }
++  return ipv4_address;
+ }
+ 
+ }  // namespace net
+diff --git a/net/cert/pki/simple_path_builder_delegate.cc b/net/cert/pki/simple_path_builder_delegate.cc
+--- a/net/cert/pki/simple_path_builder_delegate.cc
++++ b/net/cert/pki/simple_path_builder_delegate.cc
+@@ -80,6 +80,7 @@
+     case SignatureAlgorithm::kRsaPssSha512:
+       return true;
+   }
++  return false;
+ }
+ 
+ bool SimplePathBuilderDelegate::IsPublicKeyAcceptable(EVP_PKEY* public_key,
+diff --git a/net/cookies/canonical_cookie.cc b/net/cookies/canonical_cookie.cc
+--- a/net/cookies/canonical_cookie.cc
++++ b/net/cookies/canonical_cookie.cc
+@@ -1625,6 +1625,7 @@
+     case CookieSameSite::STRICT_MODE:
+       return CookieEffectiveSameSite::STRICT_MODE;
+   }
++  __builtin_trap();
+ }
+ 
+ // static
+diff --git a/net/cookies/cookie_constants.cc b/net/cookies/cookie_constants.cc
+--- a/net/cookies/cookie_constants.cc
++++ b/net/cookies/cookie_constants.cc
+@@ -67,6 +67,7 @@
+     case CookieSameSite::UNSPECIFIED:
+       return kSameSiteUnspecified;
+   }
++  __builtin_trap();
+ }
+ 
+ CookieSameSite StringToCookieSameSite(const std::string& same_site,
+diff --git a/net/cookies/cookie_util.cc b/net/cookies/cookie_util.cc
+--- a/net/cookies/cookie_util.cc
++++ b/net/cookies/cookie_util.cc
+@@ -931,6 +931,7 @@
+     case SamePartyContext::Type::kSameParty:
+       return CookieSamePartyStatus::kEnforceSamePartyInclude;
+   };
++  __builtin_trap();
+ }
+ 
+ bool IsCookieAccessResultInclude(CookieAccessResult cookie_access_result) {
+diff --git a/media/base/supported_types.cc b/media/base/supported_types.cc
+--- a/media/base/supported_types.cc
++++ b/media/base/supported_types.cc
+@@ -81,6 +81,7 @@
+     case gfx::HdrMetadataType::kSmpteSt2094_40:
+       return false;
+   }
++  return false;
+ }
+ 
+ bool IsColorSpaceSupported(const VideoColorSpace& color_space) {
+@@ -367,6 +368,7 @@
+     case VideoCodec::kDolbyVision:
+       return false;
+   }
++  return false;
+ }
+ 
+ bool IsDefaultSupportedAudioType(const AudioType& type) {
+@@ -415,6 +417,7 @@
+       return false;
+ #endif
+   }
++  return false;
+ }
+ 
+ bool IsBuiltInVideoCodec(VideoCodec codec) {
+diff --git a/media/base/video_codecs.cc b/media/base/video_codecs.cc
+--- a/media/base/video_codecs.cc
++++ b/media/base/video_codecs.cc
+@@ -1084,6 +1084,7 @@
+     case AV1PROFILE_PROFILE_PRO:
+       return VideoCodec::kAV1;
+   }
++  return VideoCodec::kUnknown;
+ }
+ 
+ std::ostream& operator<<(std::ostream& os, const VideoCodec& codec) {
+diff --git a/media/base/demuxer_stream.cc b/media/base/demuxer_stream.cc
+--- a/media/base/demuxer_stream.cc
++++ b/media/base/demuxer_stream.cc
+@@ -15,6 +15,7 @@
+     case StreamLiveness::kLive:
+       return "live";
+   }
++  return "unknown";
+ }
+ 
+ // static
+@@ -29,6 +30,7 @@
+     case DemuxerStream::UNKNOWN:
+       return "unknown";
+   }
++  return "unknown";
+ }
+ 
+ // static
+@@ -43,6 +45,7 @@
+     case DemuxerStream::kError:
+       return "error";
+   }
++  return "error";
+ }
+ 
+ DemuxerStream::~DemuxerStream() = default;
+diff --git a/media/base/audio_codecs.cc b/media/base/audio_codecs.cc
+--- a/media/base/audio_codecs.cc
++++ b/media/base/audio_codecs.cc
+@@ -58,6 +58,7 @@
+     case AudioCodec::kDTSE:
+       return "dtse";
+   }
++  return "unknown";
+ }
+ 
+ std::string GetProfileName(AudioCodecProfile profile) {
+@@ -71,6 +72,7 @@
+     case AudioCodecProfile::kIAMF_BASE:
+       return "iamf-base";
+   }
++  return "unknown";
+ }
+ 
+ AudioCodec StringToAudioCodec(const std::string& codec_id) {
+diff --git a/net/http/alternative_service.h b/net/http/alternative_service.h
+--- a/net/http/alternative_service.h
++++ b/net/http/alternative_service.h
+@@ -188,7 +188,7 @@
+   }
+ 
+ #if defined(STARBOARD)
+-  const bool protocol_filter_override() const {
++  bool protocol_filter_override() const {
+     return protocol_filter_override_;
+   }
+ #endif  // defined(STARBOARD)
+diff --git a/base/observer_list_threadsafe.h b/base/observer_list_threadsafe.h
+--- a/base/observer_list_threadsafe.h
++++ b/base/observer_list_threadsafe.h
+@@ -94,7 +94,7 @@
+ 
+ #if defined(STARBOARD)
+   static void EnsureThreadLocalKeyInited();
+-  static const pthread_key_t GetThreadLocalKey();
++  static pthread_key_t GetThreadLocalKey();
+ #endif
+ 
+   virtual ~ObserverListThreadSafeBase() = default;
+diff --git a/base/observer_list_threadsafe.cc b/base/observer_list_threadsafe.cc
+--- a/base/observer_list_threadsafe.cc
++++ b/base/observer_list_threadsafe.cc
+@@ -31,7 +31,7 @@
+   pthread_once(&s_once_flag, InitThreadLocalKey);
+ }
+ 
+-const pthread_key_t ObserverListThreadSafeBase::GetThreadLocalKey() {
++pthread_key_t ObserverListThreadSafeBase::GetThreadLocalKey() {
+   EnsureThreadLocalKeyInited();
+   return s_thread_local_key;
+ }
+diff --git a/base/threading/thread_local_internal.h b/base/threading/thread_local_internal.h
+--- a/base/threading/thread_local_internal.h
++++ b/base/threading/thread_local_internal.h
+@@ -30,7 +30,7 @@
+  public:
+   CheckedThreadLocalOwnedPointer() = default;
+ 
+-  CheckedThreadLocalOwnedPointer<T>(const CheckedThreadLocalOwnedPointer<T>&) =
++  CheckedThreadLocalOwnedPointer(const CheckedThreadLocalOwnedPointer<T>&) =
+       delete;
+   CheckedThreadLocalOwnedPointer<T>& operator=(
+       const CheckedThreadLocalOwnedPointer<T>&) = delete;
+diff --git a/net/http/http_network_session.h b/net/http/http_network_session.h
+--- a/net/http/http_network_session.h
++++ b/net/http/http_network_session.h
+@@ -86,7 +86,8 @@
+ // supported by the HttpNetworkSession.
+ struct NET_EXPORT HttpNetworkSessionParams {
+   HttpNetworkSessionParams();
+-  HttpNetworkSessionParams(const HttpNetworkSessionParams& other);
++  HttpNetworkSessionParams(const HttpNetworkSessionParams& other);
++  HttpNetworkSessionParams& operator=(const HttpNetworkSessionParams&) = default;
+   ~HttpNetworkSessionParams();
+ 
+   bool enable_server_push_cancellation = false;
+diff --git a/cobalt/network/local_network.cc b/cobalt/network/local_network.cc
+--- a/cobalt/network/local_network.cc
++++ b/cobalt/network/local_network.cc
+@@ -48,8 +48,9 @@
+     case kSbSocketAddressTypeIpv6:
+       if (SbSocketIsIpv6Supported())
+         return CompareNBytesOfAddress(ip, source_address, netmask,
+-                                      net::IPAddress::kIPv6AddressSize);
+-    default:
++                                      net::IPAddress::kIPv6AddressSize);
++      [[fallthrough]];
++    default:
+       NOTREACHED() << "Invalid IP type " << ip.type;
+   }
+   return false;
+diff --git a/cobalt/network/disk_cache/cobalt_backend_impl.cc b/cobalt/network/disk_cache/cobalt_backend_impl.cc
+--- a/cobalt/network/disk_cache/cobalt_backend_impl.cc
++++ b/cobalt/network/disk_cache/cobalt_backend_impl.cc
+@@ -64,9 +64,9 @@
+     scoped_refptr<::disk_cache::BackendCleanupTracker> cleanup_tracker,
+     int64_t max_bytes, net::NetLog* net_log,
+     cobalt::network::URLRequestContext* url_request_context)
+-    : weak_factory_(this),
+-      url_request_context_(url_request_context),
+-      Backend(net::CacheType::DISK_CACHE) {
++    : Backend(net::CacheType::DISK_CACHE),
++      weak_factory_(this),
++      url_request_context_(url_request_context) {
+   int64_t total_size = 0;
+   for (int i = 0; i < kTypeCount; i++) {
+     ResourceType resource_type = (ResourceType)i;
