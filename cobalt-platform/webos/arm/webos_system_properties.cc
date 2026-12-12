@@ -107,6 +107,124 @@ std::string ReadSmallFile(const char* path) {
   return std::string(buffer, bytes_read);
 }
 
+constexpr char kDefaultModelYear[] = "2022";
+// Extend these bounds when the corresponding NYX identifiers are verified.
+// Marketing versions such as 25 must not become a model year of 2040.
+constexpr int kLastHardwareYear = 26;
+constexpr int kLastWebOsMajor = 11;
+
+bool IsAsciiDigit(unsigned char ch) {
+  return ch >= '0' && ch <= '9';
+}
+
+bool IsValidHardwareIdYearSuffix(unsigned char ch) {
+  return (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') ||
+         IsAsciiDigit(ch) || ch == '_';
+}
+
+std::string ParseModelYearFromHardwareId(const std::string& hardware_id) {
+  size_t pos = hardware_id.find("_W");
+  while (pos != std::string::npos) {
+    if (pos + 3 < hardware_id.size()) {
+      const unsigned char d0 = static_cast<unsigned char>(hardware_id[pos + 2]);
+      const unsigned char d1 = static_cast<unsigned char>(hardware_id[pos + 3]);
+      if (IsAsciiDigit(d0) && IsAsciiDigit(d1)) {
+        const bool valid_suffix =
+            (pos + 4 == hardware_id.size()) ||
+            IsValidHardwareIdYearSuffix(
+                static_cast<unsigned char>(hardware_id[pos + 4]));
+        const int yy = static_cast<int>(d0 - '0') * 10 +
+                       static_cast<int>(d1 - '0');
+        if (valid_suffix && yy >= 14 && yy <= kLastHardwareYear) {
+          return std::to_string(2000 + yy);
+        }
+      }
+    }
+    pos = hardware_id.find("_W", pos + 2);
+  }
+  return std::string();
+}
+
+bool ParseNonNegativeInt(const std::string& input,
+                         size_t* pos,
+                         int* out_value) {
+  if (!pos || !out_value || *pos >= input.size()) {
+    return false;
+  }
+  const size_t start = *pos;
+  int value = 0;
+  while (*pos < input.size()) {
+    const unsigned char ch = static_cast<unsigned char>(input[*pos]);
+    if (!IsAsciiDigit(ch)) {
+      break;
+    }
+    if (value > 1000000) {
+      return false;
+    }
+    value = value * 10 + static_cast<int>(ch - '0');
+    ++(*pos);
+  }
+  if (*pos == start) {
+    return false;
+  }
+  *out_value = value;
+  return true;
+}
+
+std::string ParseModelYearFromWebOsRelease(const std::string& webos_release) {
+  size_t pos = 0;
+  int major = 0;
+  if (!ParseNonNegativeInt(webos_release, &pos, &major)) {
+    return std::string();
+  }
+
+  int minor = 0;
+  if (pos < webos_release.size()) {
+    if (webos_release[pos] == '.') {
+      ++pos;
+      if (!ParseNonNegativeInt(webos_release, &pos, &minor)) {
+        return std::string();
+      }
+      if (pos < webos_release.size() && webos_release[pos] != '.' &&
+          webos_release[pos] != '-') {
+        return std::string();
+      }
+    } else if (webos_release[pos] != '-') {
+      return std::string();
+    }
+  }
+
+  if (major == 3) {
+    return minor <= 4 ? "2016" : "2017";
+  }
+  if (major == 4) {
+    return minor <= 4 ? "2018" : "2019";
+  }
+  if (major == 5) {
+    return "2020";
+  }
+  if (major == 6) {
+    return "2021";
+  }
+  if (major >= 7 && major <= kLastWebOsMajor) {
+    return std::to_string(2015 + major);
+  }
+  return std::string();
+}
+
+std::string ResolveModelYear(const std::string& hardware_id,
+                             const std::string& webos_release) {
+  std::string year = ParseModelYearFromHardwareId(hardware_id);
+  if (!year.empty()) {
+    return year;
+  }
+  year = ParseModelYearFromWebOsRelease(webos_release);
+  if (!year.empty()) {
+    return year;
+  }
+  return kDefaultModelYear;
+}
+
 }  // namespace
 
 bool ExtractJsonStringValue(const std::string& json,
@@ -147,14 +265,18 @@ WebOsSystemIdentity ParseWebOsSystemIdentity(
   }
   id.model_name = model;
 
+  std::string hardware_id;
+  ExtractObjectStringField(device_obj, "hardware_id", &hardware_id);
+
   // Prefer board_type (e.g. "LM21A_ATSC"); fall back to hardware_id, which is
   // the shared EPK/OTA firmware family code (e.g. "HE_DTV_W21A_AFADATAA") and
   // not a per-unit identifier. Unique fields (nduid, serial_number, MACs) are
   // never read. Leave empty if neither is available.
   std::string chipset;
-  if (ExtractObjectStringField(device_obj, "board_type", &chipset) ||
-      ExtractObjectStringField(device_obj, "hardware_id", &chipset)) {
+  if (ExtractObjectStringField(device_obj, "board_type", &chipset)) {
     id.chipset_model_number = chipset;
+  } else if (!hardware_id.empty()) {
+    id.chipset_model_number = hardware_id;
   }
 
   std::string firmware;
@@ -164,12 +286,13 @@ WebOsSystemIdentity ParseWebOsSystemIdentity(
     id.firmware_version = firmware.empty() ? webos_release : firmware;
   }
 
-  // NYX device_info.json and os_info.json do not expose an authoritative
-  // commercial launch year (webos_release changes across webOS Re:New upgrades
-  // and spans multiple years on webOS 4.x, while hardware_id reflects SoC
-  // platform generation rather than commercial release year). Leave model_year
-  // empty so SbSystemGetProperty(kSbSystemPropertyModelYear, ...) returns false
-  // and Cobalt omits/zeros the optional field instead of inventing a year.
+  // Cobalt formats the TVHTML5 device segment as <chipset>_<model_year>. When
+  // kSbSystemPropertyModelYear returns false, Cobalt emits <chipset>_0, which
+  // causes YouTube TV to disable side-panel video squeezeback and Home screen
+  // inline auto-previews. Resolve model_year from LG's hardware_id (_W<YY>),
+  // falling back to webos_release and finally "2022" (matching Cobalt 23.lts.6
+  // x64x11 default for SB_API_VERSION 13).
+  id.model_year = ResolveModelYear(hardware_id, webos_release);
 
   if (device_obj) {
     json_object_put(device_obj);
