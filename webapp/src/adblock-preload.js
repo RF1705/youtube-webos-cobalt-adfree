@@ -1,3 +1,4 @@
+import { installDeArrowPreload } from './dearrow-preload.js';
 import { configRead } from './config.js';
 import { installPlaybackSpeedCapabilities } from './playback-speed-capabilities.mjs';
 import {
@@ -22,6 +23,7 @@ installAv1Capabilities(window, () =>
   Boolean(configRead(DISABLE_AV1_CONFIG_KEY))
 );
 installDeepLinkHook(window);
+installDeArrowPreload();
 
 if (!window.__ytafPreloadExecuted) {
   window.__ytafPreloadExecuted = true;
@@ -262,6 +264,10 @@ if (!window.__ytafPreloadExecuted) {
           console.log('[ytaf preload] Removed endscreen cards');
         }
 
+        if (typeof window.__ytafDeArrowResponse === 'function' && configRead('enableDeArrow')) {
+          try { window.__ytafDeArrowResponse(value); }
+          catch (error) { console.warn('[DeArrow] response processing failed', error); }
+        }
         return value;
       } finally {
         parsing = false;
