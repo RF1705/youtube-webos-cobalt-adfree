@@ -224,13 +224,25 @@ test('oled-black-theme.css scopes every selector under html.ytaf-oled-black and 
       const isAppUiSelector =
         /^html\.ytaf-oled-black\s+[.#]ytaf-/.test(selector);
       const isNonPlaybackPageSelector =
-        /^html\.ytaf-oled-black(?:\.ytaf-oled-preview-playing)?\s+body\.WEB_PAGE_TYPE_(BROWSE|SEARCH|SETTINGS|ACCOUNT_SELECTOR)(?:$|\s)/.test(
+        /^html\.ytaf-oled-black(?:\.ytaf-oled-preview-playing|:not\(\.ytaf-oled-preview-playing\))?\s+body\.WEB_PAGE_TYPE_(BROWSE|SEARCH|SETTINGS|ACCOUNT_SELECTOR)(?:$|\s)/.test(
           selector
         );
-      assert.ok(
-        isAppUiSelector || isNonPlaybackPageSelector,
-        `YouTube selector must be scoped under a non-playback body.WEB_PAGE_TYPE_* class: ${selector}`
+      const isWatchSidesheetSelector = [
+        '.ytLrAnimatedOverlayContainer',
+        '.ytLrOverlayPanelRendererContent',
+        '.ytLrOverlayTwoPanelRendererActionPanel'
+      ].some(
+        (surface) =>
+          selector ===
+          `html.ytaf-oled-black body.WEB_PAGE_TYPE_WATCH .ytLrAnimatedOverlaySidesheet ${surface}`
       );
+      assert.ok(
+        isAppUiSelector || isNonPlaybackPageSelector || isWatchSidesheetSelector,
+        `YouTube selector must be scoped to a non-playback page or an explicit watch sidesheet: ${selector}`
+      );
+      if (isWatchSidesheetSelector) {
+        assert.match(bodyPart.trim(), /^background-color:\s*#000000\s*!important;$/);
+      }
     }
   }
 
@@ -271,7 +283,6 @@ test('oled-black-theme.css scopes every selector under html.ytaf-oled-black and 
     'ytlr-guide-section-renderer',
     'ytLrGuideResponseMask',
     'ytLrGuideResponseBackground',
-    'ytLrAnimatedOverlayContainer',
     'ytlr-popup-container',
     'ytlr-overlay-panel',
     'ytlr-menu-renderer',
@@ -306,7 +317,6 @@ test('oled-black-theme.css scopes every selector under html.ytaf-oled-black and 
 
   // Must not target video playback, subtitles, progress bars, or preview tiles.
   for (const excluded of [
-    'WEB_PAGE_TYPE_WATCH',
     'WEB_PAGE_TYPE_SHORTS',
     'html5-video-player',
     'ytlr-player__player-container-player',
@@ -323,6 +333,51 @@ test('oled-black-theme.css scopes every selector under html.ytaf-oled-black and 
       false,
       `playback or preview selector must not be themed: ${excluded}`
     );
+  }
+});
+
+test('OLED additions cover the account picker, subscription lists and watch sidesheets safely', () => {
+  const css = readFileSync(
+    new URL('../src/oled-black-theme.css', import.meta.url),
+    'utf8'
+  ).replace(/\/\*[\s\S]*?\*\//g, '');
+  const rules = css.split('}').map((block) => block.trim()).filter(Boolean);
+  const declarations = new Map();
+  for (const rule of rules) {
+    const [selectors, body] = rule.split('{');
+    for (const selector of selectors.split(',')) {
+      declarations.set(selector.trim(), body.trim());
+    }
+  }
+
+  const account = 'html.ytaf-oled-black body.WEB_PAGE_TYPE_ACCOUNT_SELECTOR';
+  const browse = 'html.ytaf-oled-black:not(.ytaf-oled-preview-playing) body.WEB_PAGE_TYPE_BROWSE';
+  const watch = 'html.ytaf-oled-black body.WEB_PAGE_TYPE_WATCH .ytLrAnimatedOverlaySidesheet';
+  for (const selector of [
+    account + ' #app-background',
+    account + ' .ytLrAccountSelectorHost',
+    account + ' .ytLrAccountPicker',
+    browse + ' .ytLrTvBrowseRendererHost',
+    browse + ' .ytLrTvSurfaceContentRendererContentHasOffsetInlineSearchBar',
+    browse + ' ytlr-surface-page [class="ytVirtualListContainer"]',
+    browse + ' ytlr-tv-browse-renderer [class="ytVirtualListContainer"]',
+    watch + ' .ytLrAnimatedOverlayContainer',
+    watch + ' .ytLrOverlayPanelRendererContent',
+    watch + ' .ytLrOverlayTwoPanelRendererActionPanel'
+  ]) {
+    assert.match(declarations.get(selector) || '', /^background-color:\s*#000000\s*!important;$/, selector);
+  }
+
+  for (const selector of declarations.keys()) {
+    if (selector.includes('ytVirtualListContainer') || selector.includes('ytLrTvBrowseRendererHost') ||
+        selector.includes('ytLrTvSurfaceContentRendererContentHasOffsetInlineSearchBar')) {
+      assert.ok(selector.startsWith(browse + ' '), selector);
+    }
+    if (selector.includes('ytLrAnimatedOverlayContainer') ||
+        selector.includes('ytLrOverlayPanelRendererContent') ||
+        selector.includes('ytLrOverlayTwoPanelRendererActionPanel')) {
+      assert.ok(selector.startsWith(watch + ' '), selector);
+    }
   }
 });
 
