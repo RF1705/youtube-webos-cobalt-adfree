@@ -28,4 +28,19 @@ trap 'rm -rf "$tmp_dir"' EXIT
   -o "$tmp_dir/get_home_directory.o"
 "${NM:-nm}" -C --defined-only "$tmp_dir/get_home_directory.o" | \
   grep -F ' T starboard::shared::starboard::GetHomeDirectory(char*, int)'
-echo "Cobalt 25 host syntax and storage symbol checks passed."
+# Exercise the real timezone implementation on the host without the TV SDK.
+cat > "$tmp_dir/timezone_test.cc" <<'EOF'
+#include <stdio.h>
+#include "starboard/time_zone.h"
+int main() {
+  puts(SbTimeZoneGetName());
+}
+EOF
+"${CXX:-c++}" "${cxx_flags[@]}" \
+  starboard/shared/linux/time_zone_get_name.cc "$tmp_dir/timezone_test.cc" \
+  -ljson-c -o "$tmp_dir/timezone_test"
+test "$(TZ=Europe/Berlin "$tmp_dir/timezone_test")" = Europe/Berlin
+test "$(TZ=:/usr/share/zoneinfo/America/New_York "$tmp_dir/timezone_test")" = America/New_York
+test "$(TZ=UTC "$tmp_dir/timezone_test")" = Etc/UTC
+test -n "$(TZ='CET-1CEST,M3.5.0,M10.5.0/3' "$tmp_dir/timezone_test")"
+echo "Cobalt 25 host syntax, storage symbol and timezone checks passed."

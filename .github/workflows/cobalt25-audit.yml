@@ -19,6 +19,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
+      - name: Install host timezone test dependency
+        run: sudo apt-get update && sudo apt-get install -y libjson-c-dev
       - name: Fetch pinned Cobalt 25 LTS
         run: git clone --depth 1 --branch 25.lts.60 https://github.com/youtube/cobalt.git "$RUNNER_TEMP/cobalt25"
       - name: Install and syntax-check the webOS port
