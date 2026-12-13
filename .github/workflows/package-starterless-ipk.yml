@@ -98,13 +98,8 @@ jobs:
           source="workflow input"
 
           if [[ -z "$version" ]]; then
-            if [[ "$GITHUB_REF_NAME" == "experimental/cobalt25" ]]; then
-              version="2.9.0"
-              source="Cobalt 25 test default"
-            else
-              version="$(jq -r '.version' starterless-cobalt/appinfo.json)"
-              source="starterless-cobalt/appinfo.json"
-            fi
+            version="$(jq -r '.version' starterless-cobalt/appinfo.json)"
+            source="starterless-cobalt/appinfo.json"
           fi
 
           version="${version#v}"
@@ -114,15 +109,7 @@ jobs:
             exit 4
           fi
 
-          if [[ "$GITHUB_REF_NAME" == "experimental/cobalt25" ]]; then
-            jq --arg version "$version" '
-              .version = $version |
-              .id = "youtube.leanback.cobalt25" |
-              .title = "YouTube Cobalt 25 (Beta)" |
-              del(.dialAppName, .supportQueryRouting, .inAppSearchParams, .inAppVoiceIntent, .supportGIP)
-            ' starterless-cobalt/appinfo.json > starterless-cobalt/appinfo.json.tmp
-            mv starterless-cobalt/appinfo.json.tmp starterless-cobalt/appinfo.json
-          elif [[ -n "$REQUESTED_VERSION" ]]; then
+          if [[ -n "$REQUESTED_VERSION" ]]; then
             jq --arg version "$version" '.version = $version' \
               starterless-cobalt/appinfo.json > starterless-cobalt/appinfo.json.tmp
             mv starterless-cobalt/appinfo.json.tmp starterless-cobalt/appinfo.json
@@ -158,8 +145,8 @@ jobs:
           if [[ "$GITHUB_REF_NAME" == "experimental/cobalt25" ]]; then
             test "$RUNTIME_SOURCE_REF" = "experimental/cobalt25"
             test "$RUNTIME_COBALT_REF" = "25.lts.60"
-            jq -e '.id == "youtube.leanback.cobalt25" and (has("dialAppName") | not)' starterless-cobalt/appinfo.json
           fi
+          jq -e '.id == "youtube.leanback.v4" and .dialAppName == "YouTube" and .supportGIP == true and has("supportQueryRouting") and has("inAppSearchParams") and has("inAppVoiceIntent")' starterless-cobalt/appinfo.json
           echo "Packaging SHA: $(git rev-parse HEAD)"
           echo "Package version: ${{ steps.version.outputs.version }}"
           echo "Runtime source ref: ${{ steps.cobalt.outputs.source_ref }}"
