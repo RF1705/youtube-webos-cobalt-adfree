@@ -1059,3 +1059,180 @@ diff --git a/net/dns/mapped_host_resolver.cc b/net/dns/mapped_host_resolver.cc
  }
  
  std::unique_ptr<HostResolver::ResolveHostRequest>
+diff --git a/cobalt/browser/application.cc b/cobalt/browser/application.cc
+--- a/cobalt/browser/application.cc
++++ b/cobalt/browser/application.cc
+@@ -576,12 +576,13 @@
+   if (crash_handler_extension->version == 1) {
+     CrashpadAnnotations crashpad_annotations;
+     memset(&crashpad_annotations, 0, sizeof(CrashpadAnnotations));
+-    strncpy(crashpad_annotations.user_agent_string, user_agent.c_str(),
+-            USER_AGENT_STRING_MAX_SIZE);
+-    strncpy(crashpad_annotations.product, product.c_str(),
+-            CRASHPAD_ANNOTATION_DEFAULT_LENGTH);
+-    strncpy(crashpad_annotations.version, version.c_str(),
+-            CRASHPAD_ANNOTATION_DEFAULT_LENGTH);
++    // The zero-initialized buffers must remain NUL-terminated.
++    user_agent.copy(crashpad_annotations.user_agent_string,
++                    sizeof(crashpad_annotations.user_agent_string) - 1);
++    product.copy(crashpad_annotations.product,
++                 sizeof(crashpad_annotations.product) - 1);
++    version.copy(crashpad_annotations.version,
++                 sizeof(crashpad_annotations.version) - 1);
+     result = crash_handler_extension->OverrideCrashpadAnnotations(
+         &crashpad_annotations);
+   } else if (crash_handler_extension->version > 1) {
+diff --git a/cobalt/debug/backend/agent_base.cc b/cobalt/debug/backend/agent_base.cc
+--- a/cobalt/debug/backend/agent_base.cc
++++ b/cobalt/debug/backend/agent_base.cc
+@@ -58,7 +58,7 @@
+ 
+   base::Value::Dict agent_state;
+   agent_state.Set(kEnabled, Value(enabled_));
+-  return std::move(agent_state);
++  return agent_state;
+ }
+ 
+ bool AgentBase::EnsureEnabled(Command* command) {
+diff --git a/cobalt/debug/backend/debug_module.cc b/cobalt/debug/backend/debug_module.cc
+--- a/cobalt/debug/backend/debug_module.cc
++++ b/cobalt/debug/backend/debug_module.cc
+@@ -219,7 +219,7 @@
+   // agents might send as part of being frozen.
+   debugger_state->attached_clients = debug_dispatcher_->ReleaseClients();
+ 
+-  return std::move(debugger_state);
++  return debugger_state;
+ }
+ 
+ void DebugModule::SendEvent(const std::string& method,
+diff --git a/cobalt/debug/backend/log_agent.cc b/cobalt/debug/backend/log_agent.cc
+--- a/cobalt/debug/backend/log_agent.cc
++++ b/cobalt/debug/backend/log_agent.cc
+@@ -82,7 +82,6 @@
+ 
+ bool LogAgent::OnLogMessage(int severity, const char* file, int line,
+                             size_t message_start, const std::string& str) {
+-  DCHECK(this);
+ 
+   if (enabled_) {
+     // Our custom "Log.browserEntryAdded" event is just like "Log.entryAdded"
+diff --git a/cobalt/script/script_value.h b/cobalt/script/script_value.h
+--- a/cobalt/script/script_value.h
++++ b/cobalt/script/script_value.h
+@@ -111,7 +111,7 @@
+   // underlying JavaScript value. Note that this will not prevent the value
+   // from being garbage collected, one must create a Reference to do that.
+   std::unique_ptr<ScriptValue> MakeWeakCopy() const {
+-    return std::move(MakeCopy());
++    return MakeCopy();
+   }
+ 
+   virtual ~ScriptValue() {}
+diff --git a/cobalt/h5vcc/h5vcc_storage.cc b/cobalt/h5vcc/h5vcc_storage.cc
+--- a/cobalt/h5vcc/h5vcc_storage.cc
++++ b/cobalt/h5vcc/h5vcc_storage.cc
+@@ -258,30 +258,24 @@
+         "required fields.");
+   }
+ 
+-  if (quota.other() < 0 || quota.html() < 0 || quota.css() < 0 ||
+-      quota.image() < 0 || quota.font() < 0 || quota.splash() < 0 ||
+-      quota.uncompiled_js() < 0 || quota.compiled_js() < 0 ||
+-      quota.cache_api() < 0 || quota.service_worker_js() < 0) {
+-    return SetQuotaResponse(
+-        "H5vccStorageResourceTypeQuotaBytesDictionary input parameter fields "
+-        "cannot have a negative value.");
+-  }
+-
+-  auto quota_total = quota.other() + quota.html() + quota.css() +
+-                     quota.image() + quota.font() + quota.splash() +
+-                     quota.uncompiled_js() + quota.compiled_js() +
+-                     quota.cache_api() + quota.service_worker_js();
++  // WebIDL unsigned long values cannot be negative. Widen before summing
++  // so an invalid combination of quotas cannot wrap on a 32-bit target.
++  const unsigned long long quota_total =
++      static_cast<unsigned long long>(quota.other()) + quota.html() +
++      quota.css() + quota.image() + quota.font() + quota.splash() +
++      quota.uncompiled_js() + quota.compiled_js() + quota.cache_api() +
++      quota.service_worker_js();
+ 
+   uint32_t max_quota_size = 24 * 1024 * 1024;
+   max_quota_size = kSbMaxSystemPathCacheDirectorySize;
+   // Assume the non-http-cache memory in kSbSystemPathCacheDirectory
+   // is less than 1 mb and subtract this from the max_quota_size.
+   max_quota_size -= (1 << 20);
+ 
+   if (quota_total != max_quota_size) {
+     return SetQuotaResponse(starboard::FormatString(
+         "H5vccStorageResourceTypeQuotaDictionary input parameter field values "
+-        "sum (%d) is not equal to the max cache size (%d).",
++        "sum (%llu) is not equal to the max cache size (%u).",
+         quota_total, max_quota_size));
+   }
+ 
+diff --git a/cobalt/h5vcc/h5vcc_platform_service.cc b/cobalt/h5vcc/h5vcc_platform_service.cc
+--- a/cobalt/h5vcc/h5vcc_platform_service.cc
++++ b/cobalt/h5vcc/h5vcc_platform_service.cc
+@@ -49,7 +49,7 @@
+       global_environment, platform_service_api, receive_callback);
+   char* service_name_c_str = new char[kMaxNameLength];
+   memset(service_name_c_str, 0, kMaxNameLength);
+-  strncpy(service_name_c_str, service_name.c_str(), kMaxNameLength);
++  service_name.copy(service_name_c_str, kMaxNameLength - 1);
+ 
+   ExtPlatformService platform_service = platform_service_api->Open(
+       service, service_name_c_str, &H5vccPlatformService::Receive);
+diff --git a/cobalt/loader/image/image_decoder.cc b/cobalt/loader/image/image_decoder.cc
+--- a/cobalt/loader/image/image_decoder.cc
++++ b/cobalt/loader/image/image_decoder.cc
+@@ -292,7 +292,8 @@
+ 
+ namespace {
+ 
+-const char* GetMimeTypeFromImageType(ImageDecoder::ImageType image_type) {
++[[maybe_unused]] const char* GetMimeTypeFromImageType(
++    ImageDecoder::ImageType image_type) {
+   switch (image_type) {
+     case ImageDecoder::kImageTypeJPEG:
+       return "image/jpeg";
+diff --git a/cobalt/ui_navigation/scroll_engine/scroll_engine.cc b/cobalt/ui_navigation/scroll_engine/scroll_engine.cc
+--- a/cobalt/ui_navigation/scroll_engine/scroll_engine.cc
++++ b/cobalt/ui_navigation/scroll_engine/scroll_engine.cc
+@@ -126,15 +126,15 @@
+   return new_target - current_event.position;
+ }
+ 
+-base::TimeDelta GetAnimationDurationTimeBound(
++[[maybe_unused]] base::TimeDelta GetAnimationDurationTimeBound(
+     EventPositionWithTimeStamp previous_event,
+     EventPositionWithTimeStamp current_event) {
+   const float time_bound_multiplier = 2.5f;
+   auto time_delta = current_event.time_stamp - previous_event.time_stamp;
+   return time_delta * time_bound_multiplier;
+ }
+ 
+-base::TimeDelta GetAnimationDurationEaseInOutBound(
++[[maybe_unused]] base::TimeDelta GetAnimationDurationEaseInOutBound(
+     EventPositionWithTimeStamp previous_event,
+     EventPositionWithTimeStamp current_event) {
+   auto new_delta = GetNewDelta(previous_event, current_event);
+diff --git a/cobalt/webdriver/protocol/frame_id.cc b/cobalt/webdriver/protocol/frame_id.cc
+--- a/cobalt/webdriver/protocol/frame_id.cc
++++ b/cobalt/webdriver/protocol/frame_id.cc
+@@ -45,10 +45,11 @@
+     case base::Value::Type::BOOLEAN:
+     case base::Value::Type::DOUBLE:
+     case base::Value::Type::LIST:
+-      // Malformed parameter.
+-      return base::nullopt;
+-  }
+-}
++      // Malformed parameter.
++      return base::nullopt;
++  }
++  return base::nullopt;
++}
+ 
+ }  // namespace protocol
+ }  // namespace webdriver
