@@ -4,6 +4,8 @@ set -euo pipefail
 cd "${1:?expected an installed Cobalt 25 checkout}"
 grep -q '^sb_api_version = 14$' starboard/webos/arm/args.gn
 grep -q 'ReadYtafPreloadScript' cobalt/browser/web_module.cc
+# Starboard 14 ScopedFile forwards POSIX flags directly to open().
+grep -Fq 'starboard::ScopedFile file(path.c_str(), O_RDONLY);' cobalt/browser/web_module.cc
 grep -q 'adblockPreload.js' cobalt/adblock/content/BUILD.gn
 grep -q 'TryCreateStarfishAvComponents' starboard/linux/shared/player_components_factory.cc
 cxx_flags=( -std=c++17 -I. -Ithird_party/de265_includes
