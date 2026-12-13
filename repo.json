@@ -19,6 +19,26 @@
         },
         "ipkSize": 14798722
       }
+    },
+    {
+      "id": "youtube.leanback.v4.beta",
+      "title": "YouTube Cobalt AdFree (Beta)",
+      "shortDescription": "Beta build of YouTube TV with ad blocking and SponsorBlock support.",
+      "iconUri": "https://raw.githubusercontent.com/RF1705/youtube-webos-cobalt-adfree/main/assets/largeIcon.png",
+      "manifest": {
+        "id": "youtube.leanback.v4.beta",
+        "version": "2.9.0-beta",
+        "type": "native",
+        "title": "YouTube Cobalt AdFree (Beta)",
+        "iconUri": "https://raw.githubusercontent.com/RF1705/youtube-webos-cobalt-adfree/main/assets/largeIcon.png",
+        "sourceUrl": "https://github.com/RF1705/youtube-webos-cobalt-adfree",
+        "rootRequired": false,
+        "ipkUrl": "https://github.com/RF1705/youtube-webos-cobalt-adfree/releases/download/v2.9.0-beta/youtube.leanback.v4_2.9.0_arm.ipk",
+        "ipkHash": {
+          "sha256": "df644a01f47065de9f379a06d6584bd400b9954016c40183cdbe107e7c84997e"
+        },
+        "ipkSize": 22000830
+      }
     }
   ]
 }
