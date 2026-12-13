@@ -34,8 +34,24 @@ the default branch's Cobalt 23 input. The workflow prepares a fresh checkout,
 installs the patches, copies the generated web assets and attempts GN/Ninja.
 A successful run produces a runtime archive marked `sb14` and a build log.
 
+## First test IPK (2.9.x)
+
+ARM build and compatibility audit succeeded at 0b7da369d209. Use
+**Package starterless Cobalt IPK**, branch **experimental/cobalt25**,
+with runtime run ID **49130522960** and version **2.9.0** (or leave the
+version empty to use this test default). No new ARM build is needed for
+packaging-only changes.
+
+The workflow uses the separate ID `youtube.leanback.cobalt25` and title
+**YouTube Cobalt 25 (Beta)**. DIAL, voice/query routing and GIP registration
+metadata are omitted to avoid claiming the production application's
+integrations. This test package does not replace `youtube.leanback.v4`.
+It does not guarantee isolated storage: on rooted TVs the runtime may
+still use a shared writable HOME. Do not run both versions concurrently
+until storage behavior is verified.
+
 Before releasing, verify SDK and runtime compatibility, direct startup, remote
 input, microphone, Starfish video, audio sync, codec changes, repeated seeks,
-background playback, resume, network recovery and shutdown. Test with a
-separate package ID on rooted and unrooted TVs. No ARM build or hardware
-validation has been confirmed yet.
+background playback, resume, network recovery and shutdown. Test on rooted
+and unrooted TVs. Hardware validation is still pending. Keep stable releases
+on Cobalt 23 until testing is complete.

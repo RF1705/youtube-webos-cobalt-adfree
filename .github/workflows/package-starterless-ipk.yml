@@ -98,8 +98,13 @@ jobs:
           source="workflow input"
 
           if [[ -z "$version" ]]; then
-            version="$(jq -r '.version' starterless-cobalt/appinfo.json)"
-            source="starterless-cobalt/appinfo.json"
+            if [[ "$GITHUB_REF_NAME" == "experimental/cobalt25" ]]; then
+              version="2.9.0"
+              source="Cobalt 25 test default"
+            else
+              version="$(jq -r '.version' starterless-cobalt/appinfo.json)"
+              source="starterless-cobalt/appinfo.json"
+            fi
           fi
 
           version="${version#v}"
@@ -109,17 +114,29 @@ jobs:
             exit 4
           fi
 
-          if [[ -n "$REQUESTED_VERSION" ]]; then
+          if [[ "$GITHUB_REF_NAME" == "experimental/cobalt25" ]]; then
+            jq --arg version "$version" '
+              .version = $version |
+              .id = "youtube.leanback.cobalt25" |
+              .title = "YouTube Cobalt 25 (Beta)" |
+              del(.dialAppName, .supportQueryRouting, .inAppSearchParams, .inAppVoiceIntent, .supportGIP)
+            ' starterless-cobalt/appinfo.json > starterless-cobalt/appinfo.json.tmp
+            mv starterless-cobalt/appinfo.json.tmp starterless-cobalt/appinfo.json
+          elif [[ -n "$REQUESTED_VERSION" ]]; then
             jq --arg version "$version" '.version = $version' \
               starterless-cobalt/appinfo.json > starterless-cobalt/appinfo.json.tmp
             mv starterless-cobalt/appinfo.json.tmp starterless-cobalt/appinfo.json
           fi
+          echo "app_id=$(jq -r '.id' starterless-cobalt/appinfo.json)" >> "$GITHUB_OUTPUT"
 
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "source=$source" >> "$GITHUB_OUTPUT"
           echo "Package version: $version ($source)"
 
       - name: Validate packaging source
+        env:
+          RUNTIME_SOURCE_REF: ${{ steps.cobalt.outputs.source_ref }}
+          RUNTIME_COBALT_REF: ${{ steps.cobalt.outputs.cobalt_ref }}
         shell: bash
         run: |
           set -euo pipefail
@@ -138,6 +155,11 @@ jobs:
           test -f assets/icon.png
           test -f assets/largeIcon.png
           test "$(jq -r '.version' starterless-cobalt/appinfo.json)" = "${{ steps.version.outputs.version }}"
+          if [[ "$GITHUB_REF_NAME" == "experimental/cobalt25" ]]; then
+            test "$RUNTIME_SOURCE_REF" = "experimental/cobalt25"
+            test "$RUNTIME_COBALT_REF" = "25.lts.60"
+            jq -e '.id == "youtube.leanback.cobalt25" and (has("dialAppName") | not)' starterless-cobalt/appinfo.json
+          fi
           echo "Packaging SHA: $(git rev-parse HEAD)"
           echo "Package version: ${{ steps.version.outputs.version }}"
           echo "Runtime source ref: ${{ steps.cobalt.outputs.source_ref }}"
@@ -236,6 +258,7 @@ jobs:
           cobalt_build_type=${{ steps.cobalt.outputs.build_type }}
           package_ref=$GITHUB_REF_NAME
           package_sha=$(git rev-parse HEAD)
+          package_app_id=${{ steps.version.outputs.app_id }}
           package_version=${{ steps.version.outputs.version }}
           package_version_source=${{ steps.version.outputs.source }}
           package=${{ steps.package.outputs.package_name }}
