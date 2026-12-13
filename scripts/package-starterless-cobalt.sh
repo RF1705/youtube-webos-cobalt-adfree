@@ -129,8 +129,9 @@ if [[ "$bundled_aac" == 1 ]]; then
   cp "$build_dir/lib/libfdk-aac.so" "$package_root/lib/libfdk-aac.so"
   cp "$build_dir/lib/fdk-aac-build.txt" "$package_root/lib/fdk-aac-build.txt"
 fi
-cp "$repo_root/assets/icon.png" "$package_root/icon.png"
-cp "$repo_root/assets/largeIcon.png" "$package_root/largeIcon.png"
+for icon in icon.png mediumLargeIcon.png largeIcon.png extraLargeIcon.png; do
+  cp "$repo_root/assets/$icon" "$package_root/$icon"
+done
 chmod +x "$package_root/cobalt"
 # Writable Cobalt storage home for Developer Mode installs, where the jail's
 # HOME (/media/developer) is not writable by the app user. Packaged as

@@ -11,6 +11,13 @@ class AppInfoTest(unittest.TestCase):
     def setUp(self):
         self.appinfo = json.loads(APPINFO.read_text(encoding="utf-8"))
 
+    def test_launcher_icon_assets(self):
+        self.assertEqual(self.appinfo["iconColor"], "#ff0000")
+        for key in ("icon", "mediumLargeIcon", "largeIcon", "extraLargeIcon"):
+            with self.subTest(key=key):
+                self.assertEqual(self.appinfo[key], key + ".png")
+                self.assertTrue((APPINFO.parents[1] / "assets" / self.appinfo[key]).is_file())
+
     def test_supports_gip_for_eim_autostart(self):
         # com.webos.service.eim/addDevice silently ignores apps without this key.
         self.assertIs(self.appinfo.get("supportGIP"), True)
