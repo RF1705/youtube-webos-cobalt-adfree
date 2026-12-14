@@ -55,6 +55,7 @@ fixture = r'''
 #include <thread>
 #include <vector>
 #include "starfish_av_session_state.h"
+#include "starfish_color_metadata.h"
 #include "starfish_optional_apis.h"
 #include "starfish_rate_replay.h"
 #include "starfish_rate_transition.h"
@@ -76,10 +77,23 @@ enum SbMediaVideoCodec { kSbMediaVideoCodecH264, kSbMediaVideoCodecVp9,
                          kSbMediaVideoCodecAv1, kSbMediaVideoCodecNone };
 using SbMediaTransferId = int;
 constexpr int kSbMediaTransferIdSmpteSt2084=16, kSbMediaTransferIdAribStdB67=18;
+struct SbMediaMasteringMetadata {
+  float primary_r_chromaticity_x = 0.0f, primary_r_chromaticity_y = 0.0f;
+  float primary_g_chromaticity_x = 0.0f, primary_g_chromaticity_y = 0.0f;
+  float primary_b_chromaticity_x = 0.0f, primary_b_chromaticity_y = 0.0f;
+  float white_point_chromaticity_x = 0.0f, white_point_chromaticity_y = 0.0f;
+  float luminance_min = 0.0f, luminance_max = 0.0f;
+};
+struct SbMediaColorMetadata {
+  unsigned int bits_per_channel = 0;
+  SbMediaMasteringMetadata mastering_metadata{};
+  unsigned int max_cll = 0, max_fall = 0;
+  int primaries = 0, transfer = 0, matrix = 0, range = 0;
+};
 struct VideoInfo {
   int frame_width=1920, frame_height=1080;
   bool is_key_frame=false;
-  struct { int transfer=1, bits_per_channel=8; } color_metadata;
+  SbMediaColorMetadata color_metadata{8, {}, 0, 0, 1, 1, 1, 1};
 };
 using SbMediaVideoSampleInfo = VideoInfo;
 struct Buffer {
@@ -188,6 +202,7 @@ struct Owner {
   std::unique_ptr<RateReload> pending_reload_;
   double rate_=1, applied_rate_=1, volume_=1;
   std::string hdr_payload_, error_;
+  SbMediaColorMetadata initial_color_metadata_{}, active_color_metadata_{};
   std::function<void()> before_rate_hook;
   bool Current(uint64_t g) const { return g == state_.generation() && error_.empty(); }
   void FailLocked(const std::string& e) { error_=e; }
@@ -623,9 +638,73 @@ void TestLoadUsesAppIdFromEnvironment() {
   unsetenv("APPID");
 }
 
+void TestHdrFallbackAcrossFeedAndSeek() {
+  Owner owner;
+  owner.video_codec_ = kSbMediaVideoCodecVp9;
+  SbMediaColorMetadata hdr10{};
+  hdr10.bits_per_channel = 10;
+  hdr10.primaries = 9;
+  hdr10.transfer = kSbMediaTransferIdSmpteSt2084;
+  hdr10.matrix = 9;
+  hdr10.range = 1;
+  hdr10.max_cll = 1100;
+  hdr10.max_fall = 180;
+  owner.initial_color_metadata_ = hdr10;
+  owner.active_color_metadata_ = hdr10;
+
+  auto ZeroedVideoPacket = [](int64_t pts, bool key) {
+    auto b = std::make_shared<Buffer>();
+    b->info.frame_width = 3840;
+    b->info.frame_height = 2160;
+    b->info.is_key_frame = key;
+    b->info.color_metadata = SbMediaColorMetadata{};
+    return State::Packet{b, 100, pts, key};
+  };
+
+  // Seek resets active_color_metadata_ back to initial_color_metadata_.
+  owner.active_color_metadata_ = SbMediaColorMetadata{};
+  owner.Seek(0);
+  assert(owner.active_color_metadata_.bits_per_channel == 10);
+  assert(owner.active_color_metadata_.transfer == kSbMediaTransferIdSmpteSt2084);
+
+  const auto gen = owner.state_.generation();
+  assert(owner.state_.Enqueue(gen, Stream::kAudio,
+      {Packet(-6500), Packet(100000)}) == State::EnqueueResult::kAccepted);
+  assert(owner.state_.Enqueue(gen, Stream::kVideo,
+      {ZeroedVideoPacket(0, true), ZeroedVideoPacket(33333, false)}) ==
+      State::EnqueueResult::kAccepted);
+  owner.first_audio_ = owner.first_video_ = owner.audio_origin_ = true;
+  owner.first_audio_pts_ = -6500;
+  owner.first_video_pts_ = 0;
+  owner.width_ = 3840;
+  owner.height_ = 2160;
+  owner.video_hdr_ = true;
+  owner.video_bits_ = 10;
+  owner.hdr_payload_ = "{\"hdrType\":\"HDR10\",\"sei\":{\"maxContentLightLevel\":1100}}";
+  assert(owner.AcquireSeekStart(gen));
+  auto session = owner.Start(gen);
+  assert(session && session->video_configuration.hdr() &&
+         session->video_configuration.bits() == 10);
+
+  // Feeding zeroed-metadata packets must resolve against active_color_metadata_
+  // and never fail with "queued shared A/V video configuration became invalid".
+  session->loaded = true;
+  owner.Step(*session);
+  assert(owner.error_.empty());
+  assert(session->api->fed.size() == 4);
+
+  // A genuine SDR packet (bits=8, transfer=Bt709) must still be caught as a
+  // color configuration mismatch instead of silently overridden by fallback.
+  assert(owner.state_.Enqueue(gen, Stream::kVideo,
+      {Packet(66666, true)}) == State::EnqueueResult::kAccepted);
+  owner.Feed(*session, Stream::kVideo);
+  assert(owner.error_ == "queued shared A/V video configuration became invalid");
+}
+
 int main() {
   TestLoadOmitsFixedFrameRate();
   TestLoadUsesAppIdFromEnvironment();
+  TestHdrFallbackAcrossFeedAndSeek();
   TestInPlaceRateChange();
   TestPauseKeepsAppliedRate();
   TestInitialRateBeforeFirstPlay();

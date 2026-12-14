@@ -12,6 +12,7 @@
 #include "starboard/common/string.h"
 #include "starboard/shared/starboard/media/mime_type.h"
 #include "starboard/webos/arm/application_sdl.h"
+#include "starboard/webos/arm/starfish_color_metadata.h"
 #include "starboard/webos/arm/starfish_optional_apis.h"
 
 namespace starboard {
@@ -189,10 +190,14 @@ std::string BuildHdrInfoPayload(const SbMediaColorMetadata& metadata) {
 
 }  // namespace
 
-StarfishVideoDecoder::StarfishVideoDecoder(SbMediaVideoCodec codec)
+StarfishVideoDecoder::StarfishVideoDecoder(
+    SbMediaVideoCodec codec,
+    const SbMediaColorMetadata& initial_color_metadata)
     : codec_(codec),
       media_api_(new StarfishMediaAPIs()),
-      pipeline_state_condition_(pipeline_state_mutex_) {
+      pipeline_state_condition_(pipeline_state_mutex_),
+      initial_color_metadata_(initial_color_metadata),
+      active_color_metadata_(initial_color_metadata) {
   SB_DCHECK(CodecName(codec));
 }
 
@@ -269,8 +274,13 @@ void StarfishVideoDecoder::InitializePipeline(
     ApplicationSdl::Get()->SetVideoResolution(width, height);
     ApplicationSdl::Get()->ConfigureFullscreenVideo();
   }
+  const SbMediaColorMetadata resolved_color =
+      ResolveColorMetadata(sample_info.color_metadata, active_color_metadata_);
+  if (HasColorMetadata(resolved_color)) {
+    active_color_metadata_ = resolved_color;
+  }
   if (pipeline_loaded_) {
-    ApplyHdrInfo(sample_info.color_metadata);
+    ApplyHdrInfo(resolved_color);
     return;
   }
 
@@ -329,7 +339,7 @@ void StarfishVideoDecoder::InitializePipeline(
     return;
   }
   pipeline_loaded_ = true;
-  ApplyHdrInfo(sample_info.color_metadata);
+  ApplyHdrInfo(resolved_color);
   play_issued_ = false;
   pause_issued_ = false;
   startup_play_accepted_ = false;
@@ -533,6 +543,7 @@ void StarfishVideoDecoder::Reset() {
 void StarfishVideoDecoder::ResetOnDecoderThread() {
   SB_DCHECK(decoder_thread_->BelongsToCurrentThread());
   pending_buffer_ = nullptr;
+  active_color_metadata_ = initial_color_metadata_;
   if (!pipeline_loaded_) {
     return;
   }

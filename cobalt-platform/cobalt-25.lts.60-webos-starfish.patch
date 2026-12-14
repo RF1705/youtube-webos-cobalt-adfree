@@ -19,7 +19,7 @@ index 0e64ca9e8..ce2e0947b 100644
  
        const int64_t kVideoSinkRenderIntervalUsec = 10'000;
  
-@@ -135,7 +138,14 @@ class PlayerComponentsFactory : public PlayerComponents::Factory {
+@@ -135,7 +138,15 @@ class PlayerComponentsFactory : public PlayerComponents::Factory {
  
        video_decoder->reset();
  
@@ -29,13 +29,14 @@ index 0e64ca9e8..ce2e0947b 100644
 +           creation_parameters.video_codec() == kSbMediaVideoCodecVp9 ||
 +           creation_parameters.video_codec() == kSbMediaVideoCodecAv1)) {
 +        SB_LOG(INFO) << "Playing video using webOS Starfish hardware decoder.";
-+        video_decoder->reset(
-+            new StarfishVideoDecoderImpl(creation_parameters.video_codec()));
++        video_decoder->reset(new StarfishVideoDecoderImpl(
++            creation_parameters.video_codec(),
++            creation_parameters.video_stream_info().color_metadata));
 +      } else if (creation_parameters.video_codec() == kSbMediaVideoCodecVp9) {
          video_decoder->reset(new VpxVideoDecoderImpl(
              creation_parameters.video_codec(),
              creation_parameters.output_mode(),
-@@ -206,6 +216,9 @@ bool PlayerComponents::Factory::OutputModeSupported(
+@@ -206,6 +217,9 @@ bool PlayerComponents::Factory::OutputModeSupported(
      SbPlayerOutputMode output_mode,
      SbMediaVideoCodec codec,
      SbDrmSystem drm_system) {

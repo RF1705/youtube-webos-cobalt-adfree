@@ -1,7 +1,7 @@
 diff --git a/starboard/webos/arm/BUILD.gn b/starboard/webos/arm/BUILD.gn
 --- a/starboard/webos/arm/BUILD.gn
 +++ b/starboard/webos/arm/BUILD.gn
-@@ -58,7 +58,7 @@ static_library("starboard_platform") {
+@@ -59,7 +59,7 @@ static_library("starboard_platform") {
      "//starboard/shared/starboard/player:video_dmp",
    ]
    deps = [
@@ -57,7 +57,18 @@ diff --git a/starboard/webos/arm/starfish_av_components.cc b/starboard/webos/arm
 index 485746b..0ffb4ad 100644
 --- a/starboard/webos/arm/starfish_av_components.cc
 +++ b/starboard/webos/arm/starfish_av_components.cc
-@@ -418,7 +418,8 @@ class Owner : public player::JobQueue::JobOwner {
+@@ -377,7 +377,9 @@ class Owner : public player::JobQueue::JobOwner {
+         // The video budget covers one held GOP during a seek retarget; normal
+         // playback keeps the much smaller CanAccept() thresholds.
+         state_({256, 1024 * 1024}, {kStarfishSeekHoldPackets, 32 * 1024 * 1024}) {
+-    initial_color_metadata_ = parameters.video_sample_info().color_metadata;
++    SbMediaVideoStreamInfo video{};
++    parameters.video_stream_info().ConvertTo(&video);
++    initial_color_metadata_ = video.color_metadata;
+     active_color_metadata_ = initial_color_metadata_;
+     BackgroundAudioSource(true);
+     api_thread_ = std::thread([this] { Run(); });
+@@ -426,7 +428,8 @@ class Owner : public player::JobQueue::JobOwner {
          FailLocked("unsupported raw packet timestamp"); return;
        }
        if (stream == Stream::kAudio) {
@@ -67,44 +78,27 @@ index 485746b..0ffb4ad 100644
          if (audio_.is_opus) {
            StarfishOpusConfig config;
            StarfishAudioTiming timing;
-@@ -461,7 +462,8 @@ class Owner : public player::JobQueue::JobOwner {
+@@ -469,7 +472,8 @@ class Owner : public player::JobQueue::JobOwner {
            // Raw AAC frames carry no container delay: PTS is presentation time.
          }
        } else {
--        const auto& info = buffer->video_sample_info();
+-        SbMediaVideoSampleInfo info = buffer->video_sample_info();
 +        SbMediaVideoSampleInfo info{};
 +        buffer->video_sample_info().ConvertTo(&info);
-         if (info.codec != video_codec_ ||
-             !IsVideoConfigurationSupported(video_codec_, info, mode_)) {
-           FailLocked("unsupported shared A/V video configuration"); return;
-@@ -506,12 +508,12 @@ class Owner : public player::JobQueue::JobOwner {
-     }
-     if (stream == Stream::kVideo && !first_video_) {
-       first_video_ = true; first_video_pts_ = packets.front().pts_us;
--      width_ = packets.front().buffer->video_sample_info().frame_width;
--      height_ = packets.front().buffer->video_sample_info().frame_height;
-+      width_ = packets.front().buffer->video_stream_info().frame_width;
-+      height_ = packets.front().buffer->video_stream_info().frame_height;
-       video_hdr_ = IsHdrTransfer(
--          packets.front().buffer->video_sample_info().color_metadata.transfer);
-+          packets.front().buffer->video_stream_info().color_metadata.transfer);
-       video_bits_ =
--          packets.front().buffer->video_sample_info().color_metadata.bits_per_channel;
-+          packets.front().buffer->video_stream_info().color_metadata.bits_per_channel;
-       Trace("first-input generation=%llu stream=video pts_us=%lld wait_us=%lld packets=%zu",
-             static_cast<unsigned long long>(state_.generation()),
-             static_cast<long long>(first_video_pts_),
-@@ -1038,7 +1040,8 @@ class Owner : public player::JobQueue::JobOwner {
+         const SbMediaColorMetadata resolved_color =
+             ResolveColorMetadata(info.color_metadata, next_color_metadata);
+         info.color_metadata = resolved_color;
+@@ -1065,7 +1069,8 @@ class Owner : public player::JobQueue::JobOwner {
        }
        if (ticket.generation != session.generation) return;
        if (stream == Stream::kVideo) {
 -        const auto& info = ticket.packet.buffer->video_sample_info();
 +        SbMediaVideoSampleInfo info{};
 +        ticket.packet.buffer->video_sample_info().ConvertTo(&info);
+         const SbMediaColorMetadata resolved_color =
+             ResolveColorMetadata(info.color_metadata, color_fallback);
          const int old_width = session.video_configuration.width();
-         const int old_height = session.video_configuration.height();
-         const auto configuration_result = session.video_configuration.Update(
-@@ -1736,7 +1739,7 @@ class Components : public filter::PlayerComponents {
+@@ -1767,7 +1772,7 @@ class Components : public filter::PlayerComponents {
  
  bool TryCreateStarfishAvComponents(
      const filter::PlayerComponents::Factory::CreationParameters& parameters,
@@ -113,7 +107,7 @@ index 485746b..0ffb4ad 100644
    const int mode = SharedAvBackendMode();
    if (mode == 0) return false;
    // A still-owned or quarantined native session can retain both the exported
-@@ -1764,8 +1767,10 @@ bool TryCreateStarfishAvComponents(
+@@ -1795,8 +1800,10 @@ bool TryCreateStarfishAvComponents(
            parameters.audio_codec(), parameters.video_codec());
      return false;
    }
@@ -151,7 +145,7 @@ diff --git a/starboard/webos/arm/starfish_video_decoder.cc b/starboard/webos/arm
 index 1a7eee5..6f8f5d4 100644
 --- a/starboard/webos/arm/starfish_video_decoder.cc
 +++ b/starboard/webos/arm/starfish_video_decoder.cc
-@@ -371,7 +371,9 @@ void StarfishVideoDecoder::WriteInputBuffers(
+@@ -381,7 +381,9 @@ void StarfishVideoDecoder::WriteInputBuffers(
  void StarfishVideoDecoder::FeedBuffer(
      const scoped_refptr<InputBuffer>& input_buffer) {
    SB_DCHECK(decoder_thread_->BelongsToCurrentThread());
@@ -175,7 +169,7 @@ diff --git a/starboard/webos/arm/starfish_video_decoder.h b/starboard/webos/arm/
  #include "starboard/media.h"
  #include "starboard/shared/starboard/player/filter/video_decoder_internal.h"
  #include "starboard/shared/starboard/player/job_queue.h"
-@@ -62,8 +63,8 @@ class StarfishVideoDecoder
+@@ -64,8 +65,8 @@ class StarfishVideoDecoder
                               void* context);
  
    SbMediaVideoCodec codec_;

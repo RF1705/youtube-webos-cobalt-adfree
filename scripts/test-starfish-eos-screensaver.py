@@ -79,6 +79,7 @@ FIXTURE = r'''
 #include <vector>
 
 #include "starfish_av_session_state.h"
+#include "starfish_color_metadata.h"
 #include "starfish_optional_apis.h"
 #include "starfish_rate_replay.h"
 #include "starfish_rate_transition.h"
@@ -331,10 +332,23 @@ using SbMediaTransferId = int;
 constexpr int kSbMediaTransferIdSmpteSt2084 = 16;
 constexpr int kSbMediaTransferIdAribStdB67 = 18;
 
+struct SbMediaMasteringMetadata {
+  float primary_r_chromaticity_x = 0.0f, primary_r_chromaticity_y = 0.0f;
+  float primary_g_chromaticity_x = 0.0f, primary_g_chromaticity_y = 0.0f;
+  float primary_b_chromaticity_x = 0.0f, primary_b_chromaticity_y = 0.0f;
+  float white_point_chromaticity_x = 0.0f, white_point_chromaticity_y = 0.0f;
+  float luminance_min = 0.0f, luminance_max = 0.0f;
+};
+struct SbMediaColorMetadata {
+  unsigned int bits_per_channel = 0;
+  SbMediaMasteringMetadata mastering_metadata{};
+  unsigned int max_cll = 0, max_fall = 0;
+  int primaries = 0, transfer = 0, matrix = 0, range = 0;
+};
 struct VideoInfo {
   int frame_width = 1920, frame_height = 1080;
   bool is_key_frame = false;
-  struct { int transfer = 1, bits_per_channel = 8; } color_metadata;
+  SbMediaColorMetadata color_metadata{8, {}, 0, 0, 1, 1, 1, 1};
 };
 using SbMediaVideoSampleInfo = VideoInfo;
 struct Buffer {
@@ -515,6 +529,8 @@ struct Owner {
   double rate_ = 1, applied_rate_ = 1, volume_ = 1;
   std::string error_;
   std::string hdr_payload_;
+  SbMediaColorMetadata initial_color_metadata_{};
+  SbMediaColorMetadata active_color_metadata_{};
 
   void ReleasePrearmedWindowOnTeardown() {
     bool release_window;

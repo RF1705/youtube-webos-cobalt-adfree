@@ -25,6 +25,7 @@
 #include "starboard/webos/arm/shared_av_experiment.h"
 #include "starboard/webos/arm/starfish_audio_timing.h"
 #include "starboard/webos/arm/starfish_av_session_state.h"
+#include "starboard/webos/arm/starfish_color_metadata.h"
 #include "starboard/webos/arm/starfish_optional_apis.h"
 #include "starboard/webos/arm/starfish_video_configuration.h"
 #include "starboard/webos/arm/starfish_rate_replay.h"
@@ -376,6 +377,8 @@ class Owner : public player::JobQueue::JobOwner {
         // The video budget covers one held GOP during a seek retarget; normal
         // playback keeps the much smaller CanAccept() thresholds.
         state_({256, 1024 * 1024}, {kStarfishSeekHoldPackets, 32 * 1024 * 1024}) {
+    initial_color_metadata_ = parameters.video_sample_info().color_metadata;
+    active_color_metadata_ = initial_color_metadata_;
     BackgroundAudioSource(true);
     api_thread_ = std::thread([this] { Run(); });
     Schedule([this] { PollWorker(); }, kPoll);
@@ -408,6 +411,11 @@ class Owner : public player::JobQueue::JobOwner {
     std::vector<State::Packet> packets;
     StarfishVideoConfiguration next_video_configuration =
         queued_video_configuration_;
+    SbMediaColorMetadata next_color_metadata = active_color_metadata_;
+    std::string next_hdr_payload = hdr_payload_;
+    int first_video_width = 0, first_video_height = 0;
+    SbMediaColorMetadata first_video_color_metadata{};
+    bool have_first_video_info = false;
     for (const auto& buffer : buffers) {
       if (!buffer || buffer->size() <= 0 || buffer->drm_info() ||
           buffer->sample_type() != (stream == Stream::kAudio ? kSbMediaTypeAudio : kSbMediaTypeVideo)) {
@@ -461,15 +469,18 @@ class Owner : public player::JobQueue::JobOwner {
           // Raw AAC frames carry no container delay: PTS is presentation time.
         }
       } else {
-        const auto& info = buffer->video_sample_info();
+        SbMediaVideoSampleInfo info = buffer->video_sample_info();
+        const SbMediaColorMetadata resolved_color =
+            ResolveColorMetadata(info.color_metadata, next_color_metadata);
+        info.color_metadata = resolved_color;
         if (info.codec != video_codec_ ||
             !IsVideoConfigurationSupported(video_codec_, info, mode_)) {
           FailLocked("unsupported shared A/V video configuration"); return;
         }
-        const bool hdr = IsHdrTransfer(info.color_metadata.transfer);
+        const bool hdr = IsHdrTransfer(resolved_color.transfer);
         const auto configuration_result = next_video_configuration.Update(
             info.frame_width, info.frame_height, hdr,
-            info.color_metadata.bits_per_channel, info.is_key_frame);
+            resolved_color.bits_per_channel, info.is_key_frame);
         if (configuration_result ==
             StarfishVideoConfiguration::UpdateResult::kColorChanged) {
           FailLocked("shared A/V color configuration change requires a new player");
@@ -480,9 +491,21 @@ class Owner : public player::JobQueue::JobOwner {
           FailLocked("shared A/V resolution change requires a video keyframe");
           return;
         }
-        if (hdr) hdr_payload_ = BuildHdrInfoPayload(info.color_metadata);
+        if (HasColorMetadata(resolved_color)) {
+          next_color_metadata = resolved_color;
+        }
+        if (hdr) {
+          const std::string payload = BuildHdrInfoPayload(resolved_color);
+          if (!payload.empty()) next_hdr_payload = payload;
+        }
         if (!first_video_ && packets.empty() && !info.is_key_frame) {
           FailLocked("shared A/V restart needs a video keyframe"); return;
+        }
+        if (!have_first_video_info) {
+          first_video_width = info.frame_width;
+          first_video_height = info.frame_height;
+          first_video_color_metadata = resolved_color;
+          have_first_video_info = true;
         }
       }
       packets.push_back({buffer, static_cast<size_t>(buffer->size()), pts,
@@ -493,8 +516,11 @@ class Owner : public player::JobQueue::JobOwner {
     if (result != State::EnqueueResult::kAccepted) {
       FailLocked("shared A/V input batch exceeds queue budget or arrived after EOS"); return;
     }
-    if (stream == Stream::kVideo)
+    if (stream == Stream::kVideo) {
       queued_video_configuration_ = next_video_configuration;
+      active_color_metadata_ = next_color_metadata;
+      hdr_payload_ = next_hdr_payload;
+    }
     if (stream == Stream::kAudio && !first_audio_) {
       first_audio_ = true; first_audio_pts_ = packets.front().pts_us;
       audio_origin_ = packets.front().buffer->timestamp() == 0;
@@ -506,12 +532,10 @@ class Owner : public player::JobQueue::JobOwner {
     }
     if (stream == Stream::kVideo && !first_video_) {
       first_video_ = true; first_video_pts_ = packets.front().pts_us;
-      width_ = packets.front().buffer->video_sample_info().frame_width;
-      height_ = packets.front().buffer->video_sample_info().frame_height;
-      video_hdr_ = IsHdrTransfer(
-          packets.front().buffer->video_sample_info().color_metadata.transfer);
-      video_bits_ =
-          packets.front().buffer->video_sample_info().color_metadata.bits_per_channel;
+      width_ = first_video_width;
+      height_ = first_video_height;
+      video_hdr_ = IsHdrTransfer(first_video_color_metadata.transfer);
+      video_bits_ = first_video_color_metadata.bits_per_channel;
       Trace("first-input generation=%llu stream=video pts_us=%lld wait_us=%lld packets=%zu",
             static_cast<unsigned long long>(state_.generation()),
             static_cast<long long>(first_video_pts_),
@@ -564,6 +588,7 @@ class Owner : public player::JobQueue::JobOwner {
     input_wait_started_ = SbTimeGetMonotonicNow();
     audio_eos_ = video_eos_ = first_audio_ = first_video_ = false;
     queued_video_configuration_.Reset();
+    active_color_metadata_ = initial_color_metadata_;
     video_hdr_ = false; video_bits_ = 0; hdr_payload_.clear();
     ready_ = preroll_sent_ = end_sent_ = playing_ = have_frame_ = false;
     bounds_dirty_ = true;
@@ -1019,6 +1044,7 @@ class Owner : public player::JobQueue::JobOwner {
     }
     for (unsigned i = 0; i < 8 && Current(session.generation); ++i) {
       State::FeedTicket ticket{};
+      SbMediaColorMetadata color_fallback{};
       auto& replay = stream == Stream::kAudio ? session.audio_replay : session.video_replay;
       const bool replay_packet = session.replaying;
       {
@@ -1035,16 +1061,19 @@ class Owner : public player::JobQueue::JobOwner {
           ++(stream == Stream::kAudio ? session.audio_limit_hits : session.video_limit_hits);
           return;
         }
+        color_fallback = active_color_metadata_;
       }
       if (ticket.generation != session.generation) return;
       if (stream == Stream::kVideo) {
         const auto& info = ticket.packet.buffer->video_sample_info();
+        const SbMediaColorMetadata resolved_color =
+            ResolveColorMetadata(info.color_metadata, color_fallback);
         const int old_width = session.video_configuration.width();
         const int old_height = session.video_configuration.height();
         const auto configuration_result = session.video_configuration.Update(
             info.frame_width, info.frame_height,
-            IsHdrTransfer(info.color_metadata.transfer),
-            info.color_metadata.bits_per_channel, info.is_key_frame);
+            IsHdrTransfer(resolved_color.transfer),
+            resolved_color.bits_per_channel, info.is_key_frame);
         if (configuration_result == StarfishVideoConfiguration::UpdateResult::
                                         kResolutionChanged) {
           ApplicationSdl::Get()->SetVideoResolution(info.frame_width,
@@ -1671,6 +1700,8 @@ class Owner : public player::JobQueue::JobOwner {
   double rate_ = 1, applied_rate_ = 1, volume_ = 1;
   std::string error_;
   std::string hdr_payload_;
+  SbMediaColorMetadata initial_color_metadata_{};
+  SbMediaColorMetadata active_color_metadata_{};
   filter::ErrorCB error_cb_;
   filter::PrerolledCB audio_preroll_, video_preroll_;
   filter::EndedCB audio_end_, video_end_;

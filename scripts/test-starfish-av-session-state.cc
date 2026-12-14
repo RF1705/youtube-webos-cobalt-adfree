@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "starfish_av_session_state.h"
+#include "starfish_color_metadata.h"
 #include "starfish_rate_transition.h"
 #include "starfish_audio_timing.h"
 #include "shared_av_experiment.h"
@@ -828,6 +829,169 @@ void TestRateRestartPlan() {
                                  0, 4000000, &plan));
 }
 
+void TestColorMetadataFallback() {
+  using starboard::shared::webos::HasColorMetadata;
+  using starboard::shared::webos::ResolveColorMetadata;
+
+  struct FakeMastering {
+    float primary_r_chromaticity_x = 0.0f;
+    float primary_r_chromaticity_y = 0.0f;
+    float primary_g_chromaticity_x = 0.0f;
+    float primary_g_chromaticity_y = 0.0f;
+    float primary_b_chromaticity_x = 0.0f;
+    float primary_b_chromaticity_y = 0.0f;
+    float white_point_chromaticity_x = 0.0f;
+    float white_point_chromaticity_y = 0.0f;
+    float luminance_min = 0.0f;
+    float luminance_max = 0.0f;
+  };
+  struct FakeColorMetadata {
+    unsigned int bits_per_channel = 0;
+    FakeMastering mastering_metadata{};
+    unsigned int max_cll = 0;
+    unsigned int max_fall = 0;
+    int primaries = 0;
+    int transfer = 0;
+    int matrix = 0;
+    int range = 0;
+  };
+
+  // Starboard media.h enum values (SB 13 and SB 14).
+  constexpr int kPrimaryBt709 = 1;
+  constexpr int kPrimaryUnspecified = 2;
+  constexpr int kPrimaryBt2020 = 9;
+  constexpr int kPrimaryUnknown = 1000;
+  constexpr int kTransferBt709 = 1;
+  constexpr int kTransferUnspecified = 2;
+  constexpr int kTransferSmpteSt2084 = 16;
+  constexpr int kTransferAribStdB67 = 18;
+  constexpr int kTransferUnknown = 1000;
+  constexpr int kMatrixBt709 = 1;
+  constexpr int kMatrixUnspecified = 2;
+  constexpr int kMatrixBt2020Ncl = 9;
+  constexpr int kMatrixInvalid = 255;
+  constexpr int kRangeLimited = 1;
+
+  FakeColorMetadata hdr10{};
+  hdr10.bits_per_channel = 10;
+  hdr10.primaries = kPrimaryBt2020;
+  hdr10.transfer = kTransferSmpteSt2084;
+  hdr10.matrix = kMatrixBt2020Ncl;
+  hdr10.range = kRangeLimited;
+  hdr10.mastering_metadata = {0.708f, 0.292f, 0.170f, 0.797f, 0.131f,
+                              0.046f, 0.3127f, 0.3290f, 0.005f, 1000.0f};
+  hdr10.max_cll = 1100;
+  hdr10.max_fall = 180;
+  assert(HasColorMetadata(hdr10));
+
+  // 1. Zero-initialized sample (Cobalt 25 / Starboard 14 InputBuffer) falls
+  // back completely to creation-time HDR10 metadata.
+  const FakeColorMetadata zeroed{};
+  assert(!HasColorMetadata(zeroed));
+  const auto from_zero = ResolveColorMetadata(zeroed, hdr10);
+  assert(from_zero.bits_per_channel == 10);
+  assert(from_zero.transfer == kTransferSmpteSt2084);
+  assert(from_zero.primaries == kPrimaryBt2020);
+  assert(from_zero.matrix == kMatrixBt2020Ncl);
+  assert(from_zero.max_cll == 1100 && from_zero.max_fall == 180);
+  assert(from_zero.mastering_metadata.luminance_max == 1000.0f);
+
+  // 2. Explicitly Unspecified/Unknown/Invalid values are also treated as empty.
+  FakeColorMetadata unspecified{};
+  unspecified.primaries = kPrimaryUnspecified;
+  unspecified.transfer = kTransferUnspecified;
+  unspecified.matrix = kMatrixUnspecified;
+  assert(!HasColorMetadata(unspecified));
+  assert(ResolveColorMetadata(unspecified, hdr10).transfer ==
+         kTransferSmpteSt2084);
+
+  FakeColorMetadata unknown{};
+  unknown.primaries = kPrimaryUnknown;
+  unknown.transfer = kTransferUnknown;
+  unknown.matrix = kMatrixInvalid;
+  assert(!HasColorMetadata(unknown));
+  assert(ResolveColorMetadata(unknown, hdr10).bits_per_channel == 10);
+
+  // 3. Empty sample with empty fallback stays empty without inventing HDR.
+  const auto both_empty = ResolveColorMetadata(unspecified, zeroed);
+  assert(!HasColorMetadata(both_empty));
+  assert(both_empty.transfer == kTransferUnspecified);
+
+  // 4. Partial HDR10 sample (same PQ transfer, missing mastering/MaxCLL/MaxFALL
+  // or missing bit depth) preserves static HDR fields from fallback.
+  FakeColorMetadata partial_hdr10{};
+  partial_hdr10.bits_per_channel = 10;
+  partial_hdr10.transfer = kTransferSmpteSt2084;
+  partial_hdr10.primaries = kPrimaryBt2020;
+  partial_hdr10.matrix = kMatrixBt2020Ncl;
+  assert(HasColorMetadata(partial_hdr10));
+  const auto merged = ResolveColorMetadata(partial_hdr10, hdr10);
+  assert(merged.bits_per_channel == 10 &&
+         merged.transfer == kTransferSmpteSt2084);
+  assert(merged.range == kRangeLimited);
+  assert(merged.max_cll == 1100 && merged.max_fall == 180);
+  assert(merged.mastering_metadata.primary_r_chromaticity_x == 0.708f);
+  assert(merged.mastering_metadata.luminance_max == 1000.0f);
+
+  FakeColorMetadata transfer_only_hdr10{};
+  transfer_only_hdr10.transfer = kTransferSmpteSt2084;
+  const auto filled = ResolveColorMetadata(transfer_only_hdr10, hdr10);
+  assert(filled.bits_per_channel == 10 && filled.primaries == kPrimaryBt2020 &&
+         filled.matrix == kMatrixBt2020Ncl && filled.max_cll == 1100);
+
+  // Sample-supplied static HDR metadata is never overwritten by fallback.
+  FakeColorMetadata updated_hdr10 = partial_hdr10;
+  updated_hdr10.max_cll = 4000;
+  updated_hdr10.max_fall = 400;
+  updated_hdr10.mastering_metadata.luminance_min = 0.001f;
+  updated_hdr10.mastering_metadata.luminance_max = 4000.0f;
+  const auto kept = ResolveColorMetadata(updated_hdr10, hdr10);
+  assert(kept.max_cll == 4000 && kept.max_fall == 400);
+  assert(kept.mastering_metadata.luminance_max == 4000.0f);
+  assert(kept.mastering_metadata.primary_r_chromaticity_x == 0.708f);
+
+  // 5. Genuine HDR -> SDR, SDR -> HDR, PQ -> HLG, and 10-bit -> 12-bit
+  // switches are preserved so StarfishVideoConfiguration detects kColorChanged.
+  FakeColorMetadata sdr{};
+  sdr.bits_per_channel = 8;
+  sdr.primaries = kPrimaryBt709;
+  sdr.transfer = kTransferBt709;
+  sdr.matrix = kMatrixBt709;
+  const auto hdr_to_sdr = ResolveColorMetadata(sdr, hdr10);
+  assert(hdr_to_sdr.bits_per_channel == 8 &&
+         hdr_to_sdr.transfer == kTransferBt709 && hdr_to_sdr.max_cll == 0);
+
+  const auto sdr_to_hdr = ResolveColorMetadata(hdr10, sdr);
+  assert(sdr_to_hdr.bits_per_channel == 10 &&
+         sdr_to_hdr.transfer == kTransferSmpteSt2084);
+
+  FakeColorMetadata hlg{};
+  hlg.bits_per_channel = 10;
+  hlg.primaries = kPrimaryBt2020;
+  hlg.transfer = kTransferAribStdB67;
+  hlg.matrix = kMatrixBt2020Ncl;
+  const auto pq_to_hlg = ResolveColorMetadata(hlg, hdr10);
+  assert(pq_to_hlg.transfer == kTransferAribStdB67 && pq_to_hlg.max_cll == 0 &&
+         pq_to_hlg.mastering_metadata.luminance_max == 0.0f);
+
+  FakeColorMetadata hdr12 = partial_hdr10;
+  hdr12.bits_per_channel = 12;
+  const auto ten_to_twelve = ResolveColorMetadata(hdr12, hdr10);
+  assert(ten_to_twelve.bits_per_channel == 12);
+
+  // 6. Seek preserves creation-time fallback when post-seek samples are empty.
+  const FakeColorMetadata initial = hdr10;
+  FakeColorMetadata active = initial;
+  active = ResolveColorMetadata(updated_hdr10, active);
+  assert(active.max_cll == 4000);
+  // Seek resets active back to initial.
+  active = initial;
+  const auto post_seek = ResolveColorMetadata(zeroed, active);
+  assert(post_seek.bits_per_channel == 10 &&
+         post_seek.transfer == kTransferSmpteSt2084 &&
+         post_seek.max_cll == 1100);
+}
+
 }  // namespace
 
 int main() {
@@ -838,6 +1002,7 @@ int main() {
   TestAacConfigAndPlan();
   TestCobaltAudioTiming();
   TestVideoConfigurationTransitions();
+  TestColorMetadataFallback();
   TestQueues();
   TestGenerationsAndOwnership();
   TestSeekSnapPolicy();

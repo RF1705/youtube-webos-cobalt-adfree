@@ -22,7 +22,9 @@ class StarfishVideoDecoder
     : public starboard::player::filter::VideoDecoder,
       private starboard::player::JobQueue::JobOwner {
  public:
-  explicit StarfishVideoDecoder(SbMediaVideoCodec codec);
+  explicit StarfishVideoDecoder(
+      SbMediaVideoCodec codec,
+      const SbMediaColorMetadata& initial_color_metadata = {});
   ~StarfishVideoDecoder() override;
 
   void Initialize(const DecoderStatusCB& decoder_status_cb,
@@ -76,6 +78,8 @@ class StarfishVideoDecoder
   int video_width_ = 0;
   int video_height_ = 0;
   std::string last_hdr_payload_;
+  SbMediaColorMetadata initial_color_metadata_{};
+  SbMediaColorMetadata active_color_metadata_{};
   bool play_issued_ = false;
   bool pause_issued_ = false;
   bool startup_play_accepted_ = false;

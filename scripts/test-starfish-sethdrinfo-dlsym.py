@@ -257,6 +257,9 @@ def verify_decoder_object_nm_u(root: Path) -> None:
     arm_dir = include_root / "starboard/webos/arm"
     arm_dir.mkdir(parents=True, exist_ok=True)
     (arm_dir / "starfish_video_decoder.h").symlink_to(DECODER_H)
+    (arm_dir / "starfish_color_metadata.h").symlink_to(
+        WEBOS_ARM / "starfish_color_metadata.h"
+    )
     (arm_dir / "starfish_optional_apis.h").symlink_to(OPTIONAL_APIS_H)
 
     decoder_obj = root / "starfish_video_decoder.o"

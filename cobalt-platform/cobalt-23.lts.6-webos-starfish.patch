@@ -18,7 +18,7 @@ diff --git a/starboard/linux/shared/player_components_factory.cc b/starboard/lin
  
        const SbTime kVideoSinkRenderInterval = 10 * kSbTimeMillisecond;
  
-@@ -118,7 +121,14 @@ class PlayerComponentsFactory : public PlayerComponents::Factory {
+@@ -118,7 +121,15 @@ class PlayerComponentsFactory : public PlayerComponents::Factory {
  
        video_decoder->reset();
  
@@ -28,13 +28,14 @@ diff --git a/starboard/linux/shared/player_components_factory.cc b/starboard/lin
 +           creation_parameters.video_codec() == kSbMediaVideoCodecVp9 ||
 +           creation_parameters.video_codec() == kSbMediaVideoCodecAv1)) {
 +        SB_LOG(INFO) << "Playing video using webOS Starfish hardware decoder.";
-+        video_decoder->reset(
-+            new StarfishVideoDecoderImpl(creation_parameters.video_codec()));
++        video_decoder->reset(new StarfishVideoDecoderImpl(
++            creation_parameters.video_codec(),
++            creation_parameters.video_sample_info().color_metadata));
 +      } else if (creation_parameters.video_codec() == kSbMediaVideoCodecVp9) {
          video_decoder->reset(new VpxVideoDecoderImpl(
              creation_parameters.video_codec(),
              creation_parameters.output_mode(),
-@@ -190,6 +200,9 @@ scoped_ptr<PlayerComponents::Factory> PlayerComponents::Factory::Create() {
+@@ -190,6 +201,9 @@ scoped_ptr<PlayerComponents::Factory> PlayerComponents::Factory::Create() {
  bool VideoDecoder::OutputModeSupported(SbPlayerOutputMode output_mode,
                                         SbMediaVideoCodec codec,
                                         SbDrmSystem drm_system) {

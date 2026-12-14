@@ -13,6 +13,7 @@ import tempfile
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DECODER_CC = REPO_ROOT / "cobalt-platform/webos/arm/starfish_video_decoder.cc"
 DECODER_H = REPO_ROOT / "cobalt-platform/webos/arm/starfish_video_decoder.h"
+COLOR_METADATA_H = REPO_ROOT / "cobalt-platform/webos/arm/starfish_color_metadata.h"
 OPTIONAL_APIS_H = REPO_ROOT / "cobalt-platform/webos/arm/starfish_optional_apis.h"
 
 STUB_HEADERS = {
@@ -236,6 +237,7 @@ struct SbMediaMasteringMetadata {
 };
 
 struct SbMediaColorMetadata {
+  unsigned int bits_per_channel = 0;
   SbMediaTransferId transfer = kSbMediaTransferIdUnspecified;
   int primaries = 0;
   int matrix = 0;
@@ -584,13 +586,57 @@ void TestWriteInputBuffersAfterSuccessfulInitialize() {
   assert(ApplicationSdl::Get()->release_calls() == releases_before + 1);
 }
 
+std::vector<std::string> g_hdr_payloads;
+
+extern "C" bool _ZN17StarfishMediaAPIs10setHdrInfoEPKc(StarfishMediaAPIs*,
+                                                      const char* payload) {
+  g_hdr_payloads.emplace_back(payload ? payload : "");
+  return true;
+}
+
+void TestHdrFallbackFromInitialColorMetadata() {
+  ApplicationSdl::Get()->set_acquire_succeeds(true);
+  GetStarfishCounters() = StarfishStubCounters{};
+  g_hdr_payloads.clear();
+
+  SbMediaColorMetadata hdr10{};
+  hdr10.bits_per_channel = 10;
+  hdr10.primaries = 9;
+  hdr10.transfer = kSbMediaTransferIdSmpteSt2084;
+  hdr10.matrix = 9;
+  hdr10.max_cll = 1100;
+  hdr10.max_fall = 180;
+
+  {
+    StarfishVideoDecoder decoder(kSbMediaVideoCodecVp9, hdr10);
+    decoder.Initialize(
+        [](VideoDecoder::Status, const starboard::scoped_refptr<VideoFrame>&) {},
+        [](SbPlayerError, const std::string&) { assert(false); });
+    // InputBuffer carries default/zeroed color_metadata (Cobalt 25 / SB 14).
+    decoder.WriteInputBuffers(MakeSingleBuffer());
+    assert(GetStarfishCounters().load_calls == 1);
+    assert(g_hdr_payloads.size() == 1);
+    assert(g_hdr_payloads[0].find("\"hdrType\":\"HDR10\"") != std::string::npos);
+    assert(g_hdr_payloads[0].find("\"maxContentLightLevel\":1100") !=
+           std::string::npos);
+    assert(g_hdr_payloads[0].find("\"maxPicAverageLightLevel\":180") !=
+           std::string::npos);
+
+    // Subsequent zeroed buffer after Reset() stays clean and deduplicated.
+    decoder.Reset();
+    decoder.WriteInputBuffers(MakeSingleBuffer());
+    assert(GetStarfishCounters().feed_calls == 2);
+  }
+}
+
 }  // namespace
 
 int main() {
   TestWriteInputBuffersAfterFailedInitialize();
   TestWriteInputBuffersBeforeInitialize();
   TestWriteInputBuffersAfterSuccessfulInitialize();
-  std::cout << "StarfishVideoDecoder null decoder_thread_ guard tests passed\n";
+  TestHdrFallbackFromInitialColorMetadata();
+  std::cout << "StarfishVideoDecoder null decoder_thread_ and HDR fallback tests passed\n";
   return 0;
 }
 """
@@ -608,6 +654,9 @@ def main() -> None:
         header_link = include_root / "starboard/webos/arm/starfish_video_decoder.h"
         header_link.parent.mkdir(parents=True, exist_ok=True)
         header_link.symlink_to(DECODER_H)
+        (include_root / "starboard/webos/arm/starfish_color_metadata.h").symlink_to(
+            COLOR_METADATA_H
+        )
         (include_root / "starboard/webos/arm/starfish_optional_apis.h").symlink_to(
             OPTIONAL_APIS_H
         )
@@ -625,6 +674,7 @@ def main() -> None:
                 "-Werror",
                 "-fsanitize=undefined",
                 "-fno-sanitize-recover=all",
+                "-rdynamic",
                 f"-I{include_root}",
                 str(DECODER_CC),
                 str(test_cc),
