@@ -249,6 +249,19 @@ index d754b9643..bf6f1bd94 100644
  
    // 5. 6. Not needed by Cobalt.
  
+diff --git a/cobalt/media/base/sbplayer_bridge.cc b/cobalt/media/base/sbplayer_bridge.cc
+--- a/cobalt/media/base/sbplayer_bridge.cc
++++ b/cobalt/media/base/sbplayer_bridge.cc
+@@ -89,8 +89,9 @@ void SetStreamInfo(
+   sample_info->stream_info.mime = stream_info.mime;
+   sample_info->stream_info.max_video_capabilities =
+       stream_info.max_video_capabilities;
+   sample_info->stream_info.frame_width = stream_info.frame_width;
+   sample_info->stream_info.frame_height = stream_info.frame_height;
++  sample_info->stream_info.color_metadata = stream_info.color_metadata;
+ }
+ 
+ void SetStreamInfo(const SbMediaVideoStreamInfo& stream_info,
 diff --git a/cobalt/media/media_module.cc b/cobalt/media/media_module.cc
 index ab4544fed..618ce1d25 100644
 --- a/cobalt/media/media_module.cc
