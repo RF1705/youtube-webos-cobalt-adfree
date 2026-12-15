@@ -1307,3 +1307,47 @@ diff --git a/base/allocator/partition_allocator/partition_alloc_check.h b/base/a
  
  #if BUILDFLAG(PA_DCHECK_IS_ON)
  #define PA_DCHECK(condition) PA_CHECK(condition)
+diff --git a/cobalt/loader/image/image_data_decoder.cc b/cobalt/loader/image/image_data_decoder.cc
+--- a/cobalt/loader/image/image_data_decoder.cc
++++ b/cobalt/loader/image/image_data_decoder.cc
+@@ -14,8 +14,9 @@
+ 
+ #include "cobalt/loader/image/image_data_decoder.h"
+ 
+-#include <algorithm>
+-#include <memory>
++#include <algorithm>
++#include <cstring>
++#include <memory>
+ #include <utility>
+ 
+ #include "base/trace_event/trace_event.h"
+@@ -57,13 +58,21 @@
+       input_size = size - offset;
+       offset += input_size;
+     } else {
+-      DCHECK_GE(kMaxBufferSizeBytes, data_buffer_.size());
+-      size_t fill_buffer_size =
+-          std::min(kMaxBufferSizeBytes - data_buffer_.size(), size - offset);
+-
+-      // Append new data to data_buffer
+-      data_buffer_.insert(data_buffer_.end(), data + offset,
+-                          data + offset + fill_buffer_size);
++      const size_t buffered_size = data_buffer_.size();
++      if (buffered_size > kMaxBufferSizeBytes) {
++        LOG(ERROR) << "Image data buffer exceeds maximum size.";
++        state_ = kError;
++        return;
++      }
++      const size_t fill_buffer_size =
++          std::min(kMaxBufferSizeBytes - buffered_size, size - offset);
++
++      // Grow the buffer before copying to avoid GCC's range-insert diagnostic.
++      if (fill_buffer_size != 0) {
++        data_buffer_.resize(buffered_size + fill_buffer_size);
++        std::memcpy(data_buffer_.data() + buffered_size, data + offset,
++                    fill_buffer_size);
++      }
+ 
+       input_bytes = &data_buffer_[0];
+       input_size = data_buffer_.size();
