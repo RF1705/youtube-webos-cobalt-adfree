@@ -1261,3 +1261,49 @@ diff --git a/cobalt/css_parser/parser.cc b/cobalt/css_parser/parser.cc
 -#pragma gcc diagnostic pop
 +#pragma GCC diagnostic pop
  #endif
+diff --git a/base/allocator/partition_allocator/partition_alloc_base/check.h b/base/allocator/partition_allocator/partition_alloc_base/check.h
+--- a/base/allocator/partition_allocator/partition_alloc_base/check.h
++++ b/base/allocator/partition_allocator/partition_alloc_base/check.h
+@@ -113,10 +113,8 @@
+   PA_UNLIKELY(!(condition)) ? PA_IMMEDIATE_CRASH() \
+                             : PA_EAT_CHECK_STREAM_PARAMS()
+ 
+-// TODO(1151236): base/test/gtest_util.h uses CHECK_WILL_STREAM(). After
+-// copying (or removing) gtest_util.h and removing gtest_uti.h from partition
+-// allocator's DEPS, rename or remove CHECK_WILL_STREAM().
+-#define CHECK_WILL_STREAM() false
++// Keep PartitionAlloc's streaming policy separate from base/check.h.
++#define PA_BASE_CHECK_WILL_STREAM() false
+ 
+ #define PA_BASE_PCHECK(condition)                                        \
+   PA_LAZY_CHECK_STREAM(                                                  \
+@@ -134,7 +132,7 @@
+           .stream(),                                           \
+       !PA_ANALYZER_ASSUME_TRUE(condition))
+ 
+-#define CHECK_WILL_STREAM() true
++#define PA_BASE_CHECK_WILL_STREAM() true
+ 
+ #define PA_BASE_PCHECK(condition)                               \
+   PA_LAZY_CHECK_STREAM(                                         \
+diff --git a/base/allocator/partition_allocator/partition_alloc_check.h b/base/allocator/partition_allocator/partition_alloc_check.h
+--- a/base/allocator/partition_allocator/partition_alloc_check.h
++++ b/base/allocator/partition_allocator/partition_alloc_check.h
+@@ -30,7 +30,7 @@
+ // - Otherwise, crash immediately. This provides worse error messages though.
+ #if BUILDFLAG(USE_PARTITION_ALLOC_AS_MALLOC)
+ // For official build discard log strings to reduce binary bloat.
+-#if !CHECK_WILL_STREAM()
++#if !PA_BASE_CHECK_WILL_STREAM()
+ // See base/check.h for implementation details.
+ #define PA_CHECK(condition)                        \
+   PA_UNLIKELY(!(condition)) ? PA_IMMEDIATE_CRASH() \
+@@ -44,7 +44,7 @@
+   ? ::partition_alloc::internal::logging::RawCheck(                        \
+         __FILE__ "(" PA_STRINGIFY(__LINE__) ") Check failed: " #condition) \
+   : PA_EAT_CHECK_STREAM_PARAMS()
+-#endif  // !CHECK_WILL_STREAM()
++#endif  // !PA_BASE_CHECK_WILL_STREAM()
+ 
+ #if BUILDFLAG(PA_DCHECK_IS_ON)
+ #define PA_DCHECK(condition) PA_CHECK(condition)
