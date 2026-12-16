@@ -52,5 +52,46 @@ int main() {
   assert(!WebosIsPreload(R"({"event":"launch","preload":false})"));
   assert(!WebosIsPreload(R"({"event":"launch","reason":"user"})"));
   assert(!WebosIsPreload(R"({"event":"preload)"));
-  std::puts("webOS launch parsing: 22 cases passed");
+  using ::starboard::shared::webos::WebosAddLaunchSwitches;
+  using Args = std::vector<std::string>;
+  const std::string dial = "additionalDataUrl=http%3A%2F%2Flocalhost%3A"
+                           "18181%2Fapps%2FYouTube%2Fdial_data";
+  const std::string menu = "--url=https://www.youtube.com/tv?launch=menu&" + dial;
+  const std::string hidden = "--url=https://www.youtube.com/tv?" + dial;
+  const std::string target = "https://www.youtube.com/watch?v=abc";
+  const auto check = [&](Args args, bool preload, const std::string& link,
+                         bool positional, const Args& expected) {
+    WebosAddLaunchSwitches(args, preload, link, positional);
+    assert(args == expected);
+  };
+  for (bool positional : {false, true}) {
+    check({"cobalt"}, false, "", positional, {"cobalt", menu});
+    check({"cobalt"}, true, "", positional, {"cobalt", hidden, "--preload"});
+    check({"cobalt", "--preload"}, false, "", positional,
+          {"cobalt", "--preload", hidden});
+    check({"cobalt", "-preload"}, true, "", positional,
+          {"cobalt", "-preload", hidden});
+    check({"cobalt", "--preload=true"}, false, "", positional,
+          {"cobalt", "--preload=true", hidden});
+    check({"cobalt", "--url=" + target}, true, "", positional,
+          {"cobalt", "--url=" + target, "--preload"});
+    check({"cobalt", "-url=" + target}, false, "", positional,
+          {"cobalt", "-url=" + target});
+    // A bare switch remains explicit; Cobalt does not consume the next arg.
+    check({"cobalt", "--url", target}, false, "", positional,
+          {"cobalt", "--url", target});
+    check({"cobalt", "--"}, true, target, positional,
+          {"cobalt", hidden, "--preload", "--link=" + target, "--"});
+    check({"cobalt"}, false, target, positional,
+          {"cobalt", menu, "--link=" + target});
+  }
+  check({"cobalt", target}, false, "", true, {"cobalt", target});
+  check({"cobalt", target}, false, "", false, {"cobalt", target, menu});
+  check({"cobalt", "--", target}, true, target, true,
+        {"cobalt", "--preload", "--link=" + target, "--", target});
+  check({"cobalt", "--", "--url=" + target}, false, "", false,
+        {"cobalt", menu, "--", "--url=" + target});
+  check({"cobalt", "--", "--preload"}, false, "", false,
+        {"cobalt", menu, "--", "--preload"});
+  std::puts("webOS launch parsing and startup argument tests passed");
 }
