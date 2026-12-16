@@ -1,12 +1,12 @@
-pointInRect = function (e, t, n, s, i, c) {
+const pointInRect = function (e, t, n, s, i, c) {
   return e >= n && e <= n + i && t >= s && t <= s + c;
 };
 
-getClassElementFromPoint = function (e, t, n) {
-  var s = document.getElementById('creator-endscreen');
+const getClassElementFromPoint = function (e, t, n) {
+  let s = document.getElementById('creator-endscreen');
   if (s && s.classList.contains('visible')) {
-    for (var i = s.getElementsByClassName(n), c = 0; c < i.length; c++) {
-      var o = i[c];
+    for (let i = s.getElementsByClassName(n), c = 0; c < i.length; c++) {
+      let o = i[c];
       if (
         pointInRect(
           e,
@@ -26,14 +26,14 @@ getClassElementFromPoint = function (e, t, n) {
 document.addEventListener(
   'click',
   function (e) {
-    var t = getClassElementFromPoint(
+    let t = getClassElementFromPoint(
       e.clientX,
       e.clientY,
       'creator-endscreen-cell'
     );
     if (null != t && !t.classList.contains('hidden')) {
       t.classList.add('focused');
-      var n = document.createEvent('HTMLEvents');
+      let n = document.createEvent('HTMLEvents');
       n.initEvent('keyup', !1, !0), (n.keyCode = 13), t.dispatchEvent(n);
     }
   },
