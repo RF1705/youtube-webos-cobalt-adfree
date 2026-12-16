@@ -60,6 +60,7 @@ fixture = r'''
 #include "starfish_rate_replay.h"
 #include "starfish_rate_transition.h"
 #include "starfish_video_configuration.h"
+#include "ytaf_audio_gain.h"
 using namespace starboard::shared::webos;
 using SbTime = int64_t;
 constexpr SbTime kSecond = 1000000;
@@ -158,7 +159,8 @@ struct StarfishMediaAPIs {
   bool Play() { calls.push_back("play"); return true; }
   bool Pause() { calls.push_back("pause"); return true; }
   bool setHdrInfo(const char*) { return true; }
-  bool setVolume(const char*) { return true; }
+  std::string last_volume;
+  bool setVolume(const char* payload) { last_volume = payload; return true; }
   bool pushEOS() { ++eos_calls; return true; }
   bool Unload() {
     calls.push_back("unload");
@@ -649,7 +651,41 @@ void TestLoadUsesAppIdFromEnvironment() {
   unsetenv("APPID");
 }
 
+void TestNonDolbyGain() {
+  assert(YtafNonDolbyGainPercent().load() == 70);
+  for (int kind = 0; kind < 3; ++kind) {
+    Owner owner;
+    if (kind == 1) MakeAac(owner);
+    if (kind == 2) {
+      owner.audio_.is_opus = false;
+      owner.audio_.is_dolby = true;
+      owner.audio_.dolby_codec = kSbMediaAudioCodecAc3;
+      owner.audio_.dolby_channels = 6;
+      owner.audio_.dolby_rate = 48000;
+    }
+    assert(SetYtafNonDolbyGainPercent(70));
+    auto session = ColdSession(owner);
+    session->loaded = true;
+    owner.Step(*session);
+    assert(session->api->last_volume == (kind == 2 ? "{\"volume\":100}" : "{\"volume\":70}"));
+    assert(SetYtafNonDolbyGainPercent(50));
+    owner.Step(*session);
+    assert(session->api->last_volume == (kind == 2 ? "{\"volume\":100}" : "{\"volume\":50}"));
+    owner.volume_ = 0.4;
+    owner.Step(*session);
+    assert(session->api->last_volume == (kind == 2 ? "{\"volume\":40}" : "{\"volume\":20}"));
+    owner.volume_ = 0;
+    owner.Step(*session);
+    assert(session->api->last_volume == "{\"volume\":0}");
+  }
+  assert(!SetYtafNonDolbyGainPercent(0));
+  assert(!SetYtafNonDolbyGainPercent(71));
+  assert(!SetYtafNonDolbyGainPercent(110));
+  assert(SetYtafNonDolbyGainPercent(70));
+}
+
 int main() {
+  TestNonDolbyGain();
   unsetenv("YTAF_DOLBY_PASSTHROUGH");
   unsetenv("YTAF_DOLBY_ATMOS");
   assert(DolbyPassthroughEnabled());

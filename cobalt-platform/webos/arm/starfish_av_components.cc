@@ -29,6 +29,7 @@
 #include "starboard/webos/arm/starfish_video_configuration.h"
 #include "starboard/webos/arm/starfish_rate_replay.h"
 #include "starboard/webos/arm/starfish_rate_transition.h"
+#include "starboard/webos/arm/ytaf_audio_gain.h"
 
 namespace starboard {
 namespace shared {
@@ -1449,10 +1450,11 @@ class Owner : public player::JobQueue::JobOwner {
               status == StarfishSetHdrInfoStatus::kAccepted);
       }
     }
-    if (loaded && volume != session.volume) {
-      const auto payload = FormatString("{\"volume\":%d}", int(std::lround(volume * 100)));
+    const double effective_volume = YtafEffectiveAudioVolume(volume, audio_.is_dolby);
+    if (loaded && effective_volume != session.volume) {
+      const auto payload = FormatString("{\"volume\":%d}", int(std::lround(effective_volume * 100)));
       if (!session.api->setVolume(payload.c_str())) { FailSession(session, "shared volume rejected"); return; }
-      session.volume = volume;
+      session.volume = effective_volume;
     }
     if (!UpdatePlaybackRate(session, loaded, paused, rate, now)) return;
     if (session.initial_play_pending && loaded && !paused && session.audio_fed &&

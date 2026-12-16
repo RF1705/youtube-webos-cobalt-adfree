@@ -36,6 +36,17 @@ compressed input does not by itself prove HDMI passthrough. If a failed native
 session cannot confirm Unload, the existing safety quarantine requires a
 Cobalt restart. Set the diagnostic opt-out before launching Cobalt to disable passthrough.
 
+## Dolby volume balance
+
+The green YTAF menu (Playback) offers AAC / Opus volume at 40–100% in
+10-point steps, default 70%. 100% disables attenuation. The native shared
+Starfish backend multiplies the ordinary player volume by this setting only
+for AAC/Opus; Dolby remains at the requested player volume. Mute and the TV's
+system volume remain independent. The setting is stored by the webapp and
+applied through H5vcc on startup and immediately on menu changes. No marker
+file is required. Older runtimes without the native setting hide the control;
+legacy audio paths outside the shared backend are not attenuated.
+
 ## AAC livestreams
 
 Livestreams are the one YouTube input that still used the legacy backend after

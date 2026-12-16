@@ -1,5 +1,6 @@
 import { installDeArrowPreload } from './dearrow-preload.js';
 import { configRead } from './config.js';
+import { applyNonDolbyGain, NON_DOLBY_GAIN_KEY } from './non-dolby-gain.mjs';
 import { installPlaybackSpeedCapabilities } from './playback-speed-capabilities.mjs';
 import {
   DISABLE_AV1_CONFIG_KEY,
@@ -18,6 +19,7 @@ import {
   stripShortsFromBrowseResponse
 } from './shorts-response-filter.mjs';
 
+applyNonDolbyGain(window, configRead(NON_DOLBY_GAIN_KEY));
 installPlaybackSpeedCapabilities(window);
 installAv1Capabilities(window, () =>
   Boolean(configRead(DISABLE_AV1_CONFIG_KEY))

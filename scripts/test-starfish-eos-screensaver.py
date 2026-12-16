@@ -83,6 +83,7 @@ FIXTURE = r'''
 #include "starfish_rate_replay.h"
 #include "starfish_rate_transition.h"
 #include "starfish_video_configuration.h"
+#include "ytaf_audio_gain.h"
 
 using namespace starboard::shared::webos;
 
