@@ -15,6 +15,28 @@ recreates both native streams on a seek, preserves compressed buffers across
 Opus end padding is accepted; Starfish has no per-packet back-clipping API, so
 the decoded tail may exceed the container end by at most one Opus packet.
 
+## Experimental Dolby passthrough (AC3 / E-AC3)
+
+Enable with `touch /tmp/ytaf-dolby-passthrough.enable` before starting playback
+(or `YTAF_DOLBY_PASSTHROUGH=1`). The shared backend accepts unencrypted MP4
+AC3/E-AC3 at 48 kHz, stereo or 5.1, alongside eligible video. It submits raw
+compressed syncframes to Starfish, using `AC3` / `AC3 PLUS` and
+`needAudio: true`, following Kodi and Plyn's native Starfish vocabulary.
+
+The optional `contents.immersive = "ATMOS"` declaration is restricted to E-AC3.
+An explicit `ec+3` MIME signal can request it, but the normal Cobalt bridge
+typically supplies only `ec-3`; automatic JOC detection is not implemented.
+For a known E-AC3/JOC Atmos test stream, enable the experimental declaration
+with `touch /tmp/ytaf-dolby-atmos.enable` (or `YTAF_DOLBY_ATMOS=1`).
+Remove this marker for ordinary E-AC3 testing; `YTAF_DOLBY_ATMOS=0` overrides
+both signals. Restart playback to apply changes. This declaration cannot
+create Atmos from a non-Atmos stream. TrueHD/Atmos is not supported here.
+
+Verify actual Dolby/Atmos reception on the connected audio system; native
+compressed input does not by itself prove HDMI passthrough. If a failed native
+session cannot confirm Unload, the existing safety quarantine requires a
+Cobalt restart. Remove the passthrough marker to disable the experiment.
+
 ## AAC livestreams
 
 Livestreams are the one YouTube input that still used the legacy backend after

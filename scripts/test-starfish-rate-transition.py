@@ -3,6 +3,7 @@
 
 This checks adapter behavior, not firmware flush semantics or physical A/V sync.
 """
+import json
 import os
 from pathlib import Path
 import re
@@ -409,12 +410,13 @@ void TestCodecLifecycles() {
 std::unique_ptr<NativeSession> ColdSession(Owner& owner) {
   owner.Seek(0); owner.Rate(0);
   const auto gen=owner.state_.generation();
+  const int64_t first_audio_pts = owner.audio_.is_opus ? -6500 : 0;
   assert(owner.state_.Enqueue(gen,Stream::kAudio,
-      {Packet(-6500),Packet(2000000)})==State::EnqueueResult::kAccepted);
+      {Packet(first_audio_pts),Packet(2000000)})==State::EnqueueResult::kAccepted);
   assert(owner.state_.Enqueue(gen,Stream::kVideo,
       {Packet(0,true),Packet(2000000)})==State::EnqueueResult::kAccepted);
   owner.first_audio_=owner.first_video_=owner.audio_origin_=true;
-  owner.first_audio_pts_=-6500; owner.first_video_pts_=0; owner.video_bits_=8;
+  owner.first_audio_pts_=first_audio_pts; owner.first_video_pts_=0; owner.video_bits_=8;
   assert(owner.AcquireSeekStart(gen));
   auto session=owner.Start(gen);
   assert(session && session->initial_play_pending);
@@ -606,6 +608,26 @@ void TestLoadOmitsFixedFrameRate() {
   assert(payload.find("\"maxFrameRate\":60")!=std::string::npos);
 }
 
+void PrintLoadPayloads() {
+  // Exercise the real Start() formatter, not a second hand-written JSON template.
+  for (int kind = 0; kind < 6; ++kind) {
+    Owner owner;
+    if (kind == 1) MakeAac(owner);
+    if (kind >= 2) {
+      owner.audio_.is_opus = false;
+      owner.audio_.is_dolby = true;
+      owner.audio_.dolby_codec = (kind == 2 || kind == 5)
+          ? kSbMediaAudioCodecAc3 : kSbMediaAudioCodecEac3;
+      owner.audio_.dolby_channels = 6;
+      owner.audio_.dolby_rate = 48000;
+      owner.audio_.dolby_atmos = kind >= 4;
+    }
+    auto session = ColdSession(owner);
+    assert(owner.error_.empty());
+    std::puts(session->api->load_payload.c_str());
+  }
+}
+
 void TestLoadUsesAppIdFromEnvironment() {
   unsetenv("APPID");
   {
@@ -640,7 +662,8 @@ int main() {
   assert(dolby_plan.target_native_us == 1000000);
   assert(!dolby.Plan(1000, 0, 0, true, &dolby_plan));
   dolby.dolby_codec = kSbMediaAudioCodecEac3;
-  assert(std::strcmp(dolby.NativeCodec(), "EAC3") == 0);
+  assert(std::strcmp(dolby.NativeCodec(), "AC3 PLUS") == 0);
+  PrintLoadPayloads();
 
   TestLoadOmitsFixedFrameRate();
   TestLoadUsesAppIdFromEnvironment();
@@ -727,7 +750,22 @@ with tempfile.TemporaryDirectory(prefix='ytaf-rate-') as temp:
     subprocess.run([os.environ.get('CXX','c++'), '-std=c++14', '-Wall', '-Wextra', '-Werror',
                     '-I'+str(repo/'cobalt-platform/webos/arm'), str(root/'test.cc'),
                     '-ldl', '-o', str(root/'test')], check=True)
-    subprocess.run([str(root/'test')], check=True)
+    result = subprocess.run([str(root/'test')], capture_output=True, text=True, check=True)
+    payloads = [json.loads(line) for line in result.stdout.splitlines()
+                if line.startswith('{')]
+    assert len(payloads) == 6
+    for i, codec in enumerate(('OPUS', 'AAC', 'AC3', 'AC3 PLUS', 'AC3 PLUS', 'AC3')):
+        opt = payloads[i]['args'][0]['option']
+        contents = opt['externalStreamingInfo']['contents']
+        assert contents['codec']['audio'] == codec
+        assert ('opusInfo' in contents) == (i == 0)
+        assert ('aacInfo' in contents) == (i == 1)
+        assert ('needAudio' in opt) == (i >= 2)
+        if i >= 2:
+            assert opt['needAudio'] is True
+        assert contents.get('immersive') == ('ATMOS' if i == 4 else None)
+    print(result.stdout.splitlines()[-1])
+    print('Starfish Load JSON: Opus, AAC, AC3, EAC3 and Atmos payloads valid')
 
 # Compile the real logging function for each Cobalt build type. The transition
 # tests above intentionally silence logs; this independently checks the gate.
