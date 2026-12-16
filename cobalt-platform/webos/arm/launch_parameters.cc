@@ -126,6 +126,47 @@ bool WebosIsPreload(const std::string& payload) {
   return event == "preload" || reason == "preload" ||
          preload == "partial" || preload == "semi-full";
 }
+void WebosAddLaunchSwitches(std::vector<std::string>& argv, bool preload,
+                            const std::string& launch_url,
+                            bool supports_positional_url) {
+  constexpr char kDialData[] =
+      "additionalDataUrl=http%3A%2F%2Flocalhost%3A18181%2Fapps%2FYouTube%2F"
+      "dial_data";
+  bool explicit_url = false;
+  bool explicit_preload = false;
+  bool positional = false;
+  size_t end = argv.size();
+  for (size_t i = 1; i < argv.size(); ++i) {
+    const std::string& arg = argv[i];
+    if (arg == "--") {
+      end = i;
+      positional = positional || i + 1 < argv.size();
+      break;
+    }
+    const size_t prefix = arg.compare(0, 2, "--") == 0 ? 2 :
+                          arg.compare(0, 1, "-") == 0 ? 1 : 0;
+    if (prefix == 0 || prefix == arg.size()) {
+      positional = true;
+      continue;
+    }
+    const std::string key = arg.substr(prefix, arg.find('=') == std::string::npos
+                                                   ? std::string::npos
+                                                   : arg.find('=') - prefix);
+    if (key == "url") explicit_url = true;
+    if (key == "preload") explicit_preload = true;
+  }
+  std::vector<std::string> generated;
+  if (!explicit_url && !(supports_positional_url && positional)) {
+    // Upstream Cobalt appends launch=preload itself for a hidden launch.
+    // Avoid competing launch=menu and launch=preload query parameters.
+    generated.push_back(std::string("--url=https://www.youtube.com/tv?") +
+                        (preload || explicit_preload ? "" : "launch=menu&") +
+                        kDialData);
+  }
+  if (preload && !explicit_preload) generated.emplace_back("--preload");
+  if (!launch_url.empty()) generated.push_back("--link=" + launch_url);
+  argv.insert(argv.begin() + end, generated.begin(), generated.end());
+}
 }  // namespace webos
 }  // namespace shared
 }  // namespace starboard

@@ -20,12 +20,13 @@ jobs:
 
     steps:
       - name: Download Homebrew Toolbox
-        uses: robinraju/release-downloader@v1.9
-        with:
-          repository: webosbrew/dev-toolbox-cli
-          latest: true
-          fileName: webosbrew-toolbox-*_amd64.deb
-          out-file-path: toolbox
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p toolbox
+          gh release download --repo webosbrew/dev-toolbox-cli --dir toolbox \
+            --pattern 'webosbrew-toolbox-fw-symbols_*_amd64.deb' \
+            --pattern 'webosbrew-toolbox-ipk-verify_*_amd64.deb'
 
       - name: Install package verifier
         run: |
@@ -66,7 +67,7 @@ jobs:
 
       - name: Upload compatibility report
         if: ${{ always() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: release-compatibility-report
           path: compatibility-report.md

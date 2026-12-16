@@ -12,7 +12,7 @@ export function readTvInformation(userAgent = '', screenInfo = {}) {
   const ua = String(userAgent || '');
   const cobalt = ua.match(/\bCobalt\/([^\s,()]+)/i);
   const starboard = ua.match(/\bStarboard\/([^\s,()]+)/i);
-  const platform = ua.match(/\bwebOS(?:\.TV| TV)?(?:[\s\/-]+([\d]+(?:\.[\d]+)*))?/i);
+  const platform = ua.match(/\bwebOS(?:\.TV| TV)?(?:[\s/-]+([\d]+(?:\.[\d]+)*))?/i);
   // ODM_DeviceType_Chipset_ModelYear/Firmware (Brand, Model)
   // Chipset identifiers can contain underscores, e.g. LM21A_ATSC.
   const device = cobalt && ua.match(/,\s*[^_,\s]+_TV_([^/]+)_\d+\/([^\s(),]+)\s*\(\s*([^,()]+),\s*([^()]+)\)/i);
