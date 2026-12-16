@@ -29,6 +29,7 @@
 #include "starboard/webos/arm/starfish_video_configuration.h"
 #include "starboard/webos/arm/starfish_rate_replay.h"
 #include "starboard/webos/arm/starfish_rate_transition.h"
+#include "starboard/webos/arm/ytaf_audio_gain.h"
 
 namespace starboard {
 namespace shared {
@@ -49,6 +50,8 @@ std::atomic<int> lease{0};
 // backend is today's proven path. Two attempts allow one transient failure
 // (e.g. a mid-stream representation switch) without a retry loop.
 std::atomic<int> aac_shared_failures{0};
+// Separate circuit breaker: experimental Dolby must not disable AAC.
+std::atomic<bool> dolby_shared_failed{false};
 constexpr int kMaxAacSharedFailures = 2;
 std::atomic<unsigned> trace_info_count{0};
 std::atomic<unsigned> trace_essential_count{0};
@@ -120,6 +123,22 @@ bool RateReplayEnabled() {
     return value != '0';
   }();
   return enabled;
+}
+
+bool DolbyPassthroughEnabled() {
+  // Default on for eligible AC3/E-AC3 streams. Keep an explicit diagnostic
+  // opt-out without requiring a marker file on the TV.
+  const char* env = std::getenv("YTAF_DOLBY_PASSTHROUGH");
+  return !env || std::strcmp(env, "0") != 0;
+}
+
+// The Cobalt bridge normally exposes ec-3 without JOC metadata. Never label
+// ordinary E-AC-3 as Atmos. An explicit ec+3 codec identifier or an opt-in
+// for a known Atmos test stream may request Starfish's immersive mode.
+bool DolbyAtmosRequested(const char* mime) {
+  const char* env = std::getenv("YTAF_DOLBY_ATMOS");
+  if (env) return std::strcmp(env, "1") == 0;
+  return mime && std::strstr(mime, "ec+3");
 }
 
 const char* CodecName(SbMediaVideoCodec codec) {
@@ -358,13 +377,59 @@ struct RateReload {
   std::deque<NativeSession::Replay::Entry> audio, video;
 };
 
-// The shared session's audio selection, validated at factory time. The worker
-// branches on |is_opus| only where the codecs differ: Opus carries timing side
-// data and a pre-skip plan; AAC raw frames carry neither.
+// Dolby uses raw syncframes and no Opus pre-skip or AAC ASC.
 struct SharedAudioSelection {
   bool is_opus = true;
+  bool is_dolby = false;
+  SbMediaAudioCodec dolby_codec = kSbMediaAudioCodecNone;
+  int dolby_channels = 0;
+  int dolby_rate = 0;
+  bool dolby_atmos = false;
   StarfishOpusConfig opus;
   StarfishAacConfig aac;
+
+  const char* NativeCodec() const {
+    if (is_dolby)
+      return dolby_codec == kSbMediaAudioCodecAc3 ? "AC3" : "AC3 PLUS";
+    return is_opus ? "OPUS" : "AAC";
+  }
+  bool IsAac() const { return !is_opus && !is_dolby; }
+  bool HasAtmos() const {
+    return is_dolby && dolby_codec == kSbMediaAudioCodecEac3 && dolby_atmos;
+  }
+
+  // Raw Dolby syncframes carry no Opus-style codec delay. Keep one epoch for
+  // both streams, with no synthetic AAC config and no sample discard.
+  bool PlanDolby(int64_t first_audio, int64_t first_video, int64_t target,
+                 bool rate_restart, StarfishSharedSessionPlan* out) const {
+    const int64_t limit = std::numeric_limits<int64_t>::max() / 1000;
+    if (!out || first_audio < 0 || first_audio > target ||
+        first_video < 0 || first_video > limit ||
+        target < 0 || target > limit ||
+        (rate_restart && (first_video > target ||
+            target - first_video > kStarfishSeekSnapWindowUs))) return false;
+    StarfishSharedSessionPlan plan;
+    plan.is_opus = false;
+    plan.target_native_us = target;
+    *out = plan;
+    return true;
+  }
+
+  bool Plan(int64_t first_audio, int64_t first_video, int64_t target,
+            bool origin, StarfishSharedSessionPlan* out) const {
+    if (is_dolby) return PlanDolby(first_audio, first_video, target, false, out);
+    if (is_opus) return PlanStarfishOpusSession(opus, first_audio, first_video,
+                                               target, origin, out);
+    return PlanStarfishAacSession(aac, first_audio, first_video, target, out);
+  }
+
+  bool PlanRestart(int64_t first_audio, int64_t first_video, int64_t target,
+                   StarfishSharedSessionPlan* out) const {
+    if (is_dolby) return PlanDolby(first_audio, first_video, target, true, out);
+    if (is_opus) return PlanStarfishRateRestart(opus, first_audio, first_video,
+                                                target, out);
+    return PlanStarfishRateRestart(aac, first_audio, first_video, target, out);
+  }
 };
 
 class Owner : public player::JobQueue::JobOwner {
@@ -448,6 +513,17 @@ class Owner : public player::JobQueue::JobOwner {
           // WebM block PTS and MSE timestampOffset remain in the container
           // timeline. Codec delay is separate; convert BOTH seek planning and
           // subsequent audio Feed timestamps, not just the first packet.
+        } else if (audio_.is_dolby) {
+          // MP4 demuxing exposes raw AC-3/E-AC-3 syncframes. Never send
+          // PCM, IEC61937 wrappers, or a mid-session codec change to Starfish.
+          const auto* data = reinterpret_cast<const uint8_t*>(buffer->data());
+          if (info.codec != audio_.dolby_codec ||
+              info.number_of_channels != audio_.dolby_channels ||
+              info.samples_per_second != audio_.dolby_rate ||
+              buffer->size() < 7 || !data || data[0] != 0x0b || data[1] != 0x77) {
+            FailLocked("unsupported/changed Dolby syncframe or configuration");
+            return;
+          }
         } else {
           StarfishAacConfig config;
           if (info.codec != kSbMediaAudioCodecAac ||
@@ -654,7 +730,12 @@ class Owner : public player::JobQueue::JobOwner {
     Schedule([this] { PollWorker(); }, kPoll);
     if (error) {
       TraceEssential("error: %s", message.c_str());
-      if (!audio_.is_opus) aac_shared_failures.fetch_add(1);
+      if (audio_.is_dolby) {
+        dolby_shared_failed.store(true);
+        TraceEssential("Dolby native backend disabled until Cobalt restart");
+      } else if (audio_.IsAac()) {
+        aac_shared_failures.fetch_add(1);
+      }
       error(kSbPlayerErrorDecode, message); return;
     }
     if (audio_preroll) audio_preroll();
@@ -700,7 +781,7 @@ class Owner : public player::JobQueue::JobOwner {
     const SbTime now = SbTimeGetMonotonicNow();
     // A minute of presented frames proves the backend works on this device;
     // paused or buffering wall time must not reset the downgrade latch.
-    if (!audio_.is_opus && session->healthy_playback_us > 60 * kSecond) {
+    if (audio_.IsAac() && session->healthy_playback_us > 60 * kSecond) {
       aac_shared_failures.store(0);
     }
     const NativeSession::Backpressure& audio = session->audio_backpressure;
@@ -841,11 +922,8 @@ class Owner : public player::JobQueue::JobOwner {
         first_audio = reload->audio.front().packet.pts_us;
         first_video = reload->video.front().packet.pts_us;
         target = reload->target;
-        const bool planned = audio_.is_opus
-            ? PlanStarfishRateRestart(audio_.opus, first_audio, first_video,
-                                      target, &plan)
-            : PlanStarfishRateRestart(audio_.aac, first_audio, first_video,
-                                      target, &plan);
+        const bool planned = audio_.PlanRestart(first_audio, first_video,
+                                                target, &plan);
         if (!planned) {
           FailLocked("invalid shared A/V rate restart");
           return nullptr;
@@ -856,11 +934,8 @@ class Owner : public player::JobQueue::JobOwner {
       }
       width = width_; height = height_; bits = video_bits_; hdr = video_hdr_;
       if (!restart) {
-        const bool planned = audio_.is_opus
-            ? PlanStarfishOpusSession(audio_.opus, first_audio, first_video,
-                                      target, audio_origin_, &plan)
-            : PlanStarfishAacSession(audio_.aac, first_audio, first_video,
-                                     target, &plan);
+        const bool planned = audio_.Plan(first_audio, first_video, target,
+                                         audio_origin_, &plan);
         if (!planned) {
           FailLocked("cannot plan shared session restart: timestamp/pre-roll outside supported range");
           return nullptr;
@@ -944,30 +1019,38 @@ class Owner : public player::JobQueue::JobOwner {
     // Window ID is generated by SDL; APPID is set by webOS Application Manager.
     // Audio config: Opus feeds its patched OpusHead through opusInfo; AAC
     // feeds the AudioSpecificConfig through aacInfo (verified on webOS 6.5.3).
-    // Either field closes the externalStreamingInfo contents object.
+    // Optional members carry their own leading comma; the shared template
+    // closes contents exactly once, including plain AC3/AC3 PLUS.
     std::string audio_codec_field;
-    if (audio_.is_opus) {
+    if (audio_.is_dolby) {
+      // Kodi and Plyn use AC3 / AC3 PLUS with raw syncframes. Plyn's
+      // shared A/V payload needs no synthetic stream header for Dolby.
+      if (audio_.HasAtmos()) audio_codec_field = ",\"immersive\":\"ATMOS\"";
+      TraceEssential("Dolby native Load codec=%s channels=%d rate=%d atmos=%d",
+                     audio_.NativeCodec(), audio_.dolby_channels,
+                     audio_.dolby_rate, audio_.HasAtmos());
+    } else if (audio_.is_opus) {
       audio_codec_field = FormatString(
-          "\"opusInfo\":{\"channels\":%u,\"sampleRate\":48,\"streamHeader\":\"%s\"}},",
+          ",\"opusInfo\":{\"channels\":%u,\"sampleRate\":48,\"streamHeader\":\"%s\"}",
           unsigned(plan.opus.header[9]),
           Base64(plan.opus.header.data(), plan.opus.header.size()).c_str());
     } else {
       audio_codec_field = FormatString(
-          "\"aacInfo\":{\"format\":\"AAC\",\"channels\":%u,\"frequency\":%u,"
-          "\"profile\":%u,\"streamHeader\":\"%s\"}},",
+          ",\"aacInfo\":{\"format\":\"AAC\",\"channels\":%u,\"frequency\":%u,"
+          "\"profile\":%u,\"streamHeader\":\"%s\"}",
           plan.aac.channels, plan.aac.sample_rate, plan.aac.profile,
           Base64(plan.aac.asc.data(), plan.aac.asc.size()).c_str());
     }
     const std::string payload = FormatString(
         "{\"args\":[{\"mediaTransportType\":\"BUFFERSTREAM\",\"option\":{"
-        "\"appId\":\"%s\",%s\"queryPosition\":false,"
+        "\"appId\":\"%s\",%s%s\"queryPosition\":false,"
         "\"externalStreamingInfo\":{\"contents\":{\"format\":\"RAW\",\"provider\":\"Chrome\","
         "\"codec\":{\"video\":\"%s\",\"audio\":\"%s\"},"
         // No videoFpsValue/videoFpsScale: a fixed 60/1 made webOS 11.2 drop
         // frames at every rate other than 1x; the stock starter sends none.
         "\"esInfo\":{\"pauseAtDecodeTime\":false,\"seperatedPTS\":true,\"ptsToDecode\":%lld,"
-        "\"videoWidth\":%d,\"videoHeight\":%d},"
-        "%s"
+        "\"videoWidth\":%d,\"videoHeight\":%d}"
+        "%s},"
         "\"restartStreaming\":false,\"totalStreamSize\":256,\"bufferingCtrInfo\":{"
         "\"srcBufferLevelAudio\":{\"minimum\":1024,\"maximum\":1048576},"
         "\"srcBufferLevelVideo\":{\"minimum\":1024,\"maximum\":8388608}}},"
@@ -977,8 +1060,9 @@ class Owner : public player::JobQueue::JobOwner {
         // flushing compressed input, matching the stock pipeline configuration.
         "\"forcedPrerollOnPause\":true,\"seekMode\":\"keep-rate\","
         "\"transmission\":{\"trickType\":\"client-side\"}}}]}",
-        app_id, window_field.c_str(), codec_name,
-        audio_.is_opus ? "OPUS" : "AAC",
+        app_id, window_field.c_str(),
+        audio_.is_dolby ? "\"needAudio\":true," : "", codec_name,
+        audio_.NativeCodec(),
         static_cast<long long>(plan.target_native_us * 1000), width, height,
         audio_codec_field.c_str(),
         max_width, max_height);
@@ -996,6 +1080,8 @@ class Owner : public player::JobQueue::JobOwner {
   }
 
   void TapVisualizerAudio(const State::Packet& packet) {
+    // The local visualizer only decodes Opus/AAC; Dolby stays compressed.
+    if (audio_.is_dolby) return;
     BackgroundAudioPacket(audio_.is_opus,
         audio_.is_opus ? audio_.opus.header[9] : audio_.aac.channels,
         audio_.aac.asc.data(), audio_.aac.asc.size(),
@@ -1233,15 +1319,9 @@ class Owner : public player::JobQueue::JobOwner {
         const bool replay_ok = audio_ok && video_ok && RateReplayEnabled();
         StarfishSharedSessionPlan plan;
         input.restart_usable = replay_ok && std::fabs(rate - 1) < 0.0001 &&
-            (audio_.is_opus
-                 ? PlanStarfishRateRestart(audio_.opus,
-                                           session.audio_history.first_pts(),
-                                           session.video_history.first_pts(),
-                                           position, &plan)
-                 : PlanStarfishRateRestart(audio_.aac,
-                                           session.audio_history.first_pts(),
-                                           session.video_history.first_pts(),
-                                           position, &plan));
+            audio_.PlanRestart(session.audio_history.first_pts(),
+                               session.video_history.first_pts(),
+                               position, &plan);
       }
     }
     const bool was_waiting = session.rate_transition.waiting();
@@ -1370,10 +1450,11 @@ class Owner : public player::JobQueue::JobOwner {
               status == StarfishSetHdrInfoStatus::kAccepted);
       }
     }
-    if (loaded && volume != session.volume) {
-      const auto payload = FormatString("{\"volume\":%d}", int(std::lround(volume * 100)));
+    const double effective_volume = YtafEffectiveAudioVolume(volume, audio_.is_dolby);
+    if (loaded && effective_volume != session.volume) {
+      const auto payload = FormatString("{\"volume\":%d}", int(std::lround(effective_volume * 100)));
       if (!session.api->setVolume(payload.c_str())) { FailSession(session, "shared volume rejected"); return; }
-      session.volume = volume;
+      session.volume = effective_volume;
     }
     if (!UpdatePlaybackRate(session, loaded, paused, rate, now)) return;
     if (session.initial_play_pending && loaded && !paused && session.audio_fed &&
@@ -1415,7 +1496,7 @@ class Owner : public player::JobQueue::JobOwner {
               static_cast<long long>(frame_ns / 1000 - session.plan.epoch_us));
       // Credit only time between presented frames while playing: pause and
       // buffering gaps must not reset the AAC downgrade latch.
-      if (!audio_.is_opus && !paused) {
+      if (audio_.IsAac() && !paused) {
         if (session.last_healthy_frame >= 0) {
           const SbTime gap = now - session.last_healthy_frame;
           if (gap <= kSecond) session.healthy_playback_us += gap;
@@ -1753,8 +1834,11 @@ bool TryCreateStarfishAvComponents(
   const SbMediaVideoCodec video_codec = parameters.video_codec();
   const bool opus_audio = parameters.audio_codec() == kSbMediaAudioCodecOpus;
   const bool aac_audio = parameters.audio_codec() == kSbMediaAudioCodecAac;
+  const bool dolby_audio = (parameters.audio_codec() == kSbMediaAudioCodecAc3 ||
+                            parameters.audio_codec() == kSbMediaAudioCodecEac3) &&
+      DolbyPassthroughEnabled() && !dolby_shared_failed.load();
   if (
-      !(opus_audio || aac_audio) ||
+      !(opus_audio || aac_audio || dolby_audio) ||
       (video_codec != kSbMediaVideoCodecH264 &&
        !(mode >= 2 && (video_codec == kSbMediaVideoCodecVp9 ||
                       video_codec == kSbMediaVideoCodecAv1))) ||
@@ -1767,7 +1851,22 @@ bool TryCreateStarfishAvComponents(
   const auto& audio = parameters.audio_sample_info();
   const auto& video = parameters.video_sample_info();
   SharedAudioSelection selection;
-  if (opus_audio) {
+  if (dolby_audio) {
+    // Conservative initial scope: YouTube MP4, 48 kHz stereo or 5.1.
+    if (!audio.mime || !std::strstr(audio.mime, "mp4") ||
+        audio.samples_per_second != 48000 ||
+        (audio.number_of_channels != 2 && audio.number_of_channels != 6)) {
+      TraceEssential("existing backend (unsupported Dolby config)");
+      return false;
+    }
+    selection.is_opus = false;
+    selection.is_dolby = true;
+    selection.dolby_codec = parameters.audio_codec();
+    selection.dolby_channels = audio.number_of_channels;
+    selection.dolby_rate = audio.samples_per_second;
+    selection.dolby_atmos = selection.dolby_codec == kSbMediaAudioCodecEac3 &&
+        DolbyAtmosRequested(audio.mime);
+  } else if (opus_audio) {
     if (!audio.mime || !std::strstr(audio.mime, "webm") ||
         !StarfishOpusConfig::Parse(audio.audio_specific_config,
             audio.audio_specific_config_size, audio.number_of_channels,
@@ -1802,7 +1901,8 @@ bool TryCreateStarfishAvComponents(
     return true;
   }
   TraceEssential("selected shared %s+%s backend mode=%d size=%dx%d bits=%u transfer=%d",
-        CodecName(video_codec), selection.is_opus ? "Opus" : "AAC", mode,
+        CodecName(video_codec), selection.is_dolby ? selection.NativeCodec() :
+            (selection.is_opus ? "Opus" : "AAC"), mode,
         video.frame_width, video.frame_height,
         video.color_metadata.bits_per_channel, video.color_metadata.transfer);
   components->reset(new Components(parameters, selection, mode));

@@ -16,6 +16,7 @@ import {
 } from './subtitle-shortcut.js';
 import { createSettingsHeader } from './ui-header.mjs';
 import { readTvInformation } from './tv-information.mjs';
+import { applyNonDolbyGain, normalizeNonDolbyGain, NON_DOLBY_GAIN_KEY, NON_DOLBY_GAIN_OPTIONS } from './non-dolby-gain.mjs';
 
 let lastTabIndex = 0;
 
@@ -455,6 +456,23 @@ export function userScriptStartUI() {
       callbackConfig('qualityPreference')
     )
   );
+  const nonDolbyGain = normalizeNonDolbyGain(configRead(NON_DOLBY_GAIN_KEY));
+  if (applyNonDolbyGain(window, nonDolbyGain)) {
+    pages.playback.appendChild(
+      choiceTools.add(
+        '__non_dolby_gain',
+        text('nonDolbyGain'),
+        nonDolbyGain,
+        NON_DOLBY_GAIN_OPTIONS.map(value => ({
+          value,
+          label: value + '%'
+        })),
+        value => {
+          if (applyNonDolbyGain(window, value)) configWrite(NON_DOLBY_GAIN_KEY, value);
+        }
+      )
+    );
+  }
   pages.playback.appendChild(
     checkboxTools.add(
       '__auto_subtitles',

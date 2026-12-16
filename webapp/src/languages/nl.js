@@ -40,6 +40,7 @@ export default {
     title: 'YouTube webOS Cobalt AdFree',
     adblock: 'Advertenties blokkeren', startupPage: 'Startpagina', startupPageHome: 'Home', startupPageSubscriptions: 'Abonnementen', startupPageShorts: 'Shorts', startupPageLibrary: 'Bibliotheek', autoLogin: 'Accountselectie automatisch overslaan', sponsorblock: 'SponsorBlock inschakelen', ryd: 'Aantal dislikes tonen', shorts: 'YouTube Shorts blokkeren', oledBlackTheme: 'Puur zwarte OLED-menu’s',
     hideEndscreenCards: 'Eindschermkaarten verbergen',
+    nonDolbyGain: 'AAC / Opus-volume (Dolby-balans)',
     qualityPreference: 'Kwaliteitsvoorkeur', qualityAuto: 'Automatisch', qualityMax: 'Hoogst beschikbare',
     disableAv1: 'AV1 uitschakelen (voorkeur voor VP9)',
     disableAv1Hint: 'Herstart de app om toe te passen. 8K vereist AV1.',

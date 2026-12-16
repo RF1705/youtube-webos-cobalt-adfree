@@ -124,8 +124,8 @@ index 485746b..0ffb4ad 100644
 +  SbMediaVideoStreamInfo video{};
 +  parameters.video_stream_info().ConvertTo(&video);
    SharedAudioSelection selection;
-   if (opus_audio) {
-     if (!audio.mime || !std::strstr(audio.mime, "webm") ||
+   if (dolby_audio) {
+     // Conservative initial scope: YouTube MP4, 48 kHz stereo or 5.1.
 diff --git a/starboard/webos/arm/starfish_av_components.h b/starboard/webos/arm/starfish_av_components.h
 index 88d1d26..6141763 100644
 --- a/starboard/webos/arm/starfish_av_components.h

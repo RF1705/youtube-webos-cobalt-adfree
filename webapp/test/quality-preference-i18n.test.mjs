@@ -4,6 +4,7 @@ import test from 'node:test';
 import vm from 'node:vm';
 import { createSettingsHeader } from '../src/ui-header.mjs';
 import { readTvInformation } from '../src/tv-information.mjs';
+import { applyNonDolbyGain, normalizeNonDolbyGain, NON_DOLBY_GAIN_KEY, NON_DOLBY_GAIN_OPTIONS } from '../src/non-dolby-gain.mjs';
 
 const LOCALES = ['de', 'en', 'es', 'fr', 'it', 'nl', 'pl', 'pt'];
 const QUALITY_KEYS = ['qualityPreference', 'qualityAuto', 'qualityMax'];
@@ -43,7 +44,8 @@ function loadLanguageHelpers(navigatorLanguages) {
   return context;
 }
 
-function renderUiForLocale(navigatorLanguages, initialQualityPreference = 'auto') {
+function renderUiForLocale(navigatorLanguages, initialQualityPreference = 'auto', nativeGain = false) {
+  const gainCalls = [];
   const elementsById = new Map();
   const appendedToBody = [];
   const listeners = {};
@@ -203,6 +205,7 @@ function renderUiForLocale(navigatorLanguages, initialQualityPreference = 'auto'
   const context = vm.createContext({
     window: {
       __ytafUiInitialized: false,
+      h5vcc: nativeGain ? { settings: { set(key, value) { gainCalls.push([key, value]); return true; } } } : undefined,
       navigator: { userAgent: 'Mozilla/5.0 (webOS.TV 6.5.0) Cobalt/23.lts.6.123-gold (unlike Gecko) Starboard/13, LG_TV_LM21A_ATSC_0/03.51.17 (LG, 55NANO80SPA)' },
       screen: { width: 1920, height: 1080 },
       cancelAnimationFrame(id) { frames.delete(id); },
@@ -213,6 +216,7 @@ function renderUiForLocale(navigatorLanguages, initialQualityPreference = 'auto'
     },
     document: documentMock,
     readTvInformation,
+    applyNonDolbyGain, normalizeNonDolbyGain, NON_DOLBY_GAIN_KEY, NON_DOLBY_GAIN_OPTIONS,
     createSettingsHeader,
     console: { info() {}, warn() {}, error() {} },
     setTimeout(callback, delay) {
@@ -259,6 +263,8 @@ function renderUiForLocale(navigatorLanguages, initialQualityPreference = 'auto'
     qualityLabel: qualityControl.parentElement.children[0].textContent,
     cycleQuality: () => vm.runInContext("choiceTools.cycle('__quality_preference');", context),
     getWrittenQuality: () => configValues.qualityPreference,
+    gainCalls,
+    cycleGain: () => vm.runInContext("choiceTools.cycle('__non_dolby_gain');", context),
     getConfig: (key) => configValues[key],
     getElement: (id) => elementsById.get('#' + id),
     active: () => documentMock.activeElement,
@@ -542,4 +548,17 @@ test('General skips collapsed DeArrow options and preserves individual choices',
   assert.equal(ui.getConfig('enableDeArrowTitles'), false);
   assert.equal(ui.getConfig('enableDeArrowThumbnails'), true);
   assert.equal(ui.getConfig('hideYouTubeLogo'), true);
+});
+
+ test('Dolby balance is rendered only with native support and saves changes', () => {
+  const legacy = renderUiForLocale(['de'], 'auto');
+  assert.equal(legacy.getElement('__non_dolby_gain'), undefined);
+  const ui = renderUiForLocale(['de'], 'auto', true);
+  const control = ui.getElement('__non_dolby_gain');
+  assert.equal(control.textContent, '70%');
+  assert.equal(control.parentElement.children[0].textContent, 'Lautstärke AAC / Opus (Dolby-Ausgleich)');
+  ui.cycleGain();
+  assert.equal(control.textContent, '60%');
+  assert.equal(ui.getConfig('nonDolbyGainPercent'), 60);
+  assert.deepEqual(ui.gainCalls, [['Ytaf.NonDolbyGainPercent', 70], ['Ytaf.NonDolbyGainPercent', 60]]);
 });

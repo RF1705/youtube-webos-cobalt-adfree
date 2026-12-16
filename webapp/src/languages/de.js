@@ -51,6 +51,7 @@ export default {
     oledBlackTheme: 'Tiefschwarze OLED-Menüs',
     hideEndscreenCards: 'Abspannkarten ausblenden',
     qualityPreference: 'Bevorzugte Qualität',
+    nonDolbyGain: 'Lautstärke AAC / Opus (Dolby-Ausgleich)',
     qualityAuto: 'Automatisch',
     qualityMax: 'Höchste verfügbare',
     disableAv1: 'AV1 deaktivieren (VP9 bevorzugen)',

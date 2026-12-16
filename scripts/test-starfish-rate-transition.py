@@ -3,6 +3,7 @@
 
 This checks adapter behavior, not firmware flush semantics or physical A/V sync.
 """
+import json
 import os
 from pathlib import Path
 import re
@@ -59,6 +60,7 @@ fixture = r'''
 #include "starfish_rate_replay.h"
 #include "starfish_rate_transition.h"
 #include "starfish_video_configuration.h"
+#include "ytaf_audio_gain.h"
 using namespace starboard::shared::webos;
 using SbTime = int64_t;
 constexpr SbTime kSecond = 1000000;
@@ -72,6 +74,8 @@ bool BackgroundAudioActive() { return false; }
 uint32_t BackgroundAudioRevision() { return 0; }
 void BackgroundAudioReset() {}
 void BackgroundAudioClock(int64_t, bool) {}
+enum SbMediaAudioCodec { kSbMediaAudioCodecNone, kSbMediaAudioCodecAc3,
+                         kSbMediaAudioCodecEac3 };
 enum SbMediaVideoCodec { kSbMediaVideoCodecH264, kSbMediaVideoCodecVp9,
                          kSbMediaVideoCodecAv1, kSbMediaVideoCodecNone };
 using SbMediaTransferId = int;
@@ -92,6 +96,8 @@ using Stream = State::Stream;
 HDR_TRANSFER
 CODEC_NAME
 VIDEO_SUPPORTED
+DOLBY_PASSTHROUGH_ENABLED
+DOLBY_ATMOS_REQUESTED
 std::string Base64(const uint8_t*, size_t) { return "test-opus-header"; }
 bool replay_enabled = true;
 bool RateReplayEnabled() { return replay_enabled; }
@@ -153,7 +159,8 @@ struct StarfishMediaAPIs {
   bool Play() { calls.push_back("play"); return true; }
   bool Pause() { calls.push_back("pause"); return true; }
   bool setHdrInfo(const char*) { return true; }
-  bool setVolume(const char*) { return true; }
+  std::string last_volume;
+  bool setVolume(const char* payload) { last_volume = payload; return true; }
   bool pushEOS() { ++eos_calls; return true; }
   bool Unload() {
     calls.push_back("unload");
@@ -407,12 +414,13 @@ void TestCodecLifecycles() {
 std::unique_ptr<NativeSession> ColdSession(Owner& owner) {
   owner.Seek(0); owner.Rate(0);
   const auto gen=owner.state_.generation();
+  const int64_t first_audio_pts = owner.audio_.is_opus ? -6500 : 0;
   assert(owner.state_.Enqueue(gen,Stream::kAudio,
-      {Packet(-6500),Packet(2000000)})==State::EnqueueResult::kAccepted);
+      {Packet(first_audio_pts),Packet(2000000)})==State::EnqueueResult::kAccepted);
   assert(owner.state_.Enqueue(gen,Stream::kVideo,
       {Packet(0,true),Packet(2000000)})==State::EnqueueResult::kAccepted);
   owner.first_audio_=owner.first_video_=owner.audio_origin_=true;
-  owner.first_audio_pts_=-6500; owner.first_video_pts_=0; owner.video_bits_=8;
+  owner.first_audio_pts_=first_audio_pts; owner.first_video_pts_=0; owner.video_bits_=8;
   assert(owner.AcquireSeekStart(gen));
   auto session=owner.Start(gen);
   assert(session && session->initial_play_pending);
@@ -604,6 +612,26 @@ void TestLoadOmitsFixedFrameRate() {
   assert(payload.find("\"maxFrameRate\":60")!=std::string::npos);
 }
 
+void PrintLoadPayloads() {
+  // Exercise the real Start() formatter, not a second hand-written JSON template.
+  for (int kind = 0; kind < 6; ++kind) {
+    Owner owner;
+    if (kind == 1) MakeAac(owner);
+    if (kind >= 2) {
+      owner.audio_.is_opus = false;
+      owner.audio_.is_dolby = true;
+      owner.audio_.dolby_codec = (kind == 2 || kind == 5)
+          ? kSbMediaAudioCodecAc3 : kSbMediaAudioCodecEac3;
+      owner.audio_.dolby_channels = 6;
+      owner.audio_.dolby_rate = 48000;
+      owner.audio_.dolby_atmos = kind >= 4;
+    }
+    auto session = ColdSession(owner);
+    assert(owner.error_.empty());
+    std::puts(session->api->load_payload.c_str());
+  }
+}
+
 void TestLoadUsesAppIdFromEnvironment() {
   unsetenv("APPID");
   {
@@ -623,7 +651,74 @@ void TestLoadUsesAppIdFromEnvironment() {
   unsetenv("APPID");
 }
 
+void TestNonDolbyGain() {
+  assert(YtafNonDolbyGainPercent().load() == 70);
+  for (int kind = 0; kind < 3; ++kind) {
+    Owner owner;
+    if (kind == 1) MakeAac(owner);
+    if (kind == 2) {
+      owner.audio_.is_opus = false;
+      owner.audio_.is_dolby = true;
+      owner.audio_.dolby_codec = kSbMediaAudioCodecAc3;
+      owner.audio_.dolby_channels = 6;
+      owner.audio_.dolby_rate = 48000;
+    }
+    assert(SetYtafNonDolbyGainPercent(70));
+    auto session = ColdSession(owner);
+    session->loaded = true;
+    owner.Step(*session);
+    assert(session->api->last_volume == (kind == 2 ? "{\"volume\":100}" : "{\"volume\":70}"));
+    assert(SetYtafNonDolbyGainPercent(50));
+    owner.Step(*session);
+    assert(session->api->last_volume == (kind == 2 ? "{\"volume\":100}" : "{\"volume\":50}"));
+    owner.volume_ = 0.4;
+    owner.Step(*session);
+    assert(session->api->last_volume == (kind == 2 ? "{\"volume\":40}" : "{\"volume\":20}"));
+    owner.volume_ = 0;
+    owner.Step(*session);
+    assert(session->api->last_volume == "{\"volume\":0}");
+  }
+  assert(!SetYtafNonDolbyGainPercent(0));
+  assert(!SetYtafNonDolbyGainPercent(71));
+  assert(!SetYtafNonDolbyGainPercent(110));
+  assert(SetYtafNonDolbyGainPercent(70));
+}
+
 int main() {
+  TestNonDolbyGain();
+  unsetenv("YTAF_DOLBY_PASSTHROUGH");
+  unsetenv("YTAF_DOLBY_ATMOS");
+  assert(DolbyPassthroughEnabled());
+  setenv("YTAF_DOLBY_PASSTHROUGH", "0", 1);
+  assert(!DolbyPassthroughEnabled());
+  setenv("YTAF_DOLBY_PASSTHROUGH", "1", 1);
+  assert(DolbyPassthroughEnabled());
+  unsetenv("YTAF_DOLBY_PASSTHROUGH");
+  assert(!DolbyAtmosRequested(nullptr));
+  assert(!DolbyAtmosRequested("audio/mp4; codecs=ec-3"));
+  assert(DolbyAtmosRequested("audio/mp4; codecs=ec+3"));
+  setenv("YTAF_DOLBY_ATMOS", "0", 1);
+  assert(!DolbyAtmosRequested("audio/mp4; codecs=ec+3"));
+  setenv("YTAF_DOLBY_ATMOS", "1", 1);
+  assert(DolbyAtmosRequested("audio/mp4; codecs=ec-3"));
+  unsetenv("YTAF_DOLBY_ATMOS");
+  // Dolby timing must not borrow AAC/Opus configuration or discard samples.
+  SharedAudioSelection dolby;
+  dolby.is_opus = false;
+  dolby.is_dolby = true;
+  dolby.dolby_codec = kSbMediaAudioCodecAc3;
+  StarfishSharedSessionPlan dolby_plan;
+  assert(std::strcmp(dolby.NativeCodec(), "AC3") == 0);
+  assert(!dolby.IsAac());
+  assert(dolby.Plan(0, 0, 0, true, &dolby_plan));
+  assert(dolby_plan.discard_samples == 0 && dolby_plan.epoch_us == 0);
+  assert(dolby.PlanRestart(900000, 900000, 1000000, &dolby_plan));
+  assert(dolby_plan.target_native_us == 1000000);
+  assert(!dolby.Plan(1000, 0, 0, true, &dolby_plan));
+  dolby.dolby_codec = kSbMediaAudioCodecEac3;
+  assert(std::strcmp(dolby.NativeCodec(), "AC3 PLUS") == 0);
+  PrintLoadPayloads();
+
   TestLoadOmitsFixedFrameRate();
   TestLoadUsesAppIdFromEnvironment();
   TestInPlaceRateChange();
@@ -691,6 +786,8 @@ for marker, signature in (
     ('HDR_TRANSFER', 'bool IsHdrTransfer('),
     ('CODEC_NAME', 'const char* CodecName('),
     ('VIDEO_SUPPORTED', 'bool IsVideoConfigurationSupported('),
+    ('DOLBY_PASSTHROUGH_ENABLED', 'bool DolbyPassthroughEnabled('),
+    ('DOLBY_ATMOS_REQUESTED', 'bool DolbyAtmosRequested('),
     ('SEEK', '  void Seek(SbTime target)'),
     ('TIME', '  SbTime Time('),
     ('PAUSE', '  void Pause(bool paused)'),
@@ -709,7 +806,22 @@ with tempfile.TemporaryDirectory(prefix='ytaf-rate-') as temp:
     subprocess.run([os.environ.get('CXX','c++'), '-std=c++14', '-Wall', '-Wextra', '-Werror',
                     '-I'+str(repo/'cobalt-platform/webos/arm'), str(root/'test.cc'),
                     '-ldl', '-o', str(root/'test')], check=True)
-    subprocess.run([str(root/'test')], check=True)
+    result = subprocess.run([str(root/'test')], capture_output=True, text=True, check=True)
+    payloads = [json.loads(line) for line in result.stdout.splitlines()
+                if line.startswith('{')]
+    assert len(payloads) == 6
+    for i, codec in enumerate(('OPUS', 'AAC', 'AC3', 'AC3 PLUS', 'AC3 PLUS', 'AC3')):
+        opt = payloads[i]['args'][0]['option']
+        contents = opt['externalStreamingInfo']['contents']
+        assert contents['codec']['audio'] == codec
+        assert ('opusInfo' in contents) == (i == 0)
+        assert ('aacInfo' in contents) == (i == 1)
+        assert ('needAudio' in opt) == (i >= 2)
+        if i >= 2:
+            assert opt['needAudio'] is True
+        assert contents.get('immersive') == ('ATMOS' if i == 4 else None)
+    print(result.stdout.splitlines()[-1])
+    print('Starfish Load JSON: Opus, AAC, AC3, EAC3 and Atmos payloads valid')
 
 # Compile the real logging function for each Cobalt build type. The transition
 # tests above intentionally silence logs; this independently checks the gate.

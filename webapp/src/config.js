@@ -18,6 +18,7 @@ const defaultConfig = {
   enableShorts: true,
   enableAutoSubtitles: false,
   qualityPreference: 'auto',
+  nonDolbyGainPercent: 70,
   disableAv1: false,
   oledBlackTheme: false,
   hideEndscreenCards: false,
