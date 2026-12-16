@@ -126,6 +126,19 @@ bool WebosIsPreload(const std::string& payload) {
   return event == "preload" || reason == "preload" ||
          preload == "partial" || preload == "semi-full";
 }
+
+bool WebosHasExplicitUrlSwitch(int argc, const char* const* argv) {
+  if (!argv || argc <= 1) return false;
+  for (int i = 1; i < argc; ++i) {
+    const char* arg = argv[i];
+    if (!arg) continue;
+    if (std::strcmp(arg, "--") == 0) break;
+    if (std::strncmp(arg, "--url=", 6) == 0 || std::strcmp(arg, "--url") == 0) {
+      return true;
+    }
+  }
+  return false;
+}
 }  // namespace webos
 }  // namespace shared
 }  // namespace starboard

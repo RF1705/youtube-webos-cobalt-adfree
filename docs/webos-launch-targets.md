@@ -13,7 +13,11 @@ including nested parameter objects or JSON strings. It maps:
 
 Only YouTube hosts are accepted for explicit URLs; malformed, oversized and
 newline-containing targets are rejected. Pairing/list/time parameters are kept.
-Initial targets use `--link`, preserving the normal TV entry page. SDL sends
+Initial targets use `--link`, preserving the normal TV entry page. When no
+explicit `--url` switch is passed, `main.cc` supplies stock LG Cobalt's default
+startup URL (`https://www.youtube.com/tv?launch=menu&additionalDataUrl=http%3A%2F%2Flocalhost%3A18181%2Fapps%2FYouTube%2Fdial_data`)
+so `youtube.com/tv` reports its active `screenId` and session metadata to
+`com.webos.service.dial` (`<additionalData>`). SDL sends
 relaunch parameters in an owned user event, consumed by `ApplicationSdl::Link`.
 SDL's lifecycle log records the notification without its full payload.
 

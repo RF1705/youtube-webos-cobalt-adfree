@@ -3,6 +3,8 @@
 
 #include "launch_parameters.h"
 int main() {
+  using ::starboard::shared::webos::kWebosDefaultUrlSwitch;
+  using ::starboard::shared::webos::WebosHasExplicitUrlSwitch;
   using ::starboard::shared::webos::WebosIsPreload;
   using ::starboard::shared::webos::WebosLaunchUrl;
   assert(WebosLaunchUrl("garbage").empty());
@@ -52,5 +54,24 @@ int main() {
   assert(!WebosIsPreload(R"({"event":"launch","preload":false})"));
   assert(!WebosIsPreload(R"({"event":"launch","reason":"user"})"));
   assert(!WebosIsPreload(R"({"event":"preload)"));
-  std::puts("webOS launch parsing: 22 cases passed");
+  assert(std::string(kWebosDefaultUrlSwitch) ==
+         "--url=https://www.youtube.com/tv?launch=menu&"
+         "additionalDataUrl=http%3A%2F%2Flocalhost%3A18181%2Fapps%2FYouTube%2F"
+         "dial_data");
+  {
+    const char* argv_none[] = {"cobalt"};
+    assert(!WebosHasExplicitUrlSwitch(1, argv_none));
+    assert(!WebosHasExplicitUrlSwitch(0, nullptr));
+    const char* argv_other[] = {"cobalt", "--preload", "--link=https://www.youtube.com/watch?v=abc"};
+    assert(!WebosHasExplicitUrlSwitch(3, argv_other));
+    const char* argv_url_eq[] = {"cobalt", "--url=https://www.youtube.com/tv"};
+    assert(WebosHasExplicitUrlSwitch(2, argv_url_eq));
+    const char* argv_url_sep[] = {"cobalt", "--url", "https://www.youtube.com/tv"};
+    assert(WebosHasExplicitUrlSwitch(3, argv_url_sep));
+    const char* argv_after_ddash[] = {"cobalt", "--", "--url=https://www.youtube.com/tv"};
+    assert(!WebosHasExplicitUrlSwitch(3, argv_after_ddash));
+    const char* argv_null_entry[] = {"cobalt", nullptr, "--url=https://www.youtube.com/tv"};
+    assert(WebosHasExplicitUrlSwitch(3, argv_null_entry));
+  }
+  std::puts("webOS launch parsing: 30 cases passed");
 }

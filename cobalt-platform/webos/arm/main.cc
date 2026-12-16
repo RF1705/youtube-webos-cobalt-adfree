@@ -157,6 +157,12 @@ extern "C" SB_EXPORT_PLATFORM int main(int argc, char** argv) {
     }
     cobalt_argv.push_back(argv[i]);
   }
+  std::string default_url_switch;
+  if (!starboard::shared::webos::WebosHasExplicitUrlSwitch(
+          static_cast<int>(cobalt_argv.size()), cobalt_argv.data())) {
+    default_url_switch = starboard::shared::webos::kWebosDefaultUrlSwitch;
+    cobalt_argv.push_back(const_cast<char*>(default_url_switch.c_str()));
+  }
   char preload_switch[] = "--preload";
   if (preload) {
     cobalt_argv.push_back(preload_switch);
