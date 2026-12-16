@@ -72,6 +72,8 @@ bool BackgroundAudioActive() { return false; }
 uint32_t BackgroundAudioRevision() { return 0; }
 void BackgroundAudioReset() {}
 void BackgroundAudioClock(int64_t, bool) {}
+enum SbMediaAudioCodec { kSbMediaAudioCodecNone, kSbMediaAudioCodecAc3,
+                         kSbMediaAudioCodecEac3 };
 enum SbMediaVideoCodec { kSbMediaVideoCodecH264, kSbMediaVideoCodecVp9,
                          kSbMediaVideoCodecAv1, kSbMediaVideoCodecNone };
 using SbMediaTransferId = int;
@@ -624,6 +626,22 @@ void TestLoadUsesAppIdFromEnvironment() {
 }
 
 int main() {
+  // Dolby timing must not borrow AAC/Opus configuration or discard samples.
+  SharedAudioSelection dolby;
+  dolby.is_opus = false;
+  dolby.is_dolby = true;
+  dolby.dolby_codec = kSbMediaAudioCodecAc3;
+  StarfishSharedSessionPlan dolby_plan;
+  assert(std::strcmp(dolby.NativeCodec(), "AC3") == 0);
+  assert(!dolby.IsAac());
+  assert(dolby.Plan(0, 0, 0, true, &dolby_plan));
+  assert(dolby_plan.discard_samples == 0 && dolby_plan.epoch_us == 0);
+  assert(dolby.PlanRestart(900000, 900000, 1000000, &dolby_plan));
+  assert(dolby_plan.target_native_us == 1000000);
+  assert(!dolby.Plan(1000, 0, 0, true, &dolby_plan));
+  dolby.dolby_codec = kSbMediaAudioCodecEac3;
+  assert(std::strcmp(dolby.NativeCodec(), "EAC3") == 0);
+
   TestLoadOmitsFixedFrameRate();
   TestLoadUsesAppIdFromEnvironment();
   TestInPlaceRateChange();
