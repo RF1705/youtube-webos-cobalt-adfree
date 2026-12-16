@@ -50,6 +50,7 @@ export default {
     shorts: 'Blocca YouTube Shorts',
     oledBlackTheme: 'Menu OLED nero puro',
     hideEndscreenCards: 'Nascondi schede finali',
+    nonDolbyGain: 'Volume AAC / Opus (bilanciamento Dolby)',
     qualityPreference: 'Preferenza qualità',
     qualityAuto: 'Automatica',
     qualityMax: 'Massima disponibile',

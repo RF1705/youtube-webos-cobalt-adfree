@@ -40,6 +40,7 @@ export default {
     title: 'YouTube webOS Cobalt AdFree',
     adblock: 'Bloquer les publicités', startupPage: 'Page de démarrage', startupPageHome: 'Accueil', startupPageSubscriptions: 'Abonnements', startupPageShorts: 'Shorts', startupPageLibrary: 'Bibliothèque', autoLogin: 'Ignorer automatiquement le choix du compte', sponsorblock: 'Activer SponsorBlock', ryd: 'Afficher le nombre de dislikes', shorts: 'Bloquer YouTube Shorts', oledBlackTheme: 'Menus OLED noir pur',
     hideEndscreenCards: 'Masquer les fiches de fin',
+    nonDolbyGain: 'Volume AAC / Opus (équilibrage Dolby)',
     qualityPreference: 'Préférence de qualité', qualityAuto: 'Automatique', qualityMax: 'Maximale disponible',
     disableAv1: 'Désactiver AV1 (préférer VP9)',
     disableAv1Hint: 'Redémarrez l’app pour appliquer. La 8K nécessite AV1.',
