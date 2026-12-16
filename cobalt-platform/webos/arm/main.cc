@@ -141,8 +141,8 @@ extern "C" SB_EXPORT_PLATFORM int main(int argc, char** argv) {
   starboard::shared::signal::InstallSuspendSignalHandlers();
 
   starboard::shared::webos::ApplicationSdl application;
-  std::vector<char*> cobalt_argv;
-  cobalt_argv.push_back(argv[0]);
+  std::vector<std::string> launch_args;
+  launch_args.emplace_back(argv[0]);
   bool preload = false;
   std::string launch_url;
   for (int i = 1; i < argc; ++i) {
@@ -155,19 +155,24 @@ extern "C" SB_EXPORT_PLATFORM int main(int argc, char** argv) {
       if (!target.empty()) launch_url = target;
       continue;
     }
-    cobalt_argv.push_back(argv[i]);
+    if (argv[i]) launch_args.emplace_back(argv[i]);
   }
-  char preload_switch[] = "--preload";
+#if SB_API_VERSION >= 14
+  constexpr bool kSupportsPositionalUrl = true;
+#else
+  constexpr bool kSupportsPositionalUrl = false;
+#endif
+  starboard::shared::webos::WebosAddLaunchSwitches(
+      launch_args, preload, launch_url, kSupportsPositionalUrl);
   if (preload) {
-    cobalt_argv.push_back(preload_switch);
     std::fprintf(stderr, "Translating webOS hidden preload launch.\n");
   }
-  std::string launch_url_switch;
   if (!launch_url.empty()) {
-    launch_url_switch = "--link=" + launch_url;
-    cobalt_argv.push_back(const_cast<char*>(launch_url_switch.c_str()));
     std::fprintf(stderr, "Applying webOS initial content target.\n");
   }
+  // Keep the strings alive and unchanged for the entire application run.
+  std::vector<char*> cobalt_argv;
+  for (std::string& arg : launch_args) cobalt_argv.push_back(&arg[0]);
   int result = 0;
   {
     starboard::shared::starboard::LinkReceiver receiver(&application);
