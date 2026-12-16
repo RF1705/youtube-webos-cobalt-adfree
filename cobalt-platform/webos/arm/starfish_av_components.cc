@@ -125,13 +125,10 @@ bool RateReplayEnabled() {
 }
 
 bool DolbyPassthroughEnabled() {
+  // Default on for eligible AC3/E-AC3 streams. Keep an explicit diagnostic
+  // opt-out without requiring a marker file on the TV.
   const char* env = std::getenv("YTAF_DOLBY_PASSTHROUGH");
-  if (env) return std::strcmp(env, "1") == 0;
-  FILE* marker = std::fopen("/tmp/ytaf-dolby-passthrough.enable", "r");
-  if (!marker) return false;
-  const int value = std::fgetc(marker);
-  std::fclose(marker);
-  return value == EOF || value == '\n' || value == '1';
+  return !env || std::strcmp(env, "0") != 0;
 }
 
 // The Cobalt bridge normally exposes ec-3 without JOC metadata. Never label
@@ -140,12 +137,7 @@ bool DolbyPassthroughEnabled() {
 bool DolbyAtmosRequested(const char* mime) {
   const char* env = std::getenv("YTAF_DOLBY_ATMOS");
   if (env) return std::strcmp(env, "1") == 0;
-  if (mime && std::strstr(mime, "ec+3")) return true;
-  FILE* marker = std::fopen("/tmp/ytaf-dolby-atmos.enable", "r");
-  if (!marker) return false;
-  const int value = std::fgetc(marker);
-  std::fclose(marker);
-  return value == EOF || value == '\n' || value == '1';
+  return mime && std::strstr(mime, "ec+3");
 }
 
 const char* CodecName(SbMediaVideoCodec codec) {

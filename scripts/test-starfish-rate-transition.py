@@ -95,6 +95,8 @@ using Stream = State::Stream;
 HDR_TRANSFER
 CODEC_NAME
 VIDEO_SUPPORTED
+DOLBY_PASSTHROUGH_ENABLED
+DOLBY_ATMOS_REQUESTED
 std::string Base64(const uint8_t*, size_t) { return "test-opus-header"; }
 bool replay_enabled = true;
 bool RateReplayEnabled() { return replay_enabled; }
@@ -648,6 +650,22 @@ void TestLoadUsesAppIdFromEnvironment() {
 }
 
 int main() {
+  unsetenv("YTAF_DOLBY_PASSTHROUGH");
+  unsetenv("YTAF_DOLBY_ATMOS");
+  assert(DolbyPassthroughEnabled());
+  setenv("YTAF_DOLBY_PASSTHROUGH", "0", 1);
+  assert(!DolbyPassthroughEnabled());
+  setenv("YTAF_DOLBY_PASSTHROUGH", "1", 1);
+  assert(DolbyPassthroughEnabled());
+  unsetenv("YTAF_DOLBY_PASSTHROUGH");
+  assert(!DolbyAtmosRequested(nullptr));
+  assert(!DolbyAtmosRequested("audio/mp4; codecs=ec-3"));
+  assert(DolbyAtmosRequested("audio/mp4; codecs=ec+3"));
+  setenv("YTAF_DOLBY_ATMOS", "0", 1);
+  assert(!DolbyAtmosRequested("audio/mp4; codecs=ec+3"));
+  setenv("YTAF_DOLBY_ATMOS", "1", 1);
+  assert(DolbyAtmosRequested("audio/mp4; codecs=ec-3"));
+  unsetenv("YTAF_DOLBY_ATMOS");
   // Dolby timing must not borrow AAC/Opus configuration or discard samples.
   SharedAudioSelection dolby;
   dolby.is_opus = false;
@@ -732,6 +750,8 @@ for marker, signature in (
     ('HDR_TRANSFER', 'bool IsHdrTransfer('),
     ('CODEC_NAME', 'const char* CodecName('),
     ('VIDEO_SUPPORTED', 'bool IsVideoConfigurationSupported('),
+    ('DOLBY_PASSTHROUGH_ENABLED', 'bool DolbyPassthroughEnabled('),
+    ('DOLBY_ATMOS_REQUESTED', 'bool DolbyAtmosRequested('),
     ('SEEK', '  void Seek(SbTime target)'),
     ('TIME', '  SbTime Time('),
     ('PAUSE', '  void Pause(bool paused)'),
