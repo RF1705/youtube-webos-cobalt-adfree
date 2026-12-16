@@ -127,30 +127,40 @@ class AacPackageTests(unittest.TestCase):
         step = workflow.split('      - name: Create Cobalt runtime archive\n', 1)[1]
         script = textwrap.dedent(step.split('        run: |\n', 1)[1].split(
             '\n      - name:', 1)[0])
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            cobalt = root / 'cobalt'
-            build = cobalt / 'out/webos-arm-sbversion-13_gold'
-            for name in ('cobalt', *AAC_ASSETS):
-                target = build / name
-                target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_text(name)
-            (build / 'cobalt').chmod(0o755)
-            (root / 'output').mkdir()
-            result = subprocess.run(['bash', '-euc', script], cwd=root,
-                                    env=dict(os.environ, COBALT_SOURCE_DIR=str(cobalt),
-                                             BUILD_TYPE='gold', COBALT_SLUG='23.lts.6',
-                                             SHORT_SHA='fixture', SOURCE_SHA='fixture',
-                                             COBALT_REF='23.lts.6', GITHUB_REF_NAME='fixture',
-                                             GITHUB_REPOSITORY='fixture/fixture',
-                                             GITHUB_WORKSPACE=str(root),
-                                             GITHUB_OUTPUT=str(root / 'github-output')),
-                                    text=True, capture_output=True)
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            archive, = (root / 'output').glob('*.tar.xz')
-            with tarfile.open(archive) as runtime:
-                for name in AAC_ASSETS:
-                    self.assertEqual(runtime.extractfile(name).read().decode(), name)
+        for cobalt_ref, sb_api in (('23.lts.6', '13'), ('25.lts.60', '14')):
+            with self.subTest(cobalt_ref=cobalt_ref, sb_api=sb_api), \
+                    tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                cobalt = root / 'cobalt'
+                build = cobalt / f'out/webos-arm-sbversion-{sb_api}_gold'
+                for name in ('cobalt', *AAC_ASSETS):
+                    target = build / name
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_text(name)
+                (build / 'cobalt').chmod(0o755)
+                (root / 'output').mkdir()
+                result = subprocess.run(['bash', '-euc', script], cwd=root,
+                                        env=dict(os.environ, COBALT_SOURCE_DIR=str(cobalt),
+                                                 BUILD_TYPE='gold', COBALT_SLUG=cobalt_ref,
+                                                 SHORT_SHA='fixture', SOURCE_SHA='fixture',
+                                                 COBALT_REF=cobalt_ref, SB_API=sb_api,
+                                                 GITHUB_REF_NAME='fixture',
+                                                 GITHUB_REPOSITORY='fixture/fixture',
+                                                 GITHUB_WORKSPACE=str(root),
+                                                 GITHUB_OUTPUT=str(root / 'github-output')),
+                                        text=True, capture_output=True)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                archive, = (root / 'output').glob('*.tar.xz')
+                self.assertEqual(archive.name, f'cobalt-{cobalt_ref}-sb{sb_api}-gold-fixture.tar.xz')
+                metadata = dict(line.split('=', 1) for line in
+                                (root / 'output/cobalt-build.txt').read_text().splitlines())
+                self.assertEqual(metadata['starboard_api'], sb_api)
+                self.assertEqual(metadata['cobalt_ref'], cobalt_ref)
+                self.assertEqual(metadata['archive'], archive.name)
+                self.assertTrue(archive.with_name(archive.name + '.sha256').is_file())
+                with tarfile.open(archive) as runtime:
+                    for name in AAC_ASSETS:
+                        self.assertEqual(runtime.extractfile(name).read().decode(), name)
 
 
 if __name__ == '__main__':
