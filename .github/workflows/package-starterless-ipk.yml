@@ -83,10 +83,19 @@ jobs:
           echo "build_type=$build_type" >> "$GITHUB_OUTPUT"
 
       - name: Check out requested ref
-        uses: actions/checkout@v5
+        uses: actions/checkout@v6
         with:
           ref: ${{ github.ref }}
           fetch-depth: 1
+
+      - name: Setup Node.js for webapp and packaging
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            webapp/package-lock.json
 
       - name: Resolve package version
         id: version
@@ -140,7 +149,9 @@ jobs:
           test -f starterless-cobalt/appinfo.json
           test -s cobalt-platform/webos/system_fonts/fonts.xml
           test -f assets/icon.png
+          test -f assets/mediumLargeIcon.png
           test -f assets/largeIcon.png
+          test -f assets/extraLargeIcon.png
           test "$(jq -r '.version' starterless-cobalt/appinfo.json)" = "${{ steps.version.outputs.version }}"
           if [[ "$GITHUB_REF_NAME" == "experimental/cobalt25" ]]; then
             test "$RUNTIME_SOURCE_REF" = "experimental/cobalt25"
@@ -185,7 +196,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          npm install --no-audit --no-fund
+          npm ci --no-audit --no-fund
           ./node_modules/.bin/ares-package --version
 
       - name: Download ARM runtime libraries
@@ -286,8 +297,9 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload both IPKs
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
+          compression-level: 0
           name: ipk-${{ steps.version.outputs.version }}-from-run-${{ inputs.cobalt_run_id }}
           path: |
             ${{ steps.package.outputs.package_path }}

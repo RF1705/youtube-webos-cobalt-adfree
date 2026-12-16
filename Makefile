@@ -77,7 +77,7 @@ BUILD_COBALT_YOUTUBE_APP_FILES_RULES=$(foreach file,$(WEBOS_YOUTUBE_APP_FILES),$
 WEBAPP_OUTPUT_DIR?=webapp/output
 WEBAPP_DEBUG?=$(YTAF_DEBUG)
 WEBAPP_OUTPUT_STAMP=webapp/.build-stamp.$(WEBAPP_DEBUG)
-NODE_DOCKER_IMAGE?=node:22
+NODE_DOCKER_IMAGE?=node:24
 
 WEBOS_YOUTUBE_APP_FILES?=adblockMain.js adblockMain.css
 
@@ -109,12 +109,12 @@ help:
 .PHONY: ares-install
 ares-install:
 	aresCmd=$$(command -v ares-install); \
-	if [ "$$aresCmd" == "" ]; then \
+	if [ -z "$$aresCmd" ]; then \
 		npmCmd=$$(command -v npm); \
-		if [ "$$npmCmd" == "" ]; then \
+		if [ -z "$$npmCmd" ]; then \
 			echo "\"npm\" is required to install the webOS CLI"; \
 		fi; \
-		npm install --save-dev @webos-tools/cli; \
+		npm ci --no-fund --no-audit || exit 1; \
 		aresCmd=node_modules/.bin/ares-install; \
 	fi; \
 	$$aresCmd ./output/$(shell ls --sort=time output | head -n 1)
@@ -259,12 +259,12 @@ endif
 .PHONY: ares-package
 ares-package:
 	@aresCmd=$$(command -v ares-package); \
-	if [ "$$aresCmd" == "" ]; then \
+	if [ -z "$$aresCmd" ]; then \
 		npmCmd=$$(command -v npm); \
-		if [ "$$npmCmd" == "" ]; then \
+		if [ -z "$$npmCmd" ]; then \
 			echo "\"npm\" is required to install the webOS CLI"; \
 		fi; \
-		npm install --save-dev @webos-tools/cli; \
+		npm ci --no-fund --no-audit || exit 1; \
 		aresCmd=node_modules/.bin/ares-package; \
 	fi; \
 	python3 $(PACKAGE_MTIME_NORMALIZER) --mtime $(IPK_MEMBER_MTIME) $(WORKDIR)/ipk; \
@@ -311,11 +311,11 @@ docker-make.%:
 npm:
 	( \
 		cd webapp && \
-		npm install && \
+		npm ci --no-fund --no-audit && \
 		YTAF_DEBUG="$(WEBAPP_DEBUG)" npm run build -- --env production --optimization-minimize \
 	)
 
-$(WEBAPP_OUTPUT_STAMP): $(shell find webapp/src -type f) webapp/package.json webapp/webpack.config.js
+$(WEBAPP_OUTPUT_STAMP): $(shell find webapp/src -type f) webapp/package.json webapp/package-lock.json webapp/webpack.config.js webapp/babel.config.js
 	$(MAKE) docker-make.npm
 	rm -f webapp/.build-stamp.*
 	touch $@
