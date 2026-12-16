@@ -214,7 +214,7 @@ jobs:
           cp -L "$libgcc_link" "$runtime_libs/libgcc_s.so.1"
           cp -L "$libatomic_link" "$runtime_libs/libatomic.so.1"
 
-      - name: Package IPK
+      - name: Package TV and projector IPKs
         id: package
         env:
           COBALT_BUILD_DIR: ${{ steps.runtime.outputs.runtime_dir }}
@@ -225,13 +225,35 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p output
-          bash scripts/package-starterless-cobalt.sh
-          package_path="$(find output -maxdepth 1 -type f -name '*.ipk' -print -quit)"
-          test -n "$package_path"
-          test -s "$package_path"
-          sha256sum "$package_path" > "$package_path.sha256"
-          echo "package_path=$package_path" >> "$GITHUB_OUTPUT"
-          echo "package_name=$(basename "$package_path")" >> "$GITHUB_OUTPUT"
+          appinfo=starterless-cobalt/appinfo.json
+          original_appinfo="$(mktemp)"
+          cp "$appinfo" "$original_appinfo"
+          trap 'cp "$original_appinfo" "$appinfo"; rm -f "$original_appinfo"' EXIT
+          version="$(jq -er '.version' "$original_appinfo")"
+          test "$(jq -er '.id' "$original_appinfo")" = "youtube.leanback.v4"
+          shopt -s nullglob
+          for variant in standard pjtr; do
+            if [[ "$variant" == standard ]]; then
+              app_id=youtube.leanback.v4
+              output_prefix=package
+            else
+              app_id=youtube.leanback.v4-pjtr
+              output_prefix=pjtr_package
+            fi
+            jq --arg id "$app_id" '.id = $id' "$original_appinfo" > "$appinfo"
+            bash scripts/package-starterless-cobalt.sh
+            packages=(output/"${app_id}_${version}_"*.ipk)
+            if [[ "${#packages[@]}" -ne 1 ]]; then
+              echo "Expected exactly one IPK for $app_id, found ${#packages[@]}." >&2
+              exit 9
+            fi
+            package_path="${packages[0]}"
+            test -s "$package_path"
+            package_name="$(basename "$package_path")"
+            (cd output && sha256sum "$package_name" > "$package_name.sha256")
+            echo "${output_prefix}_path=$package_path" >> "$GITHUB_OUTPUT"
+            echo "${output_prefix}_name=$package_name" >> "$GITHUB_OUTPUT"
+          done
 
       - name: Write package metadata
         shell: bash
@@ -250,18 +272,21 @@ jobs:
           package_version=${{ steps.version.outputs.version }}
           package_version_source=${{ steps.version.outputs.source }}
           package=${{ steps.package.outputs.package_name }}
+          pjtr_package_app_id=youtube.leanback.v4-pjtr
+          pjtr_package=${{ steps.package.outputs.pjtr_package_name }}
           EOF
 
           {
-            echo '## Cobalt IPK'
+            echo '## Cobalt IPKs'
             echo
             echo "- Version: \`${{ steps.version.outputs.version }}\` (${{ steps.version.outputs.source }})"
             echo "- Cobalt workflow run: \`$COBALT_RUN_ID\`"
             echo "- Cobalt: \`${{ steps.cobalt.outputs.cobalt_ref }}\` / \`${{ steps.cobalt.outputs.build_type }}\`"
-            echo "- IPK: \`${{ steps.package.outputs.package_name }}\`"
+            echo "- TV IPK: \`${{ steps.package.outputs.package_name }}\`"
+            echo "- Projector IPK: \`${{ steps.package.outputs.pjtr_package_name }}\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Upload IPK
+      - name: Upload both IPKs
         uses: actions/upload-artifact@v7
         with:
           compression-level: 0
@@ -269,6 +294,8 @@ jobs:
           path: |
             ${{ steps.package.outputs.package_path }}
             ${{ steps.package.outputs.package_path }}.sha256
+            ${{ steps.package.outputs.pjtr_package_path }}
+            ${{ steps.package.outputs.pjtr_package_path }}.sha256
             output/ipk-build.txt
           if-no-files-found: error
           retention-days: 14
