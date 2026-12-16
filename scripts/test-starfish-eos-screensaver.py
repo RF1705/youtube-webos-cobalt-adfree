@@ -320,7 +320,10 @@ SDL_APPLY_ACB_PLAY_STATE
 using Guard = std::lock_guard<std::mutex>;
 std::atomic<int> lease{1};
 std::atomic<int> aac_shared_failures{0};
+std::atomic<bool> dolby_shared_failed{false};
 
+enum SbMediaAudioCodec { kSbMediaAudioCodecNone, kSbMediaAudioCodecAc3,
+                         kSbMediaAudioCodecEac3 };
 enum SbMediaVideoCodec {
   kSbMediaVideoCodecH264,
   kSbMediaVideoCodecVp9,
