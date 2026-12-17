@@ -15,6 +15,38 @@ recreates both native streams on a seek, preserves compressed buffers across
 Opus end padding is accepted; Starfish has no per-packet back-clipping API, so
 the decoded tail may exceed the container end by at most one Opus packet.
 
+## Experimental Dolby passthrough (AC3 / E-AC3)
+
+Enabled by default; no marker file or manual activation is required. Set
+`YTAF_DOLBY_PASSTHROUGH=0` to disable it for diagnostics. The shared backend accepts unencrypted MP4
+AC3/E-AC3 at 48 kHz, stereo or 5.1, alongside eligible video. It submits raw
+compressed syncframes to Starfish, using `AC3` / `AC3 PLUS` and
+`needAudio: true`, following Kodi and Plyn's native Starfish vocabulary.
+
+The optional `contents.immersive = "ATMOS"` declaration is restricted to E-AC3.
+An explicit `ec+3` MIME signal can request it, but the normal Cobalt bridge
+typically supplies only `ec-3`; automatic JOC detection is not implemented.
+For a known E-AC3/JOC Atmos test stream, enable the experimental declaration
+with `YTAF_DOLBY_ATMOS=1`. For ordinary E-AC3, leave it unset;
+`YTAF_DOLBY_ATMOS=0` overrides the MIME signal. Restart playback to apply changes. This declaration cannot
+create Atmos from a non-Atmos stream. TrueHD/Atmos is not supported here.
+
+Verify actual Dolby/Atmos reception on the connected audio system; native
+compressed input does not by itself prove HDMI passthrough. If a failed native
+session cannot confirm Unload, the existing safety quarantine requires a
+Cobalt restart. Set the diagnostic opt-out before launching Cobalt to disable passthrough.
+
+## Dolby volume balance
+
+The green YTAF menu (Playback) offers AAC / Opus volume at 40–100% in
+10-point steps, default 70%. 100% disables attenuation. The native shared
+Starfish backend multiplies the ordinary player volume by this setting only
+for AAC/Opus; Dolby remains at the requested player volume. Mute and the TV's
+system volume remain independent. The setting is stored by the webapp and
+applied through H5vcc on startup and immediately on menu changes. No marker
+file is required. Older runtimes without the native setting hide the control;
+legacy audio paths outside the shared backend are not attenuated.
+
 ## AAC livestreams
 
 Livestreams are the one YouTube input that still used the legacy backend after
@@ -305,3 +337,16 @@ feed decoder initialization, wait for native Load completion, then apply the
 requested rate in place before first Play. This avoids playing at 1x and then
 changing an already-running pipeline. The startup case uses the same in-place
 path as later changes; there is no timeout that forces the initial rate.
+
+## VP9 HDR without static metadata (#227)
+
+When a shared VP9 stream explicitly signals PQ or HLG and 10/12-bit color but
+has no usable mastering or content-light metadata, the experimental fallback
+sends the original color/transfer/range information to Starfish, using zero
+(unknown) MaxCLL/MaxFALL to keep the SEI object nonempty. It never synthesizes
+mastering chromaticities or luminance and does not infer HDR from VP9 profile 2
+alone. Streams with actual static metadata, SDR and AV1 retain the existing
+behavior. The runtime-resolved setHdrInfo compatibility path is unchanged.
+Set `YTAF_VP9_HDR_FALLBACK=0` before starting Cobalt to disable this fallback
+for diagnostics. Host tests check the payload; vendor firmware acceptance and
+HDR mode switching require device verification.

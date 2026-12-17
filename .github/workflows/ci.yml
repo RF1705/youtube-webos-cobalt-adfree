@@ -35,6 +35,18 @@ jobs:
             -fno-sanitize-recover=all -I cobalt-platform/webos/arm \
             scripts/test-background-audio-spectrum.cc -o "$RUNNER_TEMP/background-spectrum"
           "$RUNNER_TEMP/background-spectrum"
+          c++ -std=c++14 -Wall -Wextra -Werror -I cobalt-platform/webos/arm \
+            scripts/test-ytaf-audio-gain.cc -o "$RUNNER_TEMP/audio-gain"
+          "$RUNNER_TEMP/audio-gain"
+      - name: Install software OpenGL ES test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libegl-dev libgles-dev libegl-mesa0 libgl1-mesa-dri
+      - name: Test shader rendering and GL state restoration
+        run: |
+          c++ -std=c++14 -Wall -Wextra -Werror -I cobalt-platform/webos/arm \
+            scripts/test-background-audio-gl.cc -lEGL -lGLESv2 -o "$RUNNER_TEMP/background-gl"
+          EGL_PLATFORM=surfaceless LIBGL_ALWAYS_SOFTWARE=1 "$RUNNER_TEMP/background-gl"
 
   starfish-rate-replay-test:
     runs-on: ubuntu-latest
@@ -53,6 +65,7 @@ jobs:
           python3 scripts/test-starfish-eos-screensaver.py
           python3 scripts/test-starfish-video-decoder-guard.py
           python3 scripts/test-starfish-sethdrinfo-dlsym.py
+          python3 scripts/test-starfish-hdr-payload.py
           python3 -m py_compile scripts/test-tv-seek-far-keyframe.py
 
   webos-microphone-test:
@@ -123,7 +136,7 @@ jobs:
       - name: Install native visualizer host dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libopus-dev libgles-dev
+          sudo apt-get install -y libopus-dev libgles-dev libegl-dev
 
       - name: Test loader and actual AAC decoding
         run: |

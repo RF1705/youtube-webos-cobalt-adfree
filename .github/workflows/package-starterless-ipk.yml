@@ -12,6 +12,11 @@ on:
         required: false
         default: ""
         type: string
+      runtime_source_ref:
+        description: Expected runtime source branch (empty = packaging branch for Cobalt 25)
+        required: false
+        default: ""
+        type: string
 
 permissions:
   contents: read
@@ -71,6 +76,7 @@ jobs:
           source_sha="$(sed -n 's/^source_sha=//p' "$metadata")"
           cobalt_ref="$(sed -n 's/^cobalt_ref=//p' "$metadata")"
           build_type="$(sed -n 's/^build_type=//p' "$metadata")"
+          starboard_api="$(sed -n 's/^starboard_api=//p' "$metadata")"
           test -n "$source_ref"
           test -n "$source_sha"
           test -n "$cobalt_ref"
@@ -81,6 +87,7 @@ jobs:
           echo "source_sha=$source_sha" >> "$GITHUB_OUTPUT"
           echo "cobalt_ref=$cobalt_ref" >> "$GITHUB_OUTPUT"
           echo "build_type=$build_type" >> "$GITHUB_OUTPUT"
+          echo "starboard_api=$starboard_api" >> "$GITHUB_OUTPUT"
 
       - name: Check out requested ref
         uses: actions/checkout@v6
@@ -123,12 +130,18 @@ jobs:
               starterless-cobalt/appinfo.json > starterless-cobalt/appinfo.json.tmp
             mv starterless-cobalt/appinfo.json.tmp starterless-cobalt/appinfo.json
           fi
+          echo "app_id=$(jq -r '.id' starterless-cobalt/appinfo.json)" >> "$GITHUB_OUTPUT"
 
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "source=$source" >> "$GITHUB_OUTPUT"
           echo "Package version: $version ($source)"
 
       - name: Validate packaging source
+        env:
+          RUNTIME_SOURCE_REF: ${{ steps.cobalt.outputs.source_ref }}
+          RUNTIME_COBALT_REF: ${{ steps.cobalt.outputs.cobalt_ref }}
+          RUNTIME_SB_API: ${{ steps.cobalt.outputs.starboard_api }}
+          EXPECTED_RUNTIME_SOURCE_REF: ${{ inputs.runtime_source_ref }}
         shell: bash
         run: |
           set -euo pipefail
@@ -149,6 +162,24 @@ jobs:
           test -f assets/largeIcon.png
           test -f assets/extraLargeIcon.png
           test "$(jq -r '.version' starterless-cobalt/appinfo.json)" = "${{ steps.version.outputs.version }}"
+          if [[ "$GITHUB_REF_NAME" == "main" || "$GITHUB_REF_NAME" == "experimental/cobalt25" ]]; then
+            if [[ "$RUNTIME_COBALT_REF" != "25.lts.60" || "$RUNTIME_SB_API" != "14" ]]; then
+              echo "Cobalt 25 packaging requires 25.lts.60 / Starboard 14; got $RUNTIME_COBALT_REF / $RUNTIME_SB_API." >&2
+              exit 5
+            fi
+            expected_ref="${EXPECTED_RUNTIME_SOURCE_REF:-$GITHUB_REF_NAME}"
+            if [[ "$RUNTIME_SOURCE_REF" != "$expected_ref" ]]; then
+              echo "Runtime source branch '$RUNTIME_SOURCE_REF' does not match '$expected_ref'. Set runtime_source_ref explicitly to package a feature-branch build." >&2
+              exit 5
+            fi
+            if [[ "$RUNTIME_SOURCE_REF" != "$GITHUB_REF_NAME" ]]; then
+              echo "Packaging explicitly selected runtime branch: $RUNTIME_SOURCE_REF"
+            fi
+          elif [[ -n "$EXPECTED_RUNTIME_SOURCE_REF" && "$RUNTIME_SOURCE_REF" != "$EXPECTED_RUNTIME_SOURCE_REF" ]]; then
+            echo "Runtime source branch '$RUNTIME_SOURCE_REF' does not match '$EXPECTED_RUNTIME_SOURCE_REF'." >&2
+            exit 5
+          fi
+          jq -e '.id == "youtube.leanback.v4" and .dialAppName == "YouTube" and .supportGIP == true and has("supportQueryRouting") and has("inAppSearchParams") and has("inAppVoiceIntent")' starterless-cobalt/appinfo.json
           echo "Packaging SHA: $(git rev-parse HEAD)"
           echo "Package version: ${{ steps.version.outputs.version }}"
           echo "Runtime source ref: ${{ steps.cobalt.outputs.source_ref }}"
@@ -159,6 +190,7 @@ jobs:
       - name: Build current webapp
         env:
           YTAF_PACKAGE_VERSION: ${{ steps.version.outputs.version }}
+          YTAF_APP_VERSION: ${{ steps.version.outputs.version }}
         shell: bash
         run: |
           set -euo pipefail
@@ -266,9 +298,11 @@ jobs:
           cobalt_source_ref=${{ steps.cobalt.outputs.source_ref }}
           cobalt_source_sha=${{ steps.cobalt.outputs.source_sha }}
           cobalt_ref=${{ steps.cobalt.outputs.cobalt_ref }}
+          starboard_api=${{ steps.cobalt.outputs.starboard_api }}
           cobalt_build_type=${{ steps.cobalt.outputs.build_type }}
           package_ref=$GITHUB_REF_NAME
           package_sha=$(git rev-parse HEAD)
+          package_app_id=${{ steps.version.outputs.app_id }}
           package_version=${{ steps.version.outputs.version }}
           package_version_source=${{ steps.version.outputs.source }}
           package=${{ steps.package.outputs.package_name }}

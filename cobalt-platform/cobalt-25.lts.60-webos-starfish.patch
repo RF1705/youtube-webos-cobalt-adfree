@@ -1,0 +1,55 @@
+diff --git a/starboard/linux/shared/player_components_factory.cc b/starboard/linux/shared/player_components_factory.cc
+index 0e64ca9e8..ce2e0947b 100644
+--- a/starboard/linux/shared/player_components_factory.cc
++++ b/starboard/linux/shared/player_components_factory.cc
+@@ -40,6 +40,7 @@
+ #include "starboard/shared/starboard/player/filter/video_render_algorithm.h"
+ #include "starboard/shared/starboard/player/filter/video_render_algorithm_impl.h"
+ #include "starboard/shared/starboard/player/filter/video_renderer_sink.h"
++#include "starboard/webos/arm/starfish_video_decoder.h"
+ 
+ #if SB_API_VERSION >= 15 && ENABLE_IAMF_DECODE
+ #include "starboard/shared/libiamf/iamf_audio_decoder.h"
+@@ -124,6 +125,8 @@ class PlayerComponentsFactory : public PlayerComponents::Factory {
+       typedef ::starboard::shared::ffmpeg::VideoDecoder FfmpegVideoDecoderImpl;
+       typedef ::starboard::shared::openh264::VideoDecoder
+           Openh264VideoDecoderImpl;
++      typedef ::starboard::shared::webos::StarfishVideoDecoder
++          StarfishVideoDecoderImpl;
+ 
+       const int64_t kVideoSinkRenderIntervalUsec = 10'000;
+ 
+@@ -135,7 +138,14 @@ class PlayerComponentsFactory : public PlayerComponents::Factory {
+ 
+       video_decoder->reset();
+ 
+-      if (creation_parameters.video_codec() == kSbMediaVideoCodecVp9) {
++      if (creation_parameters.output_mode() == kSbPlayerOutputModePunchOut &&
++          (creation_parameters.video_codec() == kSbMediaVideoCodecH264 ||
++           creation_parameters.video_codec() == kSbMediaVideoCodecVp9 ||
++           creation_parameters.video_codec() == kSbMediaVideoCodecAv1)) {
++        SB_LOG(INFO) << "Playing video using webOS Starfish hardware decoder.";
++        video_decoder->reset(
++            new StarfishVideoDecoderImpl(creation_parameters.video_codec()));
++      } else if (creation_parameters.video_codec() == kSbMediaVideoCodecVp9) {
+         video_decoder->reset(new VpxVideoDecoderImpl(
+             creation_parameters.video_codec(),
+             creation_parameters.output_mode(),
+@@ -206,6 +216,9 @@ bool PlayerComponents::Factory::OutputModeSupported(
+     SbPlayerOutputMode output_mode,
+     SbMediaVideoCodec codec,
+     SbDrmSystem drm_system) {
++#if defined(STARBOARD_WEBOS)
++  return output_mode == kSbPlayerOutputModePunchOut;
++#else
+   bool has_gles_support = SbGetGlesInterface();
+ 
+   if (!has_gles_support) {
+@@ -224,6 +237,7 @@ bool PlayerComponents::Factory::OutputModeSupported(
+   }
+ 
+   return false;
++#endif
+ }
+ 
+ }  // namespace filter

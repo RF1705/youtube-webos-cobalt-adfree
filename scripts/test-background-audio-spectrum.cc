@@ -1,5 +1,6 @@
 #include "background_audio_spectrum.h"
 #include "background_audio_visualizer_geometry.h"
+#include "background_audio_visualizer_mesh.h"
 
 #include <algorithm>
 #include <array>
@@ -81,6 +82,34 @@ int main() {
     }
     assert(geometry(mode, loud, 0, 1080, 0, 0, 0).empty());
     assert(!geometry(mode, loud, 1, 1, 0, 0, 0).empty() || mode == Geometry::kRadial);
+  }
+  using Mesh = starboard::shared::webos::BackgroundAudioVisualizerMesh;
+  std::vector<Mesh::Vertex> mesh;
+  for (unsigned mode = 0; mode < Geometry::kModeCount; ++mode) {
+    for (const auto& size : {std::array<int, 2>{1280, 720},
+                            std::array<int, 2>{1920, 1080},
+                            std::array<int, 2>{3840, 2160},
+                            std::array<int, 2>{320, 240}}) {
+      Mesh::Build(mode, silence, size[0], size[1], 0, 0, 0, &mesh);
+      assert(mesh.empty());
+      Mesh::Build(mode, invalid, size[0], size[1], 0, 0, 0, &mesh);
+      assert(mesh.empty());
+      for (const auto& input : {loud, bass, treble}) {
+        Mesh::Build(mode, input, size[0], size[1], size[0]/20, -size[1]/20,
+                    std::numeric_limits<double>::quiet_NaN(), &mesh);
+        assert(!mesh.empty() && mesh.size() <= Mesh::kMaxVertices);
+        for (const auto& v : mesh) {
+          assert(std::isfinite(v.x) && std::isfinite(v.y));
+          assert(std::abs(v.x) <= 1.1f && std::abs(v.y) <= 1.1f);
+          assert(v.a >= 0 && v.a <= 1);
+          assert(v.r >= 0 && v.r <= 0.5f && v.g >= 0 && v.g <= 0.5f &&
+                 v.b >= 0 && v.b <= 0.5f);
+          assert(mode == Geometry::kWave ? v.radius < 0 : v.radius >= 0);
+        }
+      }
+    }
+    Mesh::Build(mode, loud, 0, 1080, 0, 0, 0, &mesh);
+    assert(mesh.empty());
   }
   pcm.fill(std::numeric_limits<float>::quiet_NaN());
   assert(Spectrum::Analyze(pcm.data(), pcm.size(), 48000) == silence);

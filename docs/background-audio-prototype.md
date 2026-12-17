@@ -6,10 +6,13 @@ playback changes. No change to audio/video playback or app permissions.
 ## Screen-off behavior
 
 - Blue press starts a gesture; key repeat is ignored.
-- Blue release before 700 ms schedules one native tvpower turnOffScreen
-  request after 150 ms, allowing the system to finish handling the release.
-  No sleep or blocking wait is introduced.
-- Other input and background transitions cancel pending gestures.
+- The first short Blue release opens a 350 ms double-click window.
+  The second short press/release within the gesture executes the configured
+  double-click action; otherwise execute the configured single-click action
+  after the deadline. No sleep or blocking wait is introduced.
+- Other deliberate input and background transitions cancel pending gestures.
+  Pointer motion during the click sequence is ignored to avoid canceling
+  a double click due to Magic Remote jitter.
 - Subscribe to tvpower/power/getPowerState on the app-named Luna bus.
   Dispatch alone never marks the panel off; actual state notifications do.
 - Let webOS wake on normal input. Never swallow unrelated keys on the basis
@@ -21,10 +24,14 @@ playback changes. No change to audio/video playback or app permissions.
   after native wake may be ambiguous when notifications are unavailable;
   test on each device. Native tvpower permissions remain device-dependent.
 
-## Long press / visualizer (experimental)
+## Blue click / visualizer
 
-Hold Blue for at least 700 ms and release to toggle the visualizer. Short
-Blue still requests native Screen Off after its delay. Left/right cycle
+By default, click Blue once to toggle the visualizer or double-click Blue
+(within 350 ms) to request native Screen Off. A single click waits for the
+window to expire; a double click does not trigger the single action first.
+Both functions are configurable in the Green menu under Playback: single
+click, double click, hold for at least 700 ms and release, or disabled.
+Choosing an occupied gesture swaps the two assignments. Left/right cycle
 five spectrum styles (vertical, mirrored, horizontal, Spectrum Wave and
 Radial Spectrum) in both directions.
 Other navigation or pointer input exits the visualizer and consumes the
@@ -50,8 +57,8 @@ sound or changes playback rate, routing, codec selection or timestamps.
   its decoder on reset/deactivation.
 - Decode against the native media clock: Opus uses an 80 ms lead and 250 ms
   late limit; AAC uses a 200 ms lead and 1 s late limit to accommodate the
-  projected native clock. Paused/stale output falls back to a dim baseline;
-  seeks/reloads reset analysis. Clock alignment is approximate, not
+  projected native clock. Sustained silent, paused or stale output becomes
+  completely black; seeks/reloads reset analysis. Clock alignment is approximate, not
   sample-accurate. Five-second cumulative analysis diagnostics report queue
   depth, head timestamp offset, packet counts, decoder errors and FFT output;
   decoder failure codes are rate-limited.
@@ -59,18 +66,21 @@ sound or changes playback rate, routing, codec selection or timestamps.
 - Spectrum Wave interpolates FFT bands into three dim, smoothly varying
   layered traces. It is an artistic spectrum, not a time-domain waveform.
   Radial Spectrum uses 24 dotted frequency rays, a bass-responsive inner
-  ring and slow rotation. Both use the existing scissor-clear renderer,
-  with at most 240 rectangles per frame, no additional GL state or libraries.
+  ring and slow rotation. The GLES2 renderer batches smooth wave strips
+  and signed-distance quads (rounded bars, circular points, local glow).
+  It uses one draw call and a bounded vertex buffer; no extra libraries,
+  textures, framebuffer or fullscreen blur. On incompatible contexts,
+  shader/link/upload/draw failure falls back to the scissor-clear path.
   Render performance and appearance still require on-device verification.
-- Render a black opaque background and smoothed, dim moving spectra with
-  a visible idle baseline immediately before
-  Cobalt's existing display EGL swap. Force a refresh approximately every
-  40 ms (25 fps target), plus a final UI redraw on exit. Restore GL state
+- Render a black opaque background and dim moving spectra immediately
+  before Cobalt's existing display EGL swap. All modes, including fallback,
+  remain black during sustained silence. Force a refresh approximately every
+  33 ms (30 fps target), plus a final UI redraw on exit. Restore GL state
   and mark the overwritten framebuffer invalid for partial redraw.
 - The native video plane is deliberately left alone: opaque alpha should
   cover a normal punch-out plane below the UI, but this depends on LG's
   compositor and must be confirmed on each supported hardware generation.
-- Legacy/DRM/non-shared media paths do not provide this tap and long press
+- Legacy/DRM/non-shared media paths do not provide this tap and visualization
   is unavailable there. No fake spectrum, microphone, system audio capture,
   second audio output, or privilege escalation is used.
 
@@ -78,21 +88,23 @@ sound or changes playback rate, routing, codec selection or timestamps.
 
 - Build the Cobalt runtime from this branch, package its artifact from
   the same branch, install the resulting IPK (not a webapp-only update).
-- Playing video: short Blue press should turn the physical panel off once
-  after release, with uninterrupted audio; repeat with a remote held still.
+- Playing video: double-click Blue should turn the physical panel off once,
+  without flashing the visualizer, with uninterrupted audio; repeat with
+  a remote held still and with the Magic Remote pointer visible.
 - While dark: volume should not request wake; mute may wake the panel at
   the webOS system level. Pointer movement or
   OK/arrow should wake through webOS. Verify the following key works and
   no stale wake request produces -102.
 - Test Blue while off, rapid repeats, a canceled gesture, missing keyup,
   focus changes, app exit, playback transitions and a rejected subscription.
-- Hold Blue for >=700 ms and release during eligible Opus or AAC playback:
-  spectrum appears, audio stays uninterrupted, no short-press screen-off
+- Single-click Blue during eligible Opus or AAC playback: spectrum appears
+  after the double-click window, audio stays uninterrupted, no screen-off
   request, video plane is fully covered. Check pause/resume, seeking, rate
-  changes, left/right style cycling (without seeking), another long press,
+  changes, left/right style cycling (without seeking), a later single click,
+  reversed/disabled mappings, persistence across app restart,
   navigation (without activating YouTube), volume, pointer movement, and
   whether the original UI and native video restore immediately.
-- Repeat on the legacy backend: long press must be a no-op, not mute or
+- Repeat on the legacy backend: the visualization action must be a no-op, not mute or
   obscure playback. Measure CPU load and check A/V stability on older TVs.
 - Capture logs tagged [background-audio] and note webOS version/model,
   rooted status, and whether getPowerState subscription actually delivers

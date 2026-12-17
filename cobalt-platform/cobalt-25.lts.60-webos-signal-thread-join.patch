@@ -1,0 +1,190 @@
+diff --git a/starboard/shared/signal/suspend_signals.cc b/starboard/shared/signal/suspend_signals.cc
+index 87784a6f3..e14ee40b3 100644
+--- a/starboard/shared/signal/suspend_signals.cc
++++ b/starboard/shared/signal/suspend_signals.cc
+@@ -14,10 +14,19 @@
+ 
+ #include "starboard/shared/signal/suspend_signals.h"
+ 
++#include <semaphore.h>
+ #include <signal.h>
+ #include <sys/socket.h>
+ 
++#include <atomic>
++#include <condition_variable>
++#include <mutex>
++#include <new>
++
++#include "starboard/common/atomic.h"
++#include "starboard/thread.h"
+ #include "starboard/common/log.h"
++#include "starboard/common/semaphore.h"
+ #include "starboard/common/thread.h"
+ #include "starboard/configuration.h"
+ #include "starboard/memory.h"
+@@ -113,21 +122,160 @@ void Ignore(int signal_id) {
+ 
+ class SignalHandlerThread : public ::starboard::Thread {
+  public:
+-  SignalHandlerThread() : Thread("SignalHandlTh") {}
++  SignalHandlerThread() : Thread("SignalHandlTh") {
++    const int rc = sem_init(&stop_sem_, 0, 0);
++    SB_DCHECK(rc == 0);
++    (void)rc;
++  }
++
++  ~SignalHandlerThread() override {
++    ShutdownForProcessExit();
++    sem_destroy(&stop_sem_);
++  }
++
++  void ShutdownForProcessExit() {
++    if (IsCurrentThread()) {
++      // std::exit() is running on the signal-handler thread itself (e.g. from
++      // an asynchronous signal handler). Never call Thread::Join(), which
++      // invokes pthread_join(pthread_self()) -> EDEADLK and trips SB_DCHECK.
++      SignalMask(kAllSignals, SIG_BLOCK);
++      bool wait_for_inflight_join_start = false;
++      {
++        std::unique_lock<std::mutex> lock(mutex_);
++        stop_requested_.store(true, std::memory_order_release);
++        sem_post(&stop_sem_);
++        if (state_ == kJoining) {
++          wait_for_inflight_join_start = true;
++        } else if (!join_called()) {
++          joined_bool()->store(true);
++        }
++        state_ = kSelfExiting;
++        cv_.notify_all();
++        cv_.wait(lock, [this]() { return waiting_joiners_ == 0; });
++      }
++      if (wait_for_inflight_join_start) {
++        // Wait for the concurrent Thread::Join() caller to set join_called_
++        // and release join_sema_'s mutex.
++        join_sema()->Take();
++      }
++    } else {
++      Join();
++      std::unique_lock<std::mutex> lock(mutex_);
++      cv_.wait(lock, [this]() { return waiting_joiners_ == 0; });
++      // Thread::~Thread() unconditionally checks d_->join_called_.load(), even
++      // if Start() was never called.
++      if (!join_called()) {
++        joined_bool()->store(true);
++      }
++    }
++    SB_DCHECK(join_called()) << "Join not called on thread.";
++  }
++
++  void Start() override {
++    std::lock_guard<std::mutex> lock(mutex_);
++    if (state_ != kUnstarted) {
++      return;
++    }
++    state_ = kRunning;
++    Thread::Start();
++  }
++
++  void Join() override {
++    if (IsCurrentThread()) {
++      // Async-signal-safe stop request when called from a signal handler on
++      // SignalHandlerThread itself; Run() exits once the handler returns.
++      stop_requested_.store(true, std::memory_order_release);
++      sem_post(&stop_sem_);
++      return;
++    }
++
++    std::unique_lock<std::mutex> lock(mutex_);
++    if (state_ == kUnstarted || state_ == kJoined || state_ == kSelfExiting) {
++      return;
++    }
++    if (state_ == kJoining) {
++      ++waiting_joiners_;
++      cv_.wait(lock, [this]() {
++        return state_ == kJoined || state_ == kSelfExiting;
++      });
++      if (--waiting_joiners_ == 0) {
++        cv_.notify_all();
++      }
++      return;
++    }
++
++    state_ = kJoining;
++    stop_requested_.store(true, std::memory_order_release);
++    sem_post(&stop_sem_);
++    lock.unlock();
++
++    Thread::Join();
++
++    lock.lock();
++    worker_thread_.store(kSbThreadInvalid, std::memory_order_release);
++    state_ = kJoined;
++    cv_.notify_all();
++  }
+ 
+   void Run() override {
++    worker_thread_.store(SbThreadGetCurrent(), std::memory_order_release);
+     SignalMask(kAllSignals, SIG_UNBLOCK);
+-    while (!WaitForJoin(kSbInt64Max)) {
++    // Park on a POSIX semaphore rather than WaitForJoin(kSbInt64Max):
++    // Semaphore::TakeWait(kSbInt64Max) overflows signed SbTime, and if a signal
++    // handler calls std::exit() while parked in pthread_cond_timedwait on
++    // d_->join_sema_, ~Thread() deadlocks inside pthread_cond_destroy().
++    while (!stop_requested_.load(std::memory_order_acquire) && !join_called()) {
++      sem_wait(&stop_sem_);
+     }
+   }
++
++ private:
++  enum State {
++    kUnstarted,
++    kRunning,
++    kJoining,
++    kSelfExiting,
++    kJoined,
++  };
++
++  bool IsCurrentThread() const {
++    const SbThread worker = worker_thread_.load(std::memory_order_acquire);
++    return SbThreadIsValid(worker) &&
++           SbThreadIsEqual(worker, SbThreadGetCurrent());
++  }
++
++  std::mutex mutex_;
++  std::condition_variable cv_;
++  State state_ = kUnstarted;
++  size_t waiting_joiners_ = 0;
++  std::atomic<SbThread> worker_thread_{kSbThreadInvalid};
++  std::atomic<bool> stop_requested_{false};
++  sem_t stop_sem_{};
+ };
+ 
+ void ConfigureSignalHandlerThread(bool start) {
+-  static SignalHandlerThread handlerThread;
++  // Keep SignalHandlerThread alive in static storage across process exit while
++  // joining it via ScopedExitJoiner during __cxa_atexit. This prevents both
++  // Thread::~Thread()'s unjoined SB_DCHECK abort on early std::exit() and
++  // use-after-destruction (invalid vptr / destroyed mutex) if another thread
++  // invokes UninstallSuspendSignalHandlers() concurrently with __cxa_atexit.
++  struct ScopedExitJoiner {
++    explicit ScopedExitJoiner(SignalHandlerThread* thread) : thread_(thread) {}
++    ~ScopedExitJoiner() { thread_->ShutdownForProcessExit(); }
++    SignalHandlerThread* thread_;
++  };
++
++  alignas(SignalHandlerThread) static unsigned char
++      storage[sizeof(SignalHandlerThread)];
++  static SignalHandlerThread* const handler_thread =
++      new (storage) SignalHandlerThread();
++  static ScopedExitJoiner exit_joiner(handler_thread);
++  (void)exit_joiner;
++
+   if (start) {
+-    handlerThread.Start();
++    handler_thread->Start();
+   } else {
+-    handlerThread.Join();
++    handler_thread->Join();
+   }
+ }
+ 

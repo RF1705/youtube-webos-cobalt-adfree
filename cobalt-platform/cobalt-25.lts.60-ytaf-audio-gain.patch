@@ -1,0 +1,28 @@
+diff --git a/cobalt/h5vcc/h5vcc_settings.cc b/cobalt/h5vcc/h5vcc_settings.cc
+--- a/cobalt/h5vcc/h5vcc_settings.cc
++++ b/cobalt/h5vcc/h5vcc_settings.cc
+@@ -25,6 +25,8 @@
+ #include "cobalt/configuration/configuration.h"
+ #include "cobalt/network/network_module.h"
+ #include "third_party/abseil-cpp/absl/types/optional.h"
++#include "starboard/webos/arm/ytaf_audio_gain.h"
++#include "starboard/webos/arm/background_audio_gesture.h"
+ 
+ namespace cobalt {
+ namespace h5vcc {
+@@ -53,6 +55,15 @@
+ }
+ 
+ bool H5vccSettings::Set(const std::string& name, SetValueType value) const {
++  if (name == "Ytaf.NonDolbyGainPercent") {
++    return value.IsType<int32>() &&
++           starboard::shared::webos::SetYtafNonDolbyGainPercent(value.AsType<int32>());
++  }
++  if (name == "Ytaf.BlueBindings") {
++    return value.IsType<int32>() &&
++           starboard::shared::webos::SetYtafBlueBindings(value.AsType<int32>());
++  }
++
+   const char kMediaPrefix[] = "Media.";
+   const char kMediaCodecBlockList[] = "MediaCodecBlockList";
+   const char kNavigatorUAData[] = "NavigatorUAData";

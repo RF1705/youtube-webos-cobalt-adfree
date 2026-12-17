@@ -8,6 +8,7 @@ import './ui.css';
 import { configRead, configWrite } from './config.js';
 import { checkboxTools } from './checkboxTools.js';
 import { choiceTools } from './choiceTools.js';
+import { normalizeBlueBindings, changeBlueBinding, applyBlueBindings } from './blue-bindings.mjs';
 import { text as languageText } from './languages/index.js';
 import { sponsorBlockCategoryColors } from './sponsorblock-categories.js';
 import {
@@ -16,6 +17,7 @@ import {
 } from './subtitle-shortcut.js';
 import { createSettingsHeader } from './ui-header.mjs';
 import { readTvInformation } from './tv-information.mjs';
+import { applyNonDolbyGain, normalizeNonDolbyGain, NON_DOLBY_GAIN_KEY, stepNonDolbyGain } from './non-dolby-gain.mjs';
 
 let lastTabIndex = 0;
 
@@ -419,6 +421,7 @@ export function userScriptStartUI() {
     row.setAttribute('tabindex', infoIndex++);
     row.dataset.ytafControl = 'info';
     pages[page].appendChild(row);
+    return valueElement;
   }
 
 
@@ -459,6 +462,72 @@ export function userScriptStartUI() {
       callbackConfig('qualityPreference')
     )
   );
+  let nonDolbyGain = normalizeNonDolbyGain(configRead(NON_DOLBY_GAIN_KEY));
+  let gainEditing = false;
+  let setGainEditing = () => {};
+  let adjustGain = () => {};
+  if (applyNonDolbyGain(window, nonDolbyGain)) {
+    const row = document.createElement('div');
+    row.className = 'ytaf-range-wrapper';
+    const label = document.createElement('label');
+    label.className = 'desc';
+    label.htmlFor = '__non_dolby_gain';
+    label.textContent = text('nonDolbyGain');
+    const range = document.createElement('input');
+    range.type = 'range';
+    range.id = '__non_dolby_gain';
+    range.min = '0';
+    range.max = '100';
+    range.step = '1';
+    range.tabIndex = 190;
+    range.className = 'ytaf-volume-range';
+    range.dataset.ytafControl = 'range';
+    const output = document.createElement('output');
+    output.className = 'ytaf-range-value';
+    output.setAttribute('for', range.id);
+    const renderGain = () => {
+      range.value = String(nonDolbyGain);
+      range.style.backgroundImage = 'linear-gradient(to right, #31c56c 0%, #75ed9d ' +
+        nonDolbyGain + '%, #46514c ' + nonDolbyGain + '%, #46514c 100%)';
+      output.textContent = nonDolbyGain + '%';
+      range.setAttribute('aria-valuetext', output.textContent);
+    };
+    const updateGain = value => {
+      const next = normalizeNonDolbyGain(value);
+      if (next !== nonDolbyGain && applyNonDolbyGain(window, next)) {
+        nonDolbyGain = next;
+        configWrite(NON_DOLBY_GAIN_KEY, next);
+      }
+      // Restore the last accepted value if the native runtime rejects it.
+      renderGain();
+    };
+    setGainEditing = active => {
+      gainEditing = active;
+      row.classList.toggle('ytaf-range-editing', active);
+      heldDirection = null;
+    };
+    adjustGain = direction => updateGain(stepNonDolbyGain(nonDolbyGain, direction));
+    range.addEventListener('input', () => updateGain(Number(range.value)));
+    range.addEventListener('change', () => updateGain(Number(range.value)));
+    range.addEventListener('focus', () => row.classList.add('ytaf-focused'));
+    range.addEventListener('blur', () => {
+      row.classList.remove('ytaf-focused');
+      setGainEditing(false);
+    });
+    // The Magic Remote pointer can drag the native input directly.
+    // Suppress a delayed synthetic click from a remote OK press.
+    range.addEventListener('click', event => {
+      if (Number(row.dataset.ytafIgnoreClickUntil || 0) > Date.now()) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    });
+    row.appendChild(label);
+    row.appendChild(range);
+    row.appendChild(output);
+    renderGain();
+    pages.playback.appendChild(row);
+  }
   pages.playback.appendChild(
     checkboxTools.add(
       '__auto_subtitles',
@@ -641,11 +710,55 @@ export function userScriptStartUI() {
   );
   pages.sponsorblock.appendChild(sponsorBlock);
 
-  addInfo('playback', text('menuScreenOff'), text('menuBlueShort'));
-  addInfo('playback', text('menuVisualizer'), text('menuBlueLong'));
+  let blueBindings = normalizeBlueBindings({
+    visualizer: configRead('blueVisualizerGesture'),
+    screenOff: configRead('blueScreenOffGesture')
+  });
+  const blueOptions = [
+    { value: 0, label: text('menuBlueDisabled') },
+    { value: 1, label: text('menuBlueSingleClick') },
+    { value: 2, label: text('menuBlueDoubleClick') },
+    { value: 3, label: text('menuBlueLong') }
+  ];
+  const blueLabel = value => blueOptions.find(option => option.value === value).label;
+  const configurableBlue = applyBlueBindings(window, blueBindings);
+  let visualizerInfo, screenOffInfo;
+  if (configurableBlue) {
+    const changeBlue = (action, gesture) => {
+      const next = changeBlueBinding(blueBindings, action, gesture);
+      if (applyBlueBindings(window, next)) {
+        blueBindings = next;
+        configWrite('blueVisualizerGesture', next.visualizer);
+        configWrite('blueScreenOffGesture', next.screenOff);
+      }
+      // A duplicate selection swaps assignments. Restore both controls
+      // if the runtime rejects a setting.
+      choiceTools.set('__blue_screen_off', blueBindings.screenOff);
+      choiceTools.set('__blue_visualizer', blueBindings.visualizer);
+      screenOffInfo.textContent = blueLabel(blueBindings.screenOff);
+      visualizerInfo.textContent = blueLabel(blueBindings.visualizer);
+    };
+    pages.playback.appendChild(choiceTools.add(
+      '__blue_screen_off', text('menuScreenOff'), blueBindings.screenOff,
+      blueOptions, value => changeBlue('screenOff', value)
+    ));
+    pages.playback.appendChild(choiceTools.add(
+      '__blue_visualizer', text('menuBlueVisualizer'), blueBindings.visualizer,
+      blueOptions, value => changeBlue('visualizer', value)
+    ));
+  } else {
+    // Older runtimes retain their original short/long press behavior.
+    addInfo('playback', text('menuScreenOff'), text('menuBlueShort'));
+    addInfo('playback', text('menuVisualizer'), text('menuBlueLong'));
+  }
   addInfo('remote', text('menuGreen'), text('menuToggleSettings'));
-  addInfo('remote', text('menuBlueShort'), text('menuScreenOff'));
-  addInfo('remote', text('menuBlueLong'), text('menuVisualizer'));
+  if (configurableBlue) {
+    screenOffInfo = addInfo('remote', text('menuScreenOff'), blueLabel(blueBindings.screenOff));
+    visualizerInfo = addInfo('remote', text('menuBlueVisualizer'), blueLabel(blueBindings.visualizer));
+  } else {
+    addInfo('remote', text('menuBlueShort'), text('menuScreenOff'));
+    addInfo('remote', text('menuBlueLong'), text('menuVisualizer'));
+  }
   addInfo('remote', '← / →', text('menuVisualizerStyles'));
   addInfo('remote', '1 / 3', text('menuSpeedShortcut'));
   addInfo('remote', '0', text('menuSubtitleShortcut'));
@@ -851,6 +964,7 @@ export function userScriptStartUI() {
     uiContainer.style.display = 'none';
     uiContainer.style.visibility = 'hidden';
     uiContainer.style.pointerEvents = 'none';
+    setGainEditing(false);
     heldDirection = null;
     const menuFocus = document.activeElement;
     if (menuFocus && uiContainer.contains(menuFocus) && typeof menuFocus.blur === 'function') {
@@ -894,7 +1008,8 @@ export function userScriptStartUI() {
       if (evt.type === 'keyup') heldBack = false;
       if (evt.type === 'keydown' && !heldBack && !evt.repeat && menuOpen) {
         heldBack = true;
-        if (menuContent.contains(document.activeElement)) focusCategory();
+        if (gainEditing) setGainEditing(false);
+        else if (menuContent.contains(document.activeElement)) focusCategory();
         else closeContainer();
       }
       return false;
@@ -940,6 +1055,18 @@ export function userScriptStartUI() {
         evt.preventDefault();
         evt.stopPropagation();
         const now = Date.now();
+        const focused = document.activeElement;
+        if (gainEditing && focused && focused.id === '__non_dolby_gain') {
+          if (direction === 'left' || direction === 'right') {
+            if (heldDirection !== direction || now - heldDirectionAt >= 90) {
+              heldDirection = direction;
+              heldDirectionAt = now;
+              adjustGain(direction === 'right' ? 1 : -1);
+            }
+          }
+          // Keep the focus on the slider until OK or Back exits editing.
+          return false;
+        }
         if (
           evt.repeat ||
           (heldDirection === direction && now - heldDirectionAt < 400)
@@ -971,6 +1098,8 @@ export function userScriptStartUI() {
             enterPage();
           } else if (kind === 'choice') {
             choiceTools.cycle(focusedElement.id);
+          } else if (kind === 'range') {
+            setGainEditing(!gainEditing);
           } else if (kind !== 'info') {
             checkboxTools.toggleCheck(focusedElement.id);
           }

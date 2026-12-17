@@ -4,6 +4,8 @@ import test from 'node:test';
 import vm from 'node:vm';
 import { createSettingsHeader } from '../src/ui-header.mjs';
 import { readTvInformation } from '../src/tv-information.mjs';
+import { applyNonDolbyGain, normalizeNonDolbyGain, NON_DOLBY_GAIN_KEY, stepNonDolbyGain } from '../src/non-dolby-gain.mjs';
+import { normalizeBlueBindings, changeBlueBinding, applyBlueBindings } from '../src/blue-bindings.mjs';
 
 const LOCALES = ['de', 'en', 'es', 'fr', 'it', 'nl', 'pl', 'pt'];
 const QUALITY_KEYS = ['qualityPreference', 'qualityAuto', 'qualityMax'];
@@ -43,7 +45,9 @@ function loadLanguageHelpers(navigatorLanguages) {
   return context;
 }
 
-function renderUiForLocale(navigatorLanguages, initialQualityPreference = 'auto') {
+function renderUiForLocale(navigatorLanguages, initialQualityPreference = 'auto', nativeGain = false) {
+  const gainCalls = [];
+  const blueCalls = [];
   const elementsById = new Map();
   const appendedToBody = [];
   const listeners = {};
@@ -72,6 +76,12 @@ function renderUiForLocale(navigatorLanguages, initialQualityPreference = 'auto'
         },
         contains(token) {
           return classes.has(token);
+        },
+        toggle(token, force) {
+          const enabled = force === undefined ? !classes.has(token) : Boolean(force);
+          if (enabled) classes.add(token);
+          else classes.delete(token);
+          return enabled;
         }
       },
       appendChild(child) {
@@ -203,6 +213,12 @@ function renderUiForLocale(navigatorLanguages, initialQualityPreference = 'auto'
   const context = vm.createContext({
     window: {
       __ytafUiInitialized: false,
+      h5vcc: nativeGain ? { settings: { set(key, value) {
+        if (key === 'Ytaf.NonDolbyGainPercent') gainCalls.push([key, value]);
+        else if (key === 'Ytaf.BlueBindings') blueCalls.push([key, value]);
+        else return false;
+        return true;
+      } } } : undefined,
       navigator: { userAgent: 'Mozilla/5.0 (webOS.TV 6.5.0) Cobalt/23.lts.6.123-gold (unlike Gecko) Starboard/13, LG_TV_LM21A_ATSC_0/03.51.17 (LG, 55NANO80SPA)' },
       screen: { width: 1920, height: 1080 },
       cancelAnimationFrame(id) { frames.delete(id); },
@@ -213,6 +229,8 @@ function renderUiForLocale(navigatorLanguages, initialQualityPreference = 'auto'
     },
     document: documentMock,
     readTvInformation,
+    applyNonDolbyGain, normalizeNonDolbyGain, NON_DOLBY_GAIN_KEY, stepNonDolbyGain,
+    normalizeBlueBindings, changeBlueBinding, applyBlueBindings,
     createSettingsHeader,
     console: { info() {}, warn() {}, error() {} },
     setTimeout(callback, delay) {
@@ -259,6 +277,9 @@ function renderUiForLocale(navigatorLanguages, initialQualityPreference = 'auto'
     qualityLabel: qualityControl.parentElement.children[0].textContent,
     cycleQuality: () => vm.runInContext("choiceTools.cycle('__quality_preference');", context),
     getWrittenQuality: () => configValues.qualityPreference,
+    gainCalls,
+    blueCalls,
+    cycleBlue: (id) => vm.runInContext("choiceTools.cycle(" + JSON.stringify(id) + ");", context),
     getConfig: (key) => configValues[key],
     getElement: (id) => elementsById.get('#' + id),
     active: () => documentMock.activeElement,
@@ -542,4 +563,70 @@ test('General skips collapsed DeArrow options and preserves individual choices',
   assert.equal(ui.getConfig('enableDeArrowTitles'), false);
   assert.equal(ui.getConfig('enableDeArrowThumbnails'), true);
   assert.equal(ui.getConfig('hideYouTubeLogo'), true);
+});
+
+ test('Dolby gain range supports OK edit mode, pointer changes and persistence', () => {
+  const legacy = renderUiForLocale(['de'], 'auto');
+  assert.equal(legacy.getElement('__non_dolby_gain'), undefined);
+  const ui = renderUiForLocale(['de'], 'auto', true);
+  const control = ui.getElement('__non_dolby_gain');
+  const row = control.parentElement;
+  const output = row.children[2];
+  assert.equal(control.type, 'range');
+  assert.equal(control.min, '0');
+  assert.equal(control.max, '100');
+  assert.equal(control.step, '1');
+  assert.equal(control.value, '70');
+  assert.equal(output.textContent, '70%');
+  assert.equal(row.children[0].textContent, 'Lautstärke AAC / Opus (Dolby-Ausgleich)');
+  ui.key('Green', 404);
+  ui.key('ArrowDown', 40);
+  ui.key('ArrowRight', 39);
+  ui.key('ArrowDown', 40);
+  assert.equal(ui.active(), control);
+  ui.key('ArrowRight', 39);
+  assert.equal(control.value, '70');
+  ui.key('Enter', 13);
+  assert.ok(row.classList.contains('ytaf-range-editing'));
+  ui.key('ArrowLeft', 37);
+  assert.equal(control.value, '69');
+  assert.equal(output.textContent, '69%');
+  ui.key('ArrowRight', 39);
+  assert.equal(control.value, '70');
+  ui.key('ArrowDown', 40);
+  assert.equal(ui.active(), control);
+  ui.key('Escape', 27);
+  assert.equal(ui.active(), control);
+  assert.ok(!row.classList.contains('ytaf-range-editing'));
+  ui.key('Enter', 13);
+  assert.ok(row.classList.contains('ytaf-range-editing'));
+  ui.key('Enter', 13);
+  assert.ok(!row.classList.contains('ytaf-range-editing'));
+  ui.key('ArrowDown', 40);
+  assert.equal(ui.active().id, '__auto_subtitles');
+  control.value = '0';
+  control.listeners.input();
+  assert.equal(ui.getConfig('nonDolbyGainPercent'), 0);
+  assert.equal(output.textContent, '0%');
+  control.value = '100';
+  control.listeners.input();
+  assert.equal(ui.getConfig('nonDolbyGainPercent'), 100);
+  assert.equal(output.textContent, '100%');
+  assert.deepEqual(ui.gainCalls.map(call => call[1]), [70, 69, 70, 0, 100]);
+});
+
+test('native Blue bindings use existing playback rows and swap conflicts', () => {
+  const ui = renderUiForLocale(['en'], 'auto', true);
+  assert.deepEqual(ui.blueCalls, [['Ytaf.BlueBindings', 9]]);
+  const off = ui.getElement('__blue_screen_off');
+  const visual = ui.getElement('__blue_visualizer');
+  assert.ok(off && visual);
+  ui.cycleBlue('__blue_visualizer');
+  assert.equal(ui.getConfig('blueVisualizerGesture'), 2);
+  assert.equal(ui.getConfig('blueScreenOffGesture'), 1);
+  assert.equal(ui.blueCalls.at(-1)[1], 6);
+  ui.cycleBlue('__blue_visualizer');
+  assert.equal(ui.getConfig('blueVisualizerGesture'), 3);
+  assert.equal(ui.getConfig('blueScreenOffGesture'), 1);
+  assert.equal(ui.blueCalls.at(-1)[1], 7);
 });
