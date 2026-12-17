@@ -15,7 +15,7 @@ inline std::atomic<int>& YtafNonDolbyGainPercent() {
 }
 
 inline bool SetYtafNonDolbyGainPercent(int percent) {
-  if (percent < 40 || percent > 100 || percent % 10 != 0) return false;
+  if (percent < 0 || percent > 100) return false;
   YtafNonDolbyGainPercent().store(percent, std::memory_order_relaxed);
   return true;
 }

@@ -18,7 +18,7 @@ Unofficial Cobalt-based YouTube modification for LG webOS TVs with ad blocking a
 
 - **DeArrow** lets you replace YouTube titles and thumbnails with community alternatives. Enable it under **General** and choose either option or both. DeArrow is off by default.
 - **Hide YouTube logo** works independently of DeArrow. You can find it under **General**.
-- **Audio visualizer** adds Spectrum Wave and Radial Spectrum. Hold **BLUE** for at least 700 ms and release, then use **LEFT / RIGHT** to cycle through all five styles.
+- **Audio visualizer** features five smooth GPU-rendered styles. Click **BLUE** once, then use **LEFT / RIGHT** to cycle through them. Double-click **BLUE** for Screen Off. Both actions are configurable in the Green menu (single click, double click, long press or disabled).
 - **Automatic subtitles** can turn captions on when a new video starts. You can still toggle them manually during playback.
 - **Disable AV1 (prefer VP9)** is available under **Playback**. Restart the app after changing it. Leave AV1 enabled for 8K playback.
 
@@ -55,8 +55,8 @@ While a video is playing, press **1** to decrease playback speed or **3** to inc
 
 | Remote control | Action |
 | --- | --- |
-| **BLUE** (short press) | Request native Screen Off while audio continues |
-| **BLUE** (hold for at least 700 ms, then release) | Toggle the experimental audio visualizer during supported playback |
+| **BLUE** (single click) | Toggle the audio visualizer during supported playback (default) |
+| **BLUE** (double click within 350 ms) | Request native Screen Off while audio continues (default) |
 | **LEFT / RIGHT** (in visualizer) | Cycle through vertical bars, mirrored bars, horizontal center-out bands, Spectrum Wave and Radial Spectrum |
 | Other navigation or pointer input (in visualizer) | Exit the visualizer without triggering the underlying YouTube action |
 | **Volume / Mute / Power** | Remain native system controls |

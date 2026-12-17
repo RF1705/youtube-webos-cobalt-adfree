@@ -64,4 +64,13 @@ function add(name, label, value, options, callback = null) {
   return wrapper;
 }
 
-export const choiceTools = { add, cycle };
+// Update a mounted choice without invoking its callback (paired settings).
+function set(name, value) {
+  const control = document.querySelector('#' + name);
+  const entry = choices[name];
+  if (!control || !entry || !entry.options.some(option => option.value === value)) return;
+  entry.value = value;
+  render(control);
+}
+
+export const choiceTools = { add, cycle, set };

@@ -20,6 +20,7 @@
 #include "starboard/shared/libfdkaac/libfdkaac_library_loader.h"
 #include "starboard/webos/arm/background_audio_spectrum.h"
 #include "starboard/webos/arm/background_audio_visualizer_geometry.h"
+#include "starboard/webos/arm/background_audio_visualizer_gl.h"
 
 namespace starboard {
 namespace shared {
@@ -542,12 +543,12 @@ void BackgroundAudioPacket(bool opus, unsigned channels,
 }
 
 bool NeedsFrame() {
-  // Force a display refresh at most every 40 ms, plus a final normal UI frame
+  // Target approximately 30 fps, plus a final normal UI frame
   // on exit. Only the single display rasterizer calls this.
   static Clock::time_point last{};
   const auto now = Clock::now();
   if (redraw.exchange(false) ||
-      (active.load() && now - last >= std::chrono::milliseconds(40))) {
+      (active.load() && now - last >= std::chrono::milliseconds(33))) {
     last = now;
     return true;
   }
@@ -559,13 +560,23 @@ bool Draw(int width, int height) {
   const auto levels = GetAnalysis().Snapshot();
   static Spectrum::Levels smooth{};
   static uint32_t previous_revision = 0;
+  static unsigned silent_frames = 0;
+  using Mesh = BackgroundAudioVisualizerMesh;
   const auto current_revision = revision.load();
   if (previous_revision != current_revision) {
     smooth.fill(0);
+    silent_frames = 0;
     previous_revision = current_revision;
   }
-  for (size_t i = 0; i < smooth.size(); ++i)
-    smooth[i] += (levels[i] - smooth[i]) * (levels[i] > smooth[i] ? 0.65f : 0.18f);
+  // A brief fade filters analysis-lock contention. Sustained silence clears
+  // all modes and the fallback instead of leaving OLED pixels lit forever.
+  silent_frames = Mesh::Silent(levels) ? std::min(3u, silent_frames + 1) : 0;
+  if (silent_frames == 3) {
+    smooth.fill(0);
+  } else {
+    for (size_t i = 0; i < smooth.size(); ++i)
+      smooth[i] += (levels[i] - smooth[i]) * (levels[i] > smooth[i] ? 0.65f : 0.18f);
+  }
   const auto mode = visualizer_mode.load();
   // Draw on the default display framebuffer immediately before EGL swap.
   // Opaque alpha covers the transparent native punch-out region on TVs
@@ -590,7 +601,30 @@ bool Draw(int width, int height) {
       Clock::now().time_since_epoch()).count();
   const int shift_x = static_cast<int>(width * 0.035 * std::sin(seconds / 37));
   const int shift_y = static_cast<int>(height * 0.035 * std::cos(seconds / 53));
-  if (mode == Geometry::kWave || mode == Geometry::kRadial) {
+  static BackgroundAudioVisualizerGl renderer;
+  static int last_renderer = -1;
+  const bool audible = !Mesh::Silent(smooth);
+  bool gpu_drawn = false;
+  if (audible) {
+    gpu_drawn = renderer.Draw(mode, smooth, width, height, shift_x, shift_y, seconds);
+    const int backend = gpu_drawn ? 1 : 0;
+    if (last_renderer != backend) {
+      SB_LOG(INFO) << "[background-audio] visualizer renderer="
+                   << (gpu_drawn ? "gles2-smooth" : "scissor-fallback")
+                   << " surface=" << width << "x" << height;
+      last_renderer = backend;
+    }
+    if (!gpu_drawn) {
+      // A failed shader pass may have drawn partially. Clear before fallback.
+      glDisable(GL_SCISSOR_TEST);
+      glClearColor(0, 0, 0, 1);
+      glClear(GL_COLOR_BUFFER_BIT);
+      glEnable(GL_SCISSOR_TEST);
+    }
+  }
+  if (!audible || gpu_drawn) {
+    // The full framebuffer was already cleared to opaque black.
+  } else if (mode == Geometry::kWave || mode == Geometry::kRadial) {
     Geometry::Draw(mode, smooth, width, height, shift_x, shift_y, seconds,
                    [](const Geometry::Rect& rect) {
       glClearColor(rect.r, rect.g, rect.b, 1);
@@ -603,8 +637,8 @@ bool Draw(int width, int height) {
     const int bottom = height * 3 / 10 + shift_y;
     for (size_t i = 0; i < levels.size(); ++i) {
       const float t = static_cast<float>(i) / levels.size();
-      const int baseline = std::max(2, height / 270);
-      const int bar = std::max(baseline, static_cast<int>(smooth[i] * height * 0.40f));
+      if (smooth[i] <= 0.005f) continue;
+      const int bar = std::max(1, static_cast<int>(smooth[i] * height * 0.40f));
       const float brightness = 0.20f + 0.80f * smooth[i];
       auto rect = [](int x, int y, int w, int h) {
         glScissor(x, y, std::max(1, w), std::max(1, h));
@@ -621,7 +655,7 @@ bool Draw(int width, int height) {
              slot * 3 / 5, bar);
       } else {
         const int row = std::max(1, height * 3 / 4 / static_cast<int>(levels.size()));
-        const int extent = std::max(baseline, static_cast<int>(smooth[i] * width * 0.65f));
+        const int extent = std::max(1, static_cast<int>(smooth[i] * width * 0.65f));
         glClearColor((0.35f - t * 0.12f) * brightness, 0.22f * brightness,
                      0.07f * brightness, 1);
         rect(width / 2 + shift_x - extent / 2,

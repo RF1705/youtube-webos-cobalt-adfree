@@ -684,8 +684,11 @@ void TestNonDolbyGain() {
     owner.Step(*session);
     assert(session->api->last_volume == "{\"volume\":0}");
   }
-  assert(!SetYtafNonDolbyGainPercent(0));
-  assert(!SetYtafNonDolbyGainPercent(71));
+  assert(SetYtafNonDolbyGainPercent(0));
+  assert(SetYtafNonDolbyGainPercent(71));
+  assert(SetYtafNonDolbyGainPercent(100));
+  assert(!SetYtafNonDolbyGainPercent(-1));
+  assert(!SetYtafNonDolbyGainPercent(101));
   assert(!SetYtafNonDolbyGainPercent(110));
   assert(SetYtafNonDolbyGainPercent(70));
 }
@@ -863,7 +866,11 @@ with tempfile.TemporaryDirectory(prefix='ytaf-rate-') as temp:
     subprocess.run([os.environ.get('CXX','c++'), '-std=c++14', '-Wall', '-Wextra', '-Werror',
                     '-I'+str(repo/'cobalt-platform/webos/arm'), str(root/'test.cc'),
                     '-ldl', '-o', str(root/'test')], check=True)
-    result = subprocess.run([str(root/'test')], capture_output=True, text=True, check=True)
+    result = subprocess.run([str(root/'test')], capture_output=True, text=True)
+    if result.returncode:
+        print(result.stdout)
+        print(result.stderr)
+        result.check_returncode()
     payloads = [json.loads(line) for line in result.stdout.splitlines()
                 if line.startswith('{')]
     assert len(payloads) == 6

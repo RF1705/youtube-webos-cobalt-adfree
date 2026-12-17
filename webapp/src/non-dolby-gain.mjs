@@ -1,9 +1,12 @@
 export const NON_DOLBY_GAIN_KEY = 'nonDolbyGainPercent';
 export const NON_DOLBY_GAIN_DEFAULT = 70;
-export const NON_DOLBY_GAIN_OPTIONS = [100, 90, 80, 70, 60, 50, 40];
-
 export function normalizeNonDolbyGain(value) {
-  return NON_DOLBY_GAIN_OPTIONS.includes(value) ? value : NON_DOLBY_GAIN_DEFAULT;
+  return Number.isInteger(value) && value >= 0 && value <= 100
+    ? value : NON_DOLBY_GAIN_DEFAULT;
+}
+
+export function stepNonDolbyGain(value, direction) {
+  return Math.max(0, Math.min(100, normalizeNonDolbyGain(value) + Math.sign(direction)));
 }
 
 // The native API may be missing in older Cobalt or on a stock webOS runtime.

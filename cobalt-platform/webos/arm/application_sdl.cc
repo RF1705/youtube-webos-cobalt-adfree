@@ -149,35 +149,52 @@ void ShutdownBackgroundAudio() {
   }
 }
 
-void ProcessBackgroundDeadline() {
-  if (background_gesture.Poll(SDL_GetTicks()) ==
-      BackgroundAudioGesture::Action::kScreenOff) {
-    StopBackgroundAudioVisualizer();
-    background_requested_off = true;
-    RequestScreenPower(true);
+void ExecuteBackgroundAction(BackgroundAudioGesture::Action action) {
+  using Action = BackgroundAudioGesture::Action;
+  if (action == Action::kWake) {
+    if (background_panel.load() == PanelState::kOff) RequestScreenPower(false);
+    background_requested_off = false;
+    return;
   }
+  BlueGesture gesture;
+  switch (action) {
+    case Action::kSingle: gesture = BlueGesture::kSingle; break;
+    case Action::kDouble: gesture = BlueGesture::kDouble; break;
+    case Action::kLong: gesture = BlueGesture::kLong; break;
+    default: return;
+  }
+  // Never send a new power-off command in response to a wake gesture.
+  if (background_panel.load() == PanelState::kOff) return;
+  switch (GetYtafBlueAction(gesture)) {
+    case BlueAction::kVisualizer:
+      ToggleBackgroundAudioVisualizer();
+      break;
+    case BlueAction::kScreenOff:
+      StopBackgroundAudioVisualizer();
+      background_requested_off = true;
+      RequestScreenPower(true);
+      break;
+    case BlueAction::kDisabled:
+      break;
+  }
+}
+
+void ProcessBackgroundDeadline() {
+  ExecuteBackgroundAction(background_gesture.Poll(SDL_GetTicks()));
 }
 
 bool HandleBackgroundBlue(const SDL_KeyboardEvent& key) {
   if (SdlKeyToSbKey(key.keysym) != kSbKeyBlue) return false;
   const bool off = background_panel.load() == PanelState::kOff;
   if (key.type == SDL_KEYDOWN) {
-    if (!key.repeat) SubscribeScreenPower();
+    if (!key.repeat) {
+      SubscribeScreenPower();
+      ProcessBackgroundDeadline();
+    }
     background_gesture.Press(SDL_GetTicks(), key.repeat != 0, off);
     return true;
   }
-  switch (background_gesture.Release(SDL_GetTicks(), off)) {
-    case BackgroundAudioGesture::Action::kWake:
-      // webOS normally wakes on input itself. Only ask if still observed off.
-      if (background_panel.load() == PanelState::kOff) RequestScreenPower(false);
-      background_requested_off = false;
-      break;
-    case BackgroundAudioGesture::Action::kLongPress:
-      ToggleBackgroundAudioVisualizer();
-      break;
-    default:
-      break;
-  }
+  ExecuteBackgroundAction(background_gesture.Release(SDL_GetTicks(), off));
   return true;
 }
 
@@ -830,6 +847,10 @@ ApplicationSdl::Event* ApplicationSdl::TranslateEvent(const SDL_Event& event) {
 
   if (event.type == SDL_MOUSEMOTION || event.type == SDL_MOUSEBUTTONDOWN ||
       event.type == SDL_MOUSEBUTTONUP || event.type == SDL_MOUSEWHEEL) {
+    // Magic Remote pointer jitter must not cancel a pending double click.
+    // Deliberate pointer clicks/wheel actions still cancel it.
+    if (event.type == SDL_MOUSEMOTION && background_gesture.in_progress())
+      return nullptr;
     if (event.type == SDL_MOUSEBUTTONUP &&
         visualizer_mouse_buttons.erase(event.button.button)) return nullptr;
     if (event.type == SDL_MOUSEBUTTONDOWN || event.type == SDL_MOUSEWHEEL ||
