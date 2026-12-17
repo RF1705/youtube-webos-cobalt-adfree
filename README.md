@@ -6,7 +6,7 @@
 
 Unofficial Cobalt-based YouTube modification for LG webOS TVs with ad blocking and SponsorBlock support.
 
-**v2.2.0** adds optional DeArrow titles and thumbnails, two new audio visualizer styles and more control over subtitles and video codecs. Press **GREEN** on your LG remote to open settings.
+**v3.0.0** is the first stable release based on **Cobalt 25 LTS (25.lts.60) / Starboard 14**, featuring native Dolby audio passthrough, improved HDR playback, a redesigned GPU-accelerated audio visualizer and customizable remote control gestures. Press **GREEN** on your LG remote to open settings.
 
 > This project is unofficial and is not affiliated with YouTube, Google, LG or webOS.
 
@@ -14,15 +14,18 @@ Unofficial Cobalt-based YouTube modification for LG webOS TVs with ad blocking a
 
 ![YouTube playback with SponsorBlock segments and dislike counts](docs/images/playback.webp)
 
-## What's new in v2.2.0
+## What's new in v3.0.0
 
-- **DeArrow** lets you replace YouTube titles and thumbnails with community alternatives. Enable it under **General** and choose either option or both. DeArrow is off by default.
-- **Hide YouTube logo** works independently of DeArrow. You can find it under **General**.
-- **Audio visualizer** features five smooth GPU-rendered styles. Click **BLUE** once, then use **LEFT / RIGHT** to cycle through them. Double-click **BLUE** for Screen Off. Both actions are configurable in the Green menu (single click, double click, long press or disabled).
-- **Automatic subtitles** can turn captions on when a new video starts. You can still toggle them manually during playback.
-- **Disable AV1 (prefer VP9)** is available under **Playback**. Restart the app after changing it. Leave AV1 enabled for 8K playback.
+- **Cobalt 25 LTS / Starboard 14:** Updated native webOS runtime, platform integration, build dependencies and early ad-blocking preload.
+- **HDR playback:** Improved AV1 and VP9 HDR color and metadata handling, including VP9 streams without static mastering metadata.
+- **Native Dolby audio:** Dolby Digital (AC3) and Dolby Digital Plus (E-AC3) passthrough enabled by default on supported playback paths. Dolby Atmos support is experimental.
+- **Audio volume balance:** A persistent 0–100% AAC/Opus volume slider with 1% increments (default: 70%). Dolby passthrough is unaffected.
+- **Redesigned audio visualizer:** Five smooth GPU-rendered spectrum styles with rounded shapes, anti-aliasing, local glow, 30 FPS target, OLED pixel shifting and a legacy renderer fallback.
+- **Customizable BLUE button:** Single click toggles the visualizer and double click requests Screen Off by default. Both functions can be assigned to single click, double click, long press or disabled.
+- **User interface:** Updated launcher icons, improved settings controls, installed version display and Russian localization.
+- **Compatibility:** Improved DIAL startup, TV identification, side-panel playback and volume restoration. Separate TV and projector IPKs use the same Cobalt runtime.
 
-See the [release notes](https://github.com/RF1705/youtube-webos-cobalt-adfree/releases/tag/v2.2.0) and [full changelog](https://github.com/RF1705/youtube-webos-cobalt-adfree/compare/v2.1.0...v2.2.0) for details.
+See the [release notes](https://github.com/RF1705/youtube-webos-cobalt-adfree/releases/tag/v3.0.0) and [full changelog](https://github.com/RF1705/youtube-webos-cobalt-adfree/compare/v2.2.0...v3.0.0) for details.
 
 ## Features
 
@@ -40,9 +43,13 @@ See the [release notes](https://github.com/RF1705/youtube-webos-cobalt-adfree/re
 - Optional Shorts visibility and hiding of video end-screen cards
 - Optional pure-black OLED menus
 - Native screen-off background audio (device-dependent)
-- Experimental real-time audio visualizer (five spectrum styles)
+- Real-time GPU-accelerated audio visualizer (five spectrum styles, with legacy rendering fallback)
+- Configurable BLUE button gestures for background audio
+- Native Dolby Digital / Dolby Digital Plus passthrough and experimental Dolby Atmos
+- Configurable AAC/Opus volume balance (0–100%)
+- AV1 and VP9 HDR playback on compatible hardware
 - Optional autostart integration
-- Native starterless Cobalt runtime without the legacy LG Cobalt starter binary
+- Native starterless Cobalt 25 LTS runtime (Starboard 14) without the legacy LG Cobalt starter binary
 - LG Magic Remote scroll wheel integration, native pointer behavior and dedicated Pause button support
 - Native LG TV identification and persistent storage for Developer Mode
 - Improved webOS launch/DIAL handling and bundled AAC decoder for livestreams
@@ -57,11 +64,28 @@ While a video is playing, press **1** to decrease playback speed or **3** to inc
 | --- | --- |
 | **BLUE** (single click) | Toggle the audio visualizer during supported playback (default) |
 | **BLUE** (double click within 350 ms) | Request native Screen Off while audio continues (default) |
+| **BLUE** (long press, at least 700 ms and release) | Disabled by default; configurable |
 | **LEFT / RIGHT** (in visualizer) | Cycle through vertical bars, mirrored bars, horizontal center-out bands, Spectrum Wave and Radial Spectrum |
 | Other navigation or pointer input (in visualizer) | Exit the visualizer without triggering the underlying YouTube action |
 | **Volume / Mute / Power** | Remain native system controls |
 
+In the **GREEN** settings menu under **Playback**, configure **Screen Off** and **Audio Visualizer** independently. Choose single click, double click, long press or disabled. Assigning an occupied gesture swaps the two assignments. The settings are saved automatically.
+
+The five styles use a smooth OpenGL ES renderer with rounded bars, continuous waves and circular radial dots, local glow and automatic fallback to the original renderer if necessary. Sustained silence and paused playback produce a black screen; OLED pixel shifting is retained.
+
 Normal wake input is handled by webOS. Native Screen Off depends on firmware and TV power-service permissions. The visualizer uses actual decoded audio from the unencrypted shared Starfish playback path; legacy and DRM paths are not supported. Screen Off and both Opus VOD and AAC live-stream visualization (including the AAC transport fix) have been confirmed on a rooted LG webOS 6.5 TV. Non-rooted devices and webOS 26 still need verification. See the [hardware test results in #143](https://github.com/RF1705/youtube-webos-cobalt-adfree/issues/143#issuecomment-7564027667). See [background audio details and test notes](docs/background-audio-prototype.md).
+
+### Dolby audio and volume balance
+
+Native AC3 and E-AC3 passthrough is enabled by default for supported streams and hardware. Dolby Digital 5.1 has been tested on real hardware. Atmos signaling is experimental and requires a compatible stream, TV, audio output configuration and sound system.
+
+To reduce volume differences between Dolby and non-Dolby playback, open **GREEN → Playback → AAC / Opus volume (Dolby balance)**:
+
+1. Navigate to the volume slider and press **OK** to enter adjustment mode.
+2. Use **LEFT / RIGHT** to adjust the level from 0% to 100% in 1% increments (hold to repeat).
+3. Press **OK** or **Back** to exit adjustment mode.
+
+You can also drag the slider using the Magic Remote pointer. Changes take effect immediately and are saved automatically. The default is 70%; 0% mutes the supported AAC/Opus playback path, while 100% applies no additional attenuation. Dolby passthrough and the TV's native volume controls are unaffected.
 
 ### DeArrow settings
 
@@ -73,9 +97,14 @@ DeArrow uses the [SponsorBlock/DeArrow API](https://wiki.sponsor.ajay.app/w/API_
 
 Download the stable `.ipk` from the [GitHub releases page](https://github.com/RF1705/youtube-webos-cobalt-adfree/releases/latest) and install it using Homebrew Channel, webOS Device Manager, `ares-cli`, or the webOS app install service on rooted devices.
 
-Current stable package: [`youtube.leanback.v4_2.2.0_arm.ipk`](https://github.com/RF1705/youtube-webos-cobalt-adfree/releases/download/v2.2.0/youtube.leanback.v4_2.2.0_arm.ipk).
+### Current stable release: v3.0.0
 
-The package uses the original `youtube.leanback.v4` application id to preserve YouTube sign-in and phone pairing compatibility. Installing it replaces the official YouTube application.
+| Device | Download |
+| --- | --- |
+| LG webOS TV | [youtube.leanback.v4_3.0.0_arm.ipk](https://github.com/RF1705/youtube-webos-cobalt-adfree/releases/download/v3.0.0/youtube.leanback.v4_3.0.0_arm.ipk) |
+| LG webOS projector | [youtube.leanback.v4-pjtr_3.0.0_arm.ipk](https://github.com/RF1705/youtube-webos-cobalt-adfree/releases/download/v3.0.0/youtube.leanback.v4-pjtr_3.0.0_arm.ipk) |
+
+Select the IPK for your device; both variants use the same Cobalt runtime. The TV package uses the original `youtube.leanback.v4` application id to preserve YouTube sign-in and phone pairing compatibility. Installing it replaces the official YouTube application.
 
 ### Homebrew Channel repository
 
@@ -124,7 +153,7 @@ git clone https://github.com/RF1705/youtube-webos-cobalt-adfree.git
 cd youtube-webos-cobalt-adfree
 ```
 
-The current Cobalt runtime is built directly for webOS and packaged without an LG Cobalt starter binary. Build helpers and platform patches are contained in `cobalt-platform/` and `scripts/`.
+The current Cobalt 25 LTS runtime (`25.lts.60`, Starboard 14) is built directly for webOS and packaged without an LG Cobalt starter binary. Build helpers and platform patches are contained in `cobalt-platform/` and `scripts/`.
 
 Relevant build scripts include:
 
@@ -151,13 +180,16 @@ Run the webapp tests with:
 
 ```sh
 cd webapp
+# Node.js 24
 npm install
 npm test
 ```
 
 ## Compatibility
 
-Compatibility depends on the webOS version, TV platform, firmware and Cobalt/Starboard runtime. Please use the issue tracker for current device reports and compatibility problems.
+Compatibility depends on the webOS version, TV platform, firmware and Cobalt/Starboard runtime. Not every older webOS model has been verified with Cobalt 25. Native Screen Off and Dolby output also depend on device capabilities, firmware and permissions. Dolby Atmos remains experimental.
+
+Please use the [issue tracker](https://github.com/RF1705/youtube-webos-cobalt-adfree/issues) for compatibility reports and include your device model, webOS version, app version and relevant playback details (codec, HDR or audio format).
 
 ## License
 
