@@ -350,7 +350,7 @@ void TestUnicodeEscapesViaJsonC() {
 }
 
 void TestEmptyMissingMalformedAndStarboardEntrypoints() {
-  assert(SbSystemGetDeviceType() == kSbSystemDeviceTypeTV);
+  assert(SbSystemGetDeviceType() == kSbSystemDeviceTypeDesktopPC);
 
   const WebOsSystemIdentity empty_id = ParseWebOsSystemIdentity("", "");
   AssertPropertyEquals(empty_id, kSbSystemPropertyBrandName, "LG");
@@ -415,9 +415,26 @@ void TestEmptyMissingMalformedAndStarboardEntrypoints() {
                              static_cast<int>(sizeof(buf))));
   assert(std::string(buf) == "2022");
 
-  assert(SbSystemGetProperty(kSbSystemPropertyBrandName, buf,
-                             static_cast<int>(sizeof(buf))));
-  assert(std::string(buf) == "LG");
+  // Public Starboard metadata must stay generic while the NYX fixtures above
+  // continue to verify the real device identity independently.
+  const struct {
+    SbSystemPropertyId property;
+    const char* expected;
+  } legacy_properties[] = {
+      {kSbSystemPropertyBrandName, "BrandName"},
+      {kSbSystemPropertySystemIntegratorName, "SystemIntegratorName"},
+      {kSbSystemPropertyPlatformName, "X11; Linux x86_64"},
+      {kSbSystemPropertyModelName, "ModelName"},
+      {kSbSystemPropertyChipsetModelNumber, "ChipsetModelNumber"},
+      {kSbSystemPropertyFirmwareVersion, "FirmwareVersion"},
+      {kSbSystemPropertyFriendlyName, "Linux Desktop"},
+      {kSbSystemPropertyModelYear, "2022"},
+  };
+  for (const auto& entry : legacy_properties) {
+    assert(SbSystemGetProperty(entry.property, buf,
+                               static_cast<int>(sizeof(buf))));
+    assert(std::string(buf) == entry.expected);
+  }
 }
 
 void TestFileLoadingFromDisk() {
