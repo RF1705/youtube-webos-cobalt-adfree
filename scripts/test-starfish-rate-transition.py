@@ -156,11 +156,17 @@ struct StarfishMediaAPIs {
     // so already fed input stays consumed.
     return true;
   }
-  bool Play() { calls.push_back("play"); return true; }
+  bool Play() {
+    calls.push_back("play");
+    if (reset_volume_on_play) last_volume = "{\"volume\":100}";
+    return true;
+  }
   bool Pause() { calls.push_back("pause"); return true; }
   bool setHdrInfo(const char*) { return true; }
   std::string last_volume;
-  bool setVolume(const char* payload) { last_volume = payload; return true; }
+  bool reset_volume_on_play = false;
+  unsigned volume_calls = 0;
+  bool setVolume(const char* payload) { ++volume_calls; last_volume = payload; return true; }
   bool pushEOS() { ++eos_calls; return true; }
   bool Unload() {
     calls.push_back("unload");
@@ -684,8 +690,59 @@ void TestNonDolbyGain() {
   assert(SetYtafNonDolbyGainPercent(70));
 }
 
+void TestNonDolbyGainAfterPlay() {
+  // Emulate firmware resetting the mixer when playback starts and again
+  // when the first frame arrives. The menu must not be needed to restore it.
+  for (int kind = 0; kind < 3; ++kind) {
+    Owner owner;
+    if (kind == 1) MakeAac(owner);
+    if (kind == 2) {
+      owner.audio_.is_opus = false;
+      owner.audio_.is_dolby = true;
+      owner.audio_.dolby_codec = kSbMediaAudioCodecEac3;
+      owner.audio_.dolby_channels = 6;
+      owner.audio_.dolby_rate = 48000;
+    }
+    auto session = ColdSession(owner);
+    session->api->reset_volume_on_play = true;
+    owner.Rate(1);
+    session->loaded = true;
+    owner.Step(*session);
+    assert(session->playing && owner.error_.empty());
+    const char* expected = kind == 2 ? "{\"volume\":100}" : "{\"volume\":70}";
+    assert(session->api->last_volume == expected);
+    auto calls = session->api->volume_calls;
+    // Mixer reset during asynchronous first-frame setup.
+    session->api->last_volume = "{\"volume\":100}";
+    session->frame_count.fetch_add(1);
+    ++now_us;
+    owner.Step(*session);
+    assert(session->api->last_volume == expected);
+    assert(session->api->volume_calls == calls + (kind == 2 ? 0 : 1));
+    calls = session->api->volume_calls;
+    now_us += kSecond;
+    owner.Step(*session);
+    assert(session->api->volume_calls == calls);
+    // Pause/resume also reinitializes the firmware mixer.
+    owner.Pause(true);
+    owner.Step(*session);
+    owner.Pause(false);
+    now_us += 250000;
+    owner.Step(*session);
+    assert(session->playing && session->api->last_volume == expected);
+    calls = session->api->volume_calls;
+    // Fallback when no new frame arrives.
+    session->api->last_volume = "{\"volume\":100}";
+    now_us += 250000;
+    owner.Step(*session);
+    assert(session->api->last_volume == expected);
+    assert(session->api->volume_calls == calls + (kind == 2 ? 0 : 1));
+  }
+}
+
 int main() {
   TestNonDolbyGain();
+  TestNonDolbyGainAfterPlay();
   unsetenv("YTAF_DOLBY_PASSTHROUGH");
   unsetenv("YTAF_DOLBY_ATMOS");
   assert(DolbyPassthroughEnabled());

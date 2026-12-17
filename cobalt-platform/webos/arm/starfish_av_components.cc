@@ -331,6 +331,10 @@ struct NativeSession {
   bool native_unloaded = false;
   bool unload_accepted = false;
   double rate = 1, volume = -1;
+  // Some firmware initializes the audio mixer only after Play/first frame,
+  // discarding a volume accepted during Load. Reassert once after startup.
+  SbTime volume_reapply_at = 0;
+  uint64_t volume_reapply_frame = 0;
   SbTime created = SbTimeGetMonotonicNow(), last_play_attempt = 0;
   SbTime last_progress = created, last_frame = -1;
   // Real-time projection anchor for Cobalt's media time: |position_anchor_us|
@@ -1451,11 +1455,16 @@ class Owner : public player::JobQueue::JobOwner {
       }
     }
     const double effective_volume = YtafEffectiveAudioVolume(volume, audio_.is_dolby);
-    if (loaded && effective_volume != session.volume) {
+    const auto apply_volume = [&]() {
       const auto payload = FormatString("{\"volume\":%d}", int(std::lround(effective_volume * 100)));
-      if (!session.api->setVolume(payload.c_str())) { FailSession(session, "shared volume rejected"); return; }
+      if (!session.api->setVolume(payload.c_str())) {
+        FailSession(session, "shared volume rejected");
+        return false;
+      }
       session.volume = effective_volume;
-    }
+      return true;
+    };
+    if (loaded && effective_volume != session.volume && !apply_volume()) return;
     if (!UpdatePlaybackRate(session, loaded, paused, rate, now)) return;
     if (session.initial_play_pending && loaded && !paused && session.audio_fed &&
         session.video_fed && std::fabs(rate - session.rate) < 0.0001)
@@ -1464,6 +1473,7 @@ class Owner : public player::JobQueue::JobOwner {
     if (paused && !ended && session.playing) {
       if (!session.api->Pause()) { FailSession(session, "shared Pause rejected"); return; }
       session.playing = false;
+      session.volume_reapply_at = 0;
       // Pause stops the decoder, but Play restores the previous trick speed
       // (verified: VDISP_SetSpeed 0 then 1750, lxadec 0 then 1000). Keep the
       // applied rate so a resume re-applies a changed request before Play
@@ -1476,11 +1486,30 @@ class Owner : public player::JobQueue::JobOwner {
                 (loaded && !session.was_loaded))) {
       const bool first_attempt = session.last_play_attempt == 0;
       session.last_play_attempt = now;
+      const uint64_t frames_before_play = session.frame_count.load();
       session.playing = session.api->Play();
       if (first_attempt || session.playing)
         Trace("play generation=%llu accepted=%d loaded=%d",
               static_cast<unsigned long long>(session.generation), session.playing, loaded);
-      if (session.playing) ApplicationSdl::Get()->SetVideoPaused(false);
+      if (session.playing) {
+        ApplicationSdl::Get()->SetVideoPaused(false);
+        if (!audio_.is_dolby) {
+          // Reapply even if the cached value did not change: Play can reset
+          // the firmware mixer. Wait for Load if Play was accepted earlier.
+          if (loaded && !apply_volume()) return;
+          session.volume_reapply_frame = frames_before_play;
+          session.volume_reapply_at = now + 250000;
+        }
+      }
+    }
+    // A successful setVolume before Play may also be lost asynchronously
+    // while the first frame initializes. Retry once on frame progress or
+    // after 250 ms if no frame arrives; never continuously write the mixer.
+    if (loaded && !ended && session.playing && session.volume_reapply_at &&
+        (session.frame_count.load() > session.volume_reapply_frame ||
+         now >= session.volume_reapply_at)) {
+      if (!apply_volume()) return;
+      session.volume_reapply_at = 0;
     }
     session.was_loaded = loaded;
     const int64_t frame_ns = session.frame_ns.load();
