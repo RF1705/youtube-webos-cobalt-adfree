@@ -190,6 +190,7 @@ jobs:
       - name: Build current webapp
         env:
           YTAF_PACKAGE_VERSION: ${{ steps.version.outputs.version }}
+          YTAF_APP_VERSION: ${{ steps.version.outputs.version }}
         shell: bash
         run: |
           set -euo pipefail
