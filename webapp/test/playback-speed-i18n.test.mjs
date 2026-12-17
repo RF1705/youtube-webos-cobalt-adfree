@@ -11,9 +11,10 @@ import it from '../src/languages/it.js';
 import nl from '../src/languages/nl.js';
 import pl from '../src/languages/pl.js';
 import pt from '../src/languages/pt.js';
+import ru from '../src/languages/ru.js';
 import { text as languageText } from '../src/languages/index.js';
 
-const LOCALES = { en, de, es, fr, it, nl, pl, pt };
+const LOCALES = { en, de, es, fr, it, nl, pl, pt, ru };
 
 function withNavigatorLanguages(languages, fn) {
   const originalDescriptor = Object.getOwnPropertyDescriptor(
@@ -96,12 +97,13 @@ test('all supported locales define ui.playbackSpeed with {rate} placeholder', ()
   }
 });
 
-test('ui.js formats localized playback speed toast for en, pt, de, and fr', () => {
+test('ui.js formats localized playback speed toast for en, pt, de, fr, and ru', () => {
   const cases = [
     [['en-US'], 'Playback speed: 1.5x'],
     [['pt-BR', 'pt'], 'Velocidade de reprodução: 1.5x'],
     [['de-DE'], 'Wiedergabegeschwindigkeit: 1.5x'],
-    [['fr-FR'], 'Vitesse de lecture : 1.5x']
+    [['fr-FR'], 'Vitesse de lecture : 1.5x'],
+    [['ru-RU'], 'Скорость воспроизведения: 1.5x']
   ];
 
   for (const [languages, expected] of cases) {

@@ -380,7 +380,7 @@ test('UI menu, entrypoint, and all language files wire oledBlackTheme setting', 
   assert.match(enSource, /oledBlackTheme:\s*'Pure black OLED menus'/);
   assert.match(mainSource, /userScriptStartOledBlackTheme\(\)/);
 
-  for (const locale of ['de', 'en', 'es', 'fr', 'it', 'nl', 'pl', 'pt']) {
+  for (const locale of ['de', 'en', 'es', 'fr', 'it', 'nl', 'pl', 'pt', 'ru']) {
     const localeSource = readFileSync(
       new URL(`../src/languages/${locale}.js`, import.meta.url),
       'utf8'

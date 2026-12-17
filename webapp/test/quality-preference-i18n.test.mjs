@@ -7,7 +7,7 @@ import { readTvInformation } from '../src/tv-information.mjs';
 import { applyNonDolbyGain, normalizeNonDolbyGain, NON_DOLBY_GAIN_KEY, stepNonDolbyGain } from '../src/non-dolby-gain.mjs';
 import { normalizeBlueBindings, changeBlueBinding, applyBlueBindings } from '../src/blue-bindings.mjs';
 
-const LOCALES = ['de', 'en', 'es', 'fr', 'it', 'nl', 'pl', 'pt'];
+const LOCALES = ['de', 'en', 'es', 'fr', 'it', 'nl', 'pl', 'pt', 'ru'];
 const QUALITY_KEYS = ['qualityPreference', 'qualityAuto', 'qualityMax'];
 
 function loadLocale(code) {
@@ -29,7 +29,7 @@ function loadLanguageHelpers(navigatorLanguages) {
   const stripped = indexSource
     .replace(/^import\s+\w+\s+from\s+['"]\.\/\w+\.js['"];\s*$/gm, '')
     .replace(
-      'const languages = { de, en, es, fr, it, nl, pl, pt };',
+      'const languages = { de, en, es, fr, it, nl, pl, pt, ru };',
       ''
     )
     .replace(/export\s+function\s+/g, 'function ');
@@ -629,4 +629,13 @@ test('native Blue bindings use existing playback rows and swap conflicts', () =>
   assert.equal(ui.getConfig('blueVisualizerGesture'), 3);
   assert.equal(ui.getConfig('blueScreenOffGesture'), 1);
   assert.equal(ui.blueCalls.at(-1)[1], 7);
+});
+
+
+test('Russian is selected for ru-RU and renders localized settings', () => {
+  const lang = loadLanguageHelpers(['ru-RU', 'en-US']);
+  assert.equal(lang.getLanguage(), 'ru');
+  assert.equal(lang.text('sponsorBlock', 'skipping'), 'Пропуск');
+  const ui = renderUiForLocale(['ru-RU', 'en-US']);
+  assert.equal(ui.qualityLabel, 'Предпочитаемое качество');
 });
