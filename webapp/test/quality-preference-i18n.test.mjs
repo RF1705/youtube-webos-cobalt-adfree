@@ -45,7 +45,7 @@ function loadLanguageHelpers(navigatorLanguages) {
   return context;
 }
 
-function renderUiForLocale(navigatorLanguages, initialQualityPreference = 'auto', nativeGain = false) {
+function renderUiForLocale(navigatorLanguages, initialQualityPreference = 'auto', nativeGain = false, nativeInfo = undefined) {
   const gainCalls = [];
   const blueCalls = [];
   const elementsById = new Map();
@@ -213,13 +213,15 @@ function renderUiForLocale(navigatorLanguages, initialQualityPreference = 'auto'
   const context = vm.createContext({
     window: {
       __ytafUiInitialized: false,
-      h5vcc: nativeGain ? { settings: { set(key, value) {
+      h5vcc: nativeGain ? { system: nativeInfo === undefined ? undefined : { ytafDeviceInformation: nativeInfo }, settings: { set(key, value) {
         if (key === 'Ytaf.NonDolbyGainPercent') gainCalls.push([key, value]);
         else if (key === 'Ytaf.BlueBindings') blueCalls.push([key, value]);
         else return false;
         return true;
       } } } : undefined,
-      navigator: { userAgent: 'Mozilla/5.0 (webOS.TV 6.5.0) Cobalt/23.lts.6.123-gold (unlike Gecko) Starboard/13, LG_TV_LM21A_ATSC_0/03.51.17 (LG, 55NANO80SPA)' },
+      navigator: { userAgent: nativeInfo === undefined
+        ? 'Mozilla/5.0 (webOS.TV 6.5.0) Cobalt/23.lts.6.123-gold (unlike Gecko) Starboard/13, LG_TV_LM21A_ATSC_0/03.51.17 (LG, 55NANO80SPA)'
+        : 'Mozilla/5.0 (X11; Linux x86_64) Cobalt/25.lts.60-gold (unlike Gecko) Starboard/14, SystemIntegratorName_PC_ChipsetModelNumber_2022/FirmwareVersion (BrandName, ModelName)' },
       screen: { width: 1920, height: 1080 },
       cancelAnimationFrame(id) { frames.delete(id); },
       requestAnimationFrame(callback) {
@@ -638,4 +640,16 @@ test('Russian is selected for ru-RU and renders localized settings', () => {
   assert.equal(lang.text('sponsorBlock', 'skipping'), 'Пропуск');
   const ui = renderUiForLocale(['ru-RU', 'en-US']);
   assert.equal(ui.qualityLabel, 'Предпочитаемое качество');
+});
+
+test('information page shows native TV diagnostics with the Cobalt 25 generic client identity', () => {
+  const ui = renderUiForLocale(['de'], 'auto', true, JSON.stringify({
+    brand: 'LG', model: 'OLED55C24LA', webos: '8.3.0', firmware: '13.30.85', chipset: 'O22_DVB'
+  }));
+  const rows = ui.getElement('__ytaf_page_information').children.filter(row => row.classList.contains('ytaf-info-row'));
+  const values = rows.map(row => row.children[1].textContent);
+  for (const value of ['OLED55C24LA', '8.3.0', '13.30.85', 'O22_DVB', '25.lts.60-gold', '14']) {
+    assert.ok(values.includes(value), value);
+  }
+  for (const placeholder of ['ModelName', 'FirmwareVersion', 'ChipsetModelNumber']) assert.ok(!values.includes(placeholder));
 });

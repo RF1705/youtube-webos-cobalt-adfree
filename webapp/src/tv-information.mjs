@@ -1,4 +1,5 @@
-// Cobalt 23 exposes Starboard system properties in its generated UA.
+// Prefer the native read-only device diagnostics API. Older runtimes may
+// expose real Starboard system properties only in their generated UA.
 // Only parse the structured device section, never arbitrary identifiers.
 // https://cobalt.googlesource.com/cobalt/+/refs/heads/23.lts.stable/cobalt/browser/user_agent_string.cc
 
@@ -8,7 +9,19 @@ function known(value) {
     ? clean : '';
 }
 
-export function readTvInformation(userAgent = '', screenInfo = {}) {
+export function readTvInformation(userAgent = '', screenInfo = {}, h5vcc = undefined) {
+  let native = null;
+  try {
+    const raw = h5vcc && h5vcc.system && h5vcc.system.ytafDeviceInformation;
+    if (typeof raw === 'string' && raw.length <= 65536) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        native = parsed;
+      }
+    }
+  } catch (_) {
+    // Older runtimes or inaccessible APIs: retain the legacy UA fallback.
+  }
   const ua = String(userAgent || '');
   const cobalt = ua.match(/\bCobalt\/([^\s,()]+)/i);
   const starboard = ua.match(/\bStarboard\/([^\s,()]+)/i);
@@ -21,13 +34,13 @@ export function readTvInformation(userAgent = '', screenInfo = {}) {
   const width = Number(screenInfo && screenInfo.width);
   const height = Number(screenInfo && screenInfo.height);
   return {
-    brand: known(device && device[3]),
-    model: known(device && device[4]),
-    webos: osVersion,
-    // The native implementation falls back to webos_release when firmware
-    // is missing. Do not present that fallback as a confirmed firmware.
-    firmware: firmware !== osVersion ? firmware : '',
-    chipset: known(device && device[1]),
+    // A native response is authoritative, even if some fields are unavailable.
+    // Never use the generic client identity to fill missing native fields.
+    brand: native ? known(native.brand) : known(device && device[3]),
+    model: native ? known(native.model) : known(device && device[4]),
+    webos: native ? known(native.webos) : osVersion,
+    firmware: native ? known(native.firmware) : (firmware !== osVersion ? firmware : ''),
+    chipset: native ? known(native.chipset) : known(device && device[1]),
     cobalt: known(cobalt && cobalt[1]),
     starboard: known(starboard && starboard[1]),
     screen: Number.isFinite(width) && Number.isFinite(height) && width > 0 && height > 0

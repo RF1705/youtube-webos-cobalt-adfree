@@ -32,6 +32,9 @@ WebOsSystemIdentity LoadWebOsSystemIdentityFromPaths(
 
 const WebOsSystemIdentity& GetWebOsSystemIdentity();
 
+// Only non-unique local display fields; never used for client identification.
+std::string SerializeWebOsLocalDeviceInformation(const WebOsSystemIdentity& identity);
+
 }  // namespace webos
 }  // namespace shared
 }  // namespace starboard
