@@ -35,6 +35,9 @@ jobs:
             -fno-sanitize-recover=all -I cobalt-platform/webos/arm \
             scripts/test-background-audio-spectrum.cc -o "$RUNNER_TEMP/background-spectrum"
           "$RUNNER_TEMP/background-spectrum"
+          c++ -std=c++14 -Wall -Wextra -Werror -I cobalt-platform/webos/arm \
+            scripts/test-ytaf-audio-gain.cc -o "$RUNNER_TEMP/audio-gain"
+          "$RUNNER_TEMP/audio-gain"
       - name: Install software OpenGL ES test dependencies
         run: |
           sudo apt-get update

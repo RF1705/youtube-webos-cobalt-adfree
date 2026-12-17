@@ -265,3 +265,83 @@
   opacity: 0;
   transform: translateY(8px);
 }
+
+/* Native range input, matching the dark/green remote-first overlay. */
+.ytaf-ui-container .ytaf-range-wrapper {
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  min-height: 5.7vh;
+  padding: 1.15vh 1vw;
+  margin: 0 0 .65vh;
+  border: 2px solid transparent;
+  border-radius: 8px;
+  background: #22272c;
+  font-size: 2.25vh;
+  line-height: 1.25;
+}
+.ytaf-ui-container .ytaf-range-wrapper.ytaf-focused {
+  border-color: #75ed9d;
+  background: #303d36;
+}
+.ytaf-ui-container .ytaf-range-wrapper.ytaf-range-editing {
+  border-color: #a4ffbf;
+  background: #234a36;
+  box-shadow: inset 0 0 0 1px #75ed9d;
+}
+.ytaf-ui-container .ytaf-range-wrapper .desc {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: break-word;
+  margin-right: 1vw;
+  font-size: 2.25vh;
+}
+.ytaf-ui-container .ytaf-volume-range {
+  -webkit-appearance: none;
+  appearance: none;
+  flex: 0 1 32%;
+  width: 32%;
+  min-width: 0;
+  height: .85vh;
+  min-height: 5px;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  border-radius: 999px;
+  background: #46514c;
+  cursor: pointer;
+}
+.ytaf-ui-container .ytaf-volume-range::-webkit-slider-runnable-track {
+  height: .85vh;
+  min-height: 5px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+}
+.ytaf-ui-container .ytaf-volume-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 2.5vh;
+  height: 2.5vh;
+  margin-top: -.825vh;
+  border: 2px solid #101316;
+  border-radius: 50%;
+  background: #b7c8be;
+  box-sizing: border-box;
+}
+.ytaf-ui-container .ytaf-range-editing .ytaf-volume-range::-webkit-slider-thumb {
+  background: #a4ffbf;
+  border-color: #75ed9d;
+  box-shadow: 0 0 0 .35vh rgba(117,237,157,.22);
+}
+.ytaf-ui-container .ytaf-range-value {
+  flex: 0 0 5.5ch;
+  margin-left: .8vw;
+  text-align: right;
+  font-size: 2.1vh;
+  color: #b7c8be;
+  font-variant-numeric: tabular-nums;
+}
+.ytaf-ui-container .ytaf-range-editing .ytaf-range-value {
+  color: #a4ffbf;
+  font-weight: bold;
+}
