@@ -8,6 +8,7 @@ import './ui.css';
 import { configRead, configWrite } from './config.js';
 import { checkboxTools } from './checkboxTools.js';
 import { choiceTools } from './choiceTools.js';
+import { normalizeBlueBindings, changeBlueBinding, applyBlueBindings } from './blue-bindings.mjs';
 import { text as languageText } from './languages/index.js';
 import { sponsorBlockCategoryColors } from './sponsorblock-categories.js';
 import {
@@ -656,40 +657,41 @@ export function userScriptStartUI() {
   );
   pages.sponsorblock.appendChild(sponsorBlock);
 
-  const normalizeBlue = (value, fallback) => [0, 1, 2].includes(value) ? value : fallback;
-  let blueSingle = normalizeBlue(configRead('blueSingleAction'), 1);
-  let blueDouble = normalizeBlue(configRead('blueDoubleAction'), 2);
+  let blueBindings = normalizeBlueBindings({
+    visualizer: configRead('blueVisualizerGesture'),
+    screenOff: configRead('blueScreenOffGesture')
+  });
   const blueOptions = [
     { value: 0, label: text('menuBlueDisabled') },
-    { value: 1, label: text('menuBlueVisualizer') },
-    { value: 2, label: text('menuScreenOff') }
+    { value: 1, label: text('menuBlueSingleClick') },
+    { value: 2, label: text('menuBlueDoubleClick') },
+    { value: 3, label: text('menuBlueLong') }
   ];
   const blueLabel = value => blueOptions.find(option => option.value === value).label;
-  const applyBlueActions = (single, double) => {
-    try {
-      return Boolean(window.h5vcc && window.h5vcc.settings &&
-        window.h5vcc.settings.set('Ytaf.BlueActions', single + 3 * double));
-    } catch { return false; }
-  };
-  const configurableBlue = applyBlueActions(blueSingle, blueDouble);
-  let singleInfo, doubleInfo;
+  const configurableBlue = applyBlueBindings(window, blueBindings);
+  let visualizerInfo, screenOffInfo;
   if (configurableBlue) {
-    const changeBlue = (single, double) => {
-      if (!applyBlueActions(single, double)) return;
-      blueSingle = single;
-      blueDouble = double;
-      configWrite('blueSingleAction', single);
-      configWrite('blueDoubleAction', double);
-      singleInfo.textContent = blueLabel(single);
-      doubleInfo.textContent = blueLabel(double);
+    const changeBlue = (action, gesture) => {
+      const next = changeBlueBinding(blueBindings, action, gesture);
+      if (applyBlueBindings(window, next)) {
+        blueBindings = next;
+        configWrite('blueVisualizerGesture', next.visualizer);
+        configWrite('blueScreenOffGesture', next.screenOff);
+      }
+      // A duplicate selection swaps assignments. Restore both controls
+      // if the runtime rejects a setting.
+      choiceTools.set('__blue_screen_off', blueBindings.screenOff);
+      choiceTools.set('__blue_visualizer', blueBindings.visualizer);
+      screenOffInfo.textContent = blueLabel(blueBindings.screenOff);
+      visualizerInfo.textContent = blueLabel(blueBindings.visualizer);
     };
     pages.playback.appendChild(choiceTools.add(
-      '__blue_single_action', text('menuBlueSingleClick'), blueSingle,
-      blueOptions, value => changeBlue(value, blueDouble)
+      '__blue_screen_off', text('menuScreenOff'), blueBindings.screenOff,
+      blueOptions, value => changeBlue('screenOff', value)
     ));
     pages.playback.appendChild(choiceTools.add(
-      '__blue_double_action', text('menuBlueDoubleClick'), blueDouble,
-      blueOptions, value => changeBlue(blueSingle, value)
+      '__blue_visualizer', text('menuBlueVisualizer'), blueBindings.visualizer,
+      blueOptions, value => changeBlue('visualizer', value)
     ));
   } else {
     // Older runtimes retain their original short/long press behavior.
@@ -698,8 +700,8 @@ export function userScriptStartUI() {
   }
   addInfo('remote', text('menuGreen'), text('menuToggleSettings'));
   if (configurableBlue) {
-    singleInfo = addInfo('remote', text('menuBlueSingleClick'), blueLabel(blueSingle));
-    doubleInfo = addInfo('remote', text('menuBlueDoubleClick'), blueLabel(blueDouble));
+    screenOffInfo = addInfo('remote', text('menuScreenOff'), blueLabel(blueBindings.screenOff));
+    visualizerInfo = addInfo('remote', text('menuBlueVisualizer'), blueLabel(blueBindings.visualizer));
   } else {
     addInfo('remote', text('menuBlueShort'), text('menuScreenOff'));
     addInfo('remote', text('menuBlueLong'), text('menuVisualizer'));

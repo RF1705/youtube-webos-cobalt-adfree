@@ -9,28 +9,38 @@ namespace shared {
 namespace webos {
 
 // Single atomic setting shared between the web UI and SDL event thread.
-// Ternary encoding: single + 3 * double; 0=disabled, 1=visualizer, 2=off.
-enum class BlueAction { kDisabled = 0, kVisualizer = 1, kScreenOff = 2 };
-inline std::atomic<int>& YtafBlueActions() {
-  static std::atomic<int> actions{7};
-  return actions;
+// Encoding: visualizer gesture + 4 * screen-off gesture.
+// Each gesture is 0=disabled, 1=single, 2=double, 3=long.
+// A nonzero gesture can belong to at most one function.
+enum class BlueAction { kDisabled, kVisualizer, kScreenOff };
+enum class BlueGesture { kDisabled, kSingle, kDouble, kLong };
+inline std::atomic<int>& YtafBlueBindings() {
+  static std::atomic<int> bindings{9};
+  return bindings;
 }
-inline bool SetYtafBlueActions(int actions) {
-  if (actions < 0 || actions > 8) return false;
-  YtafBlueActions().store(actions, std::memory_order_relaxed);
+inline bool SetYtafBlueBindings(int bindings) {
+  if (bindings < 0 || bindings > 15) return false;
+  const int visualizer = bindings % 4;
+  const int screen_off = bindings / 4;
+  if (visualizer != 0 && visualizer == screen_off) return false;
+  YtafBlueBindings().store(bindings, std::memory_order_relaxed);
   return true;
 }
-inline BlueAction GetYtafBlueAction(bool double_click) {
-  const int actions = YtafBlueActions().load(std::memory_order_relaxed);
-  return static_cast<BlueAction>(double_click ? actions / 3 : actions % 3);
+inline BlueAction GetYtafBlueAction(BlueGesture gesture) {
+  const int bindings = YtafBlueBindings().load(std::memory_order_relaxed);
+  const int value = static_cast<int>(gesture);
+  if (!value) return BlueAction::kDisabled;
+  if (value == bindings % 4) return BlueAction::kVisualizer;
+  if (value == bindings / 4) return BlueAction::kScreenOff;
+  return BlueAction::kDisabled;
 }
 
 // SDL-thread only. Single clicks wait until the double-click window expires;
-// a double click never emits the single action first. Long holds and repeats
-// are not clicks. Unsigned subtraction tolerates the SDL tick counter wrap.
+// a double click never emits the single action first. Long holds take
+// precedence over pending clicks and repeats never trigger an action. Unsigned subtraction tolerates the SDL tick counter wrap.
 class BackgroundAudioGesture {
  public:
-  enum class Action { kNone, kWake, kSingle, kDouble };
+  enum class Action { kNone, kWake, kSingle, kDouble, kLong };
   static constexpr uint32_t kLongPressMs = 700;
   static constexpr uint32_t kDelayMs = 350;
 
@@ -50,8 +60,7 @@ class BackgroundAudioGesture {
     second_ = false;
     if (was_off_ || panel_off)
       return panel_off ? Action::kWake : Action::kNone;
-    if (now - down_ >= kLongPressMs)
-      return second ? Action::kSingle : Action::kNone;
+    if (now - down_ >= kLongPressMs) return Action::kLong;
     if (second) return Action::kDouble;
     pending_ = true;
     released_ = now;

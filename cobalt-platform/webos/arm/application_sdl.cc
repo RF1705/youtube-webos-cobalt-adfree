@@ -156,10 +156,16 @@ void ExecuteBackgroundAction(BackgroundAudioGesture::Action action) {
     background_requested_off = false;
     return;
   }
-  if (action != Action::kSingle && action != Action::kDouble) return;
+  BlueGesture gesture;
+  switch (action) {
+    case Action::kSingle: gesture = BlueGesture::kSingle; break;
+    case Action::kDouble: gesture = BlueGesture::kDouble; break;
+    case Action::kLong: gesture = BlueGesture::kLong; break;
+    default: return;
+  }
   // Never send a new power-off command in response to a wake gesture.
   if (background_panel.load() == PanelState::kOff) return;
-  switch (GetYtafBlueAction(action == Action::kDouble)) {
+  switch (GetYtafBlueAction(gesture)) {
     case BlueAction::kVisualizer:
       ToggleBackgroundAudioVisualizer();
       break;

@@ -7,20 +7,30 @@ using Action = BackgroundAudioGesture::Action;
 
 int main() {
   BackgroundAudioGesture g;
-  assert(GetYtafBlueAction(false) == BlueAction::kVisualizer);
-  assert(GetYtafBlueAction(true) == BlueAction::kScreenOff);
-  for (int i = 0; i < 9; ++i) {
-    assert(SetYtafBlueActions(i));
-    assert(static_cast<int>(GetYtafBlueAction(false)) == i % 3);
-    assert(static_cast<int>(GetYtafBlueAction(true)) == i / 3);
+  assert(GetYtafBlueAction(BlueGesture::kSingle) == BlueAction::kVisualizer);
+  assert(GetYtafBlueAction(BlueGesture::kDouble) == BlueAction::kScreenOff);
+  assert(GetYtafBlueAction(BlueGesture::kLong) == BlueAction::kDisabled);
+  for (int i = 0; i < 16; ++i) {
+    const int visualizer = i % 4, screen_off = i / 4;
+    if (visualizer != 0 && visualizer == screen_off) {
+      assert(!SetYtafBlueBindings(i));
+      continue;
+    }
+    assert(SetYtafBlueBindings(i));
+    for (int gesture = 1; gesture <= 3; ++gesture) {
+      const auto expected = gesture == visualizer ? BlueAction::kVisualizer :
+                            gesture == screen_off ? BlueAction::kScreenOff :
+                            BlueAction::kDisabled;
+      assert(GetYtafBlueAction(static_cast<BlueGesture>(gesture)) == expected);
+    }
   }
-  assert(!SetYtafBlueActions(-1) && !SetYtafBlueActions(9));
-  assert(SetYtafBlueActions(7));
+  assert(!SetYtafBlueBindings(-1) && !SetYtafBlueBindings(16));
+  assert(SetYtafBlueBindings(9));
 
   assert(g.Release(10, false) == Action::kNone);
   g.Press(100, false, false);
   g.Press(800, true, false);
-  assert(g.Release(850, false) == Action::kNone);
+  assert(g.Release(850, false) == Action::kLong);
   assert(!g.pending());
   g.Press(900, false, false);
   assert(g.Release(950, false) == Action::kNone);
@@ -40,11 +50,12 @@ int main() {
   assert(g.Poll(3400) == Action::kNone);
   assert(g.Release(3401, false) == Action::kDouble);
   assert(g.Poll(4000) == Action::kNone);
-  // A second long hold is not a double click; preserve the first single.
+  // A second long hold supersedes the pending click.
   g.Press(4100, false, false);
   g.Release(4150, false);
   g.Press(4200, false, false);
-  assert(g.Release(5000, false) == Action::kSingle);
+  assert(g.Release(5000, false) == Action::kLong);
+  assert(g.Poll(5400) == Action::kNone);
   // Native wake before release must not turn the screen off again.
   g.Press(5100, false, true);
   assert(g.Release(5150, false) == Action::kNone);

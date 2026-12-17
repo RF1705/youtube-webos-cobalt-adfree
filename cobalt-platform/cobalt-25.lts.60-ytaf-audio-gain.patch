@@ -18,9 +18,9 @@ diff --git a/cobalt/h5vcc/h5vcc_settings.cc b/cobalt/h5vcc/h5vcc_settings.cc
 +    return value.IsType<int32>() &&
 +           starboard::shared::webos::SetYtafNonDolbyGainPercent(value.AsType<int32>());
 +  }
-+  if (name == "Ytaf.BlueActions") {
++  if (name == "Ytaf.BlueBindings") {
 +    return value.IsType<int32>() &&
-+           starboard::shared::webos::SetYtafBlueActions(value.AsType<int32>());
++           starboard::shared::webos::SetYtafBlueBindings(value.AsType<int32>());
 +  }
 +
    const char kMediaPrefix[] = "Media.";
