@@ -416,6 +416,7 @@ export function userScriptStartUI() {
     row.setAttribute('tabindex', infoIndex++);
     row.dataset.ytafControl = 'info';
     pages[page].appendChild(row);
+    return valueElement;
   }
 
 
@@ -655,11 +656,54 @@ export function userScriptStartUI() {
   );
   pages.sponsorblock.appendChild(sponsorBlock);
 
-  addInfo('playback', text('menuScreenOff'), text('menuBlueShort'));
-  addInfo('playback', text('menuVisualizer'), text('menuBlueLong'));
+  const normalizeBlue = (value, fallback) => [0, 1, 2].includes(value) ? value : fallback;
+  let blueSingle = normalizeBlue(configRead('blueSingleAction'), 1);
+  let blueDouble = normalizeBlue(configRead('blueDoubleAction'), 2);
+  const blueOptions = [
+    { value: 0, label: text('menuBlueDisabled') },
+    { value: 1, label: text('menuBlueVisualizer') },
+    { value: 2, label: text('menuScreenOff') }
+  ];
+  const blueLabel = value => blueOptions.find(option => option.value === value).label;
+  const applyBlueActions = (single, double) => {
+    try {
+      return Boolean(window.h5vcc && window.h5vcc.settings &&
+        window.h5vcc.settings.set('Ytaf.BlueActions', single + 3 * double));
+    } catch { return false; }
+  };
+  const configurableBlue = applyBlueActions(blueSingle, blueDouble);
+  let singleInfo, doubleInfo;
+  if (configurableBlue) {
+    const changeBlue = (single, double) => {
+      if (!applyBlueActions(single, double)) return;
+      blueSingle = single;
+      blueDouble = double;
+      configWrite('blueSingleAction', single);
+      configWrite('blueDoubleAction', double);
+      singleInfo.textContent = blueLabel(single);
+      doubleInfo.textContent = blueLabel(double);
+    };
+    pages.playback.appendChild(choiceTools.add(
+      '__blue_single_action', text('menuBlueSingleClick'), blueSingle,
+      blueOptions, value => changeBlue(value, blueDouble)
+    ));
+    pages.playback.appendChild(choiceTools.add(
+      '__blue_double_action', text('menuBlueDoubleClick'), blueDouble,
+      blueOptions, value => changeBlue(blueSingle, value)
+    ));
+  } else {
+    // Older runtimes retain their original short/long press behavior.
+    addInfo('playback', text('menuScreenOff'), text('menuBlueShort'));
+    addInfo('playback', text('menuVisualizer'), text('menuBlueLong'));
+  }
   addInfo('remote', text('menuGreen'), text('menuToggleSettings'));
-  addInfo('remote', text('menuBlueShort'), text('menuScreenOff'));
-  addInfo('remote', text('menuBlueLong'), text('menuVisualizer'));
+  if (configurableBlue) {
+    singleInfo = addInfo('remote', text('menuBlueSingleClick'), blueLabel(blueSingle));
+    doubleInfo = addInfo('remote', text('menuBlueDoubleClick'), blueLabel(blueDouble));
+  } else {
+    addInfo('remote', text('menuBlueShort'), text('menuScreenOff'));
+    addInfo('remote', text('menuBlueLong'), text('menuVisualizer'));
+  }
   addInfo('remote', '← / →', text('menuVisualizerStyles'));
   addInfo('remote', '1 / 3', text('menuSpeedShortcut'));
   addInfo('remote', '0', text('menuSubtitleShortcut'));

@@ -55,8 +55,8 @@ While a video is playing, press **1** to decrease playback speed or **3** to inc
 
 | Remote control | Action |
 | --- | --- |
-| **BLUE** (short press) | Request native Screen Off while audio continues |
-| **BLUE** (hold for at least 700 ms, then release) | Toggle the experimental audio visualizer during supported playback |
+| **BLUE** (single click) | Toggle the audio visualizer during supported playback (default) |
+| **BLUE** (double click within 350 ms) | Request native Screen Off while audio continues (default) |
 | **LEFT / RIGHT** (in visualizer) | Cycle through vertical bars, mirrored bars, horizontal center-out bands, Spectrum Wave and Radial Spectrum |
 | Other navigation or pointer input (in visualizer) | Exit the visualizer without triggering the underlying YouTube action |
 | **Volume / Mute / Power** | Remain native system controls |

@@ -21,10 +21,12 @@ playback changes. No change to audio/video playback or app permissions.
   after native wake may be ambiguous when notifications are unavailable;
   test on each device. Native tvpower permissions remain device-dependent.
 
-## Long press / visualizer (experimental)
+## Blue click / visualizer
 
-Hold Blue for at least 700 ms and release to toggle the visualizer. Short
-Blue still requests native Screen Off after its delay. Left/right cycle
+By default, click Blue once to toggle the visualizer or double-click Blue
+(within 350 ms) to request native Screen Off. A single click waits for the
+window to expire; a double click does not trigger the single action first.
+Both actions are configurable in the Green menu under Playback. Left/right cycle
 five spectrum styles (vertical, mirrored, horizontal, Spectrum Wave and
 Radial Spectrum) in both directions.
 Other navigation or pointer input exits the visualizer and consumes the
