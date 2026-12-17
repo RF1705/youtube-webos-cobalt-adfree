@@ -18,7 +18,7 @@ Unofficial Cobalt-based YouTube modification for LG webOS TVs with ad blocking a
 
 - **DeArrow** lets you replace YouTube titles and thumbnails with community alternatives. Enable it under **General** and choose either option or both. DeArrow is off by default.
 - **Hide YouTube logo** works independently of DeArrow. You can find it under **General**.
-- **Audio visualizer** adds Spectrum Wave and Radial Spectrum. Hold **BLUE** for at least 700 ms and release, then use **LEFT / RIGHT** to cycle through all five styles.
+- **Audio visualizer** features five smooth GPU-rendered styles. Click **BLUE** once, then use **LEFT / RIGHT** to cycle through them. Double-click **BLUE** for Screen Off. Both actions are configurable in the Green menu.
 - **Automatic subtitles** can turn captions on when a new video starts. You can still toggle them manually during playback.
 - **Disable AV1 (prefer VP9)** is available under **Playback**. Restart the app after changing it. Leave AV1 enabled for 8K playback.
 
