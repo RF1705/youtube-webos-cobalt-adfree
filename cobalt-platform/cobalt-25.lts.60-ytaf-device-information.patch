@@ -1,0 +1,45 @@
+diff --git a/cobalt/h5vcc/h5vcc_system.idl b/cobalt/h5vcc/h5vcc_system.idl
+--- a/cobalt/h5vcc/h5vcc_system.idl
++++ b/cobalt/h5vcc/h5vcc_system.idl
+@@ -16,6 +16,7 @@
+   readonly attribute boolean areKeysReversed;
+   readonly attribute DOMString buildId;
+   readonly attribute DOMString platform;
++  readonly attribute DOMString ytafDeviceInformation;
+   readonly attribute DOMString region;
+   readonly attribute DOMString version;
+   readonly attribute DOMString advertisingId;
+diff --git a/cobalt/h5vcc/h5vcc_system.h b/cobalt/h5vcc/h5vcc_system.h
+--- a/cobalt/h5vcc/h5vcc_system.h
++++ b/cobalt/h5vcc/h5vcc_system.h
+@@ -45,6 +45,7 @@
+   bool are_keys_reversed() const;
+   std::string build_id() const;
+   std::string platform() const;
++  std::string ytaf_device_information() const;
+   std::string region() const;
+   std::string version() const;
+   std::string advertising_id() const;
+diff --git a/cobalt/h5vcc/h5vcc_system.cc b/cobalt/h5vcc/h5vcc_system.cc
+--- a/cobalt/h5vcc/h5vcc_system.cc
++++ b/cobalt/h5vcc/h5vcc_system.cc
+@@ -24,6 +24,7 @@
+ #include "starboard/common/system_property.h"
+ #include "starboard/extension/ifa.h"
+ #include "starboard/system.h"
++#include "starboard/webos/arm/webos_system_properties.h"
+ 
+ using starboard::kSystemPropertyMaxLength;
+ 
+@@ -172,6 +173,11 @@
+ }
+ 
+ std::string H5vccSystem::version() const { return COBALT_VERSION; }
++
++std::string H5vccSystem::ytaf_device_information() const {
++  return starboard::shared::webos::SerializeWebOsLocalDeviceInformation(
++      starboard::shared::webos::GetWebOsSystemIdentity());
++}
+ 
+ // In the future some platforms may launch custom help dialogs.
+ // return false to indicate the client should launch their own dialog.

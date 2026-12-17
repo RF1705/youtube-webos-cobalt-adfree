@@ -760,7 +760,8 @@ export function userScriptStartUI() {
   addInfo('remote', '0', text('menuSubtitleShortcut'));
   const tvInfo = readTvInformation(
     window.navigator && window.navigator.userAgent,
-    window.screen
+    window.screen,
+    window.h5vcc
   );
   const unknown = text('menuUnknown');
   addInfo('information', text('menuVersion'), appVersion || unknown);
