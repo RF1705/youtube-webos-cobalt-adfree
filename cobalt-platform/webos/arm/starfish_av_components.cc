@@ -187,7 +187,10 @@ void AppendJsonInteger(std::ostringstream* stream, bool* has_value,
   *has_value = true;
 }
 
-std::string BuildHdrInfoPayload(const SbMediaColorMetadata& metadata) {
+std::string BuildHdrInfoPayload(const SbMediaColorMetadata& metadata,
+                                SbMediaVideoCodec codec,
+                                bool* used_fallback) {
+  *used_fallback = false;
   const char* hdr_type = metadata.transfer == kSbMediaTransferIdSmpteSt2084
                              ? "HDR10"
                          : metadata.transfer == kSbMediaTransferIdAribStdB67
@@ -208,8 +211,21 @@ std::string BuildHdrInfoPayload(const SbMediaColorMetadata& metadata) {
   const bool has_luminance = std::isfinite(mastering.luminance_min) &&
       mastering.luminance_min >= 0.0f &&
       IsFiniteAndPositive(mastering.luminance_max);
-  if (!has_primaries && !has_luminance && metadata.max_cll == 0 &&
-      metadata.max_fall == 0) return std::string();
+  const bool missing_static = !has_primaries && !has_luminance &&
+                              metadata.max_cll == 0 && metadata.max_fall == 0;
+  if (missing_static) {
+    // VP9 carries PQ/HLG transfer characteristics out of band. Unlike AV1,
+    // the elementary stream alone may not trigger the TV's HDR mode.
+    // Keep the nonempty SEI guard for other codecs and SDR, and require
+    // explicitly signaled HDR with a supported HDR bit depth.
+    const char* fallback = std::getenv("YTAF_VP9_HDR_FALLBACK");
+    if (codec != kSbMediaVideoCodecVp9 ||
+        (metadata.bits_per_channel != 10 && metadata.bits_per_channel != 12) ||
+        (fallback && std::strcmp(fallback, "0") == 0)) {
+      return std::string();
+    }
+    *used_fallback = true;
+  }
 
   std::ostringstream sei;
   bool has_sei_value = false;
@@ -243,6 +259,12 @@ std::string BuildHdrInfoPayload(const SbMediaColorMetadata& metadata) {
   if (metadata.max_fall > 0)
     AppendJsonInteger(&sei, &has_sei_value, "maxPicAverageLightLevel",
                       static_cast<int>(metadata.max_fall));
+  if (*used_fallback) {
+    // CTA-861.3 uses zero to denote unknown content light levels. Do not
+    // invent mastering primaries/luminance, and never send an empty sei.
+    AppendJsonInteger(&sei, &has_sei_value, "maxContentLightLevel", 0);
+    AppendJsonInteger(&sei, &has_sei_value, "maxPicAverageLightLevel", 0);
+  }
 
   std::ostringstream payload;
   payload << "{\"hdrType\":\"" << hdr_type << "\",\"sei\":{" << sei.str()
@@ -560,7 +582,20 @@ class Owner : public player::JobQueue::JobOwner {
           FailLocked("shared A/V resolution change requires a video keyframe");
           return;
         }
-        if (hdr) hdr_payload_ = BuildHdrInfoPayload(info.color_metadata);
+        if (hdr) {
+          bool used_fallback = false;
+          auto payload = BuildHdrInfoPayload(info.color_metadata, video_codec_,
+                                             &used_fallback);
+          if (used_fallback && payload != hdr_payload_) {
+            TraceEssential("VP9 HDR fallback: bits=%u transfer=%d primaries=%d matrix=%d range=%d; static light levels unknown",
+                           info.color_metadata.bits_per_channel,
+                           static_cast<int>(info.color_metadata.transfer),
+                           static_cast<int>(info.color_metadata.primaries),
+                           static_cast<int>(info.color_metadata.matrix),
+                           static_cast<int>(info.color_metadata.range));
+          }
+          hdr_payload_ = std::move(payload);
+        }
         if (!first_video_ && packets.empty() && !info.is_key_frame) {
           FailLocked("shared A/V restart needs a video keyframe"); return;
         }

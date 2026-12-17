@@ -337,3 +337,16 @@ feed decoder initialization, wait for native Load completion, then apply the
 requested rate in place before first Play. This avoids playing at 1x and then
 changing an already-running pipeline. The startup case uses the same in-place
 path as later changes; there is no timeout that forces the initial rate.
+
+## VP9 HDR without static metadata (#227)
+
+When a shared VP9 stream explicitly signals PQ or HLG and 10/12-bit color but
+has no usable mastering or content-light metadata, the experimental fallback
+sends the original color/transfer/range information to Starfish, using zero
+(unknown) MaxCLL/MaxFALL to keep the SEI object nonempty. It never synthesizes
+mastering chromaticities or luminance and does not infer HDR from VP9 profile 2
+alone. Streams with actual static metadata, SDR and AV1 retain the existing
+behavior. The runtime-resolved setHdrInfo compatibility path is unchanged.
+Set `YTAF_VP9_HDR_FALLBACK=0` before starting Cobalt to disable this fallback
+for diagnostics. Host tests check the payload; vendor firmware acceptance and
+HDR mode switching require device verification.
