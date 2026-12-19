@@ -1,0 +1,41 @@
+/* OLED-safe on-screen clock overlay: lightweight, no backdrop filters. */
+.ytaf-on-screen-clock {
+  position: fixed;
+  z-index: 11000;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+  font-family: Arial, sans-serif;
+  font-size: 2.6vh;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: 0.02em;
+  font-variant-numeric: tabular-nums;
+  color: rgba(235, 238, 240, 0.88);
+  background: rgba(0, 0, 0, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 8px;
+  padding: 6px 12px;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.75);
+  white-space: nowrap;
+}
+
+.ytaf-on-screen-clock--top-right {
+  top: 24px;
+  right: 34px;
+}
+
+.ytaf-on-screen-clock--top-left {
+  top: 24px;
+  left: 34px;
+}
+
+.ytaf-on-screen-clock--bottom-left {
+  bottom: 24px;
+  left: 34px;
+}
+
+.ytaf-on-screen-clock--bottom-right {
+  bottom: 24px;
+  right: 34px;
+}

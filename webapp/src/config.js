@@ -27,7 +27,10 @@ const defaultConfig = {
   enableDeArrow: false,
   enableDeArrowTitles: true,
   enableDeArrowThumbnails: true,
-  hideYouTubeLogo: false
+  hideYouTubeLogo: false,
+  onScreenClockMode: 'off',
+  onScreenClockPosition: 'top-right',
+  onScreenClockFormat: '24h'
 };
 
 let localConfig = window.__ytafConfigState;
