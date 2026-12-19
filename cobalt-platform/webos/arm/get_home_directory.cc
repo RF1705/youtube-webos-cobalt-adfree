@@ -51,7 +51,7 @@ std::string GetConfiguredHome() {
   return std::string();
 }
 
-std::string GetPackagedStorageDirectory() {
+std::string GetAppDirectory() {
   char exe_path[PATH_MAX];
   ssize_t length = readlink("/proc/self/exe", exe_path, sizeof(exe_path) - 1);
   if (length <= 0) {
@@ -63,17 +63,32 @@ std::string GetPackagedStorageDirectory() {
   if (slash == std::string::npos || slash == 0) {
     return std::string();
   }
-  return app_dir.substr(0, slash) + "/storage";
+  return app_dir.substr(0, slash);
+}
+
+bool IsSameDirectory(const std::string& a, const std::string& b) {
+  char real_a[PATH_MAX];
+  char real_b[PATH_MAX];
+  if (a.empty() || b.empty() || !realpath(a.c_str(), real_a) ||
+      !realpath(b.c_str(), real_b)) {
+    return false;
+  }
+  return std::string(real_a) == real_b;
 }
 
 std::string ResolveHomeDirectory() {
   std::string home = GetConfiguredHome();
-  if (IsWritableDirectory(home)) {
+  std::string app_dir = GetAppDirectory();
+  std::string storage = app_dir.empty() ? std::string() : app_dir + "/storage";
+  // Right after a cold boot in Developer Mode the jailer starts the app before
+  // the devmode service has written its jail config. HOME is then the app
+  // directory itself, which is writable at that point; using it would start a
+  // fresh, empty savegame next to the binary instead of the one in storage/.
+  if (IsWritableDirectory(home) && !IsSameDirectory(home, app_dir)) {
     return home;
   }
-  std::string storage = GetPackagedStorageDirectory();
   if (IsWritableDirectory(storage)) {
-    SB_LOG(INFO) << "HOME '" << home << "' is not writable; keeping Cobalt "
+    SB_LOG(INFO) << "HOME '" << home << "' is not usable; keeping Cobalt "
                  << "storage in " << storage;
     return storage;
   }
