@@ -21,6 +21,7 @@ import { installAutoSubtitles } from './auto-subtitles.mjs';
 import { createAutoSubtitleAccess } from './subtitle-shortcut.js';
 import { userScriptStartOledBlackTheme } from './oled-black-theme.js';
 import { userScriptStartEndscreenCards } from './endscreen-cards.js';
+import { userScriptStartOnScreenClock } from './on-screen-clock.js';
 
 console.info('[ytaf] adblock-main.js LOADED, all imports successful');
 
@@ -117,6 +118,7 @@ export async function startUserScript() {
     userScriptStartSponsoredQrCodeUI();
     userScriptStartOledBlackTheme();
     userScriptStartEndscreenCards();
+    userScriptStartOnScreenClock();
     if (
       installQualityPreference(window, () =>
         configRead('qualityPreference')

@@ -6,6 +6,11 @@ import { createSettingsHeader } from '../src/ui-header.mjs';
 import { readTvInformation } from '../src/tv-information.mjs';
 import { applyNonDolbyGain, normalizeNonDolbyGain, NON_DOLBY_GAIN_KEY, stepNonDolbyGain } from '../src/non-dolby-gain.mjs';
 import { normalizeBlueBindings, changeBlueBinding, applyBlueBindings } from '../src/blue-bindings.mjs';
+import {
+  normalizeOnScreenClockMode,
+  normalizeOnScreenClockPosition,
+  normalizeOnScreenClockFormat
+} from '../src/on-screen-clock-controller.mjs';
 
 const LOCALES = ['de', 'en', 'es', 'fr', 'it', 'nl', 'pl', 'pt', 'ru'];
 const QUALITY_KEYS = ['qualityPreference', 'qualityAuto', 'qualityMax'];
@@ -161,6 +166,9 @@ function renderUiForLocale(navigatorLanguages, initialQualityPreference = 'auto'
     enableReturnYouTubeDislike: true,
     enableShorts: true,
     oledBlackTheme: false,
+    onScreenClockMode: 'off',
+    onScreenClockPosition: 'top-right',
+    onScreenClockFormat: '24h',
     enableSponsorBlock: true,
     enableSponsorBlockSponsor: true,
     enableSponsorBlockIntro: true,
@@ -233,6 +241,9 @@ function renderUiForLocale(navigatorLanguages, initialQualityPreference = 'auto'
     readTvInformation,
     applyNonDolbyGain, normalizeNonDolbyGain, NON_DOLBY_GAIN_KEY, stepNonDolbyGain,
     normalizeBlueBindings, changeBlueBinding, applyBlueBindings,
+    normalizeOnScreenClockMode,
+    normalizeOnScreenClockPosition,
+    normalizeOnScreenClockFormat,
     createSettingsHeader,
     console: { info() {}, warn() {}, error() {} },
     setTimeout(callback, delay) {
@@ -652,4 +663,70 @@ test('information page shows native TV diagnostics with the Cobalt 25 generic cl
     assert.ok(values.includes(value), value);
   }
   for (const placeholder of ['ModelName', 'FirmwareVersion', 'ChipsetModelNumber']) assert.ok(!values.includes(placeholder));
+});
+
+test('Appearance skips collapsed on-screen clock sub-options when off and persists choices', () => {
+  const ui = renderUiForLocale(['en']);
+  const down = () => ui.key('ArrowDown', 40);
+  const enter = () => ui.key('Enter', 13);
+  const appearance = ui.getElement('__ytaf_page_appearance');
+  const modeControl = ui.getElement('__on_screen_clock_mode');
+  const positionControl = ui.getElement('__on_screen_clock_position');
+  const formatControl = ui.getElement('__on_screen_clock_format');
+
+  assert.ok(appearance.contains(modeControl));
+  assert.ok(appearance.contains(positionControl));
+  assert.ok(appearance.contains(formatControl));
+  assert.equal(positionControl.parentElement.parentElement.style.display, 'none');
+  assert.equal(positionControl.parentElement.parentElement.getAttribute('aria-hidden'), 'true');
+  assert.equal(positionControl.tabIndex, -1);
+  assert.equal(formatControl.tabIndex, -1);
+
+  ui.key('Green', 404);
+  ui.click('__ytaf_category_appearance');
+  ui.key('ArrowRight', 39);
+  for (let i = 0; i < 4; i += 1) down();
+  assert.equal(ui.active(), modeControl);
+  assert.equal(modeControl.textContent, 'Off');
+
+  // Cannot move past mode when sub-options are collapsed.
+  down();
+  assert.equal(ui.active(), modeControl);
+
+  // Cycle off -> always: sub-options expand and become focusable.
+  enter();
+  assert.equal(ui.getConfig('onScreenClockMode'), 'always');
+  assert.equal(modeControl.textContent, 'Always');
+  assert.equal(positionControl.parentElement.parentElement.style.display, 'block');
+  assert.equal(positionControl.parentElement.parentElement.getAttribute('aria-hidden'), 'false');
+  assert.ok(positionControl.tabIndex > 0);
+  assert.ok(formatControl.tabIndex > 0);
+
+  down();
+  assert.equal(ui.active(), positionControl);
+  enter();
+  assert.equal(ui.getConfig('onScreenClockPosition'), 'top-left');
+  assert.equal(positionControl.textContent, 'Top left');
+
+  down();
+  assert.equal(ui.active(), formatControl);
+  enter();
+  assert.equal(ui.getConfig('onScreenClockFormat'), '12h');
+  assert.equal(formatControl.textContent, '12-hour');
+
+  // Cycle mode always -> menus -> watch -> off and verify collapse + preserved sub-options.
+  ui.key('ArrowUp', 38);
+  ui.key('ArrowUp', 38);
+  assert.equal(ui.active(), modeControl);
+  enter();
+  assert.equal(ui.getConfig('onScreenClockMode'), 'menus');
+  enter();
+  assert.equal(ui.getConfig('onScreenClockMode'), 'watch');
+  enter();
+  assert.equal(ui.getConfig('onScreenClockMode'), 'off');
+  assert.equal(positionControl.parentElement.parentElement.style.display, 'none');
+  assert.equal(positionControl.tabIndex, -1);
+  assert.equal(formatControl.tabIndex, -1);
+  assert.equal(ui.getConfig('onScreenClockPosition'), 'top-left');
+  assert.equal(ui.getConfig('onScreenClockFormat'), '12h');
 });
