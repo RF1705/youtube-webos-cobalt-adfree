@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <limits>
@@ -24,6 +25,7 @@
 #include "starboard/key.h"
 #include "starboard/shared/starboard/audio_sink/audio_sink_internal.h"
 #include "starboard/webos/arm/background_audio_gesture.h"
+#include "starboard/webos/arm/background_audio_screen_off.h"
 #include "starboard/webos/arm/background_audio_visualizer.h"
 #include "starboard/webos/arm/sdl_key_input.h"
 #include "starboard/webos/arm/sdl_wheel_input.h"
@@ -50,15 +52,51 @@ enum class PanelState { kUnknown, kActive, kOff };
 std::atomic<PanelState> background_panel{PanelState::kUnknown};
 LSMessageToken background_subscription = LSMESSAGE_TOKEN_INVALID;
 BackgroundAudioGesture background_gesture;
+BackgroundAudioPointerGuard background_pointer;
+BackgroundScreenOffFallback background_screen_off;
+uint32_t background_screen_off_seq = 0;
+std::atomic<uint32_t> background_screen_off_active_id{0};
+std::atomic<uint32_t> background_screen_off_failed_id{0};
 bool background_requested_off = false;
 // Consume a whole gesture, including autorepeat and keyup after exiting.
 std::set<std::pair<int, int>> visualizer_keys;
 std::set<Uint8> visualizer_mouse_buttons;
 
-bool ScreenPowerReply(LSHandle*, LSMessage* message, void*) {
+void WakeSdlForBackgroundState() {
+  if (auto* app = ApplicationSdl::Get()) app->WakeBackgroundAudio();
+}
+
+uint32_t NextScreenOffRequestId() {
+  ++background_screen_off_seq;
+  if (!background_screen_off_seq) ++background_screen_off_seq;
+  return background_screen_off_seq;
+}
+
+bool ParseScreenPowerReplySuccess(const char* payload) {
+  json_object* object = payload ? json_tokener_parse(payload) : nullptr;
+  bool ok = false;
+  json_object* result = nullptr;
+  if (object && json_object_object_get_ex(object, "returnValue", &result) &&
+      json_object_is_type(result, json_type_boolean)) {
+    ok = json_object_get_boolean(result) != 0;
+  }
+  if (object) json_object_put(object);
+  return ok;
+}
+
+bool ScreenPowerReply(LSHandle*, LSMessage* message, void* user_data) {
   const char* payload = LSMessageGetPayload(message);
   SB_LOG(INFO) << "[background-audio] tvpower reply: "
                << (payload ? payload : "(empty)");
+  if (user_data) {
+    const uint32_t request_id =
+        static_cast<uint32_t>(reinterpret_cast<uintptr_t>(user_data));
+    if (!ParseScreenPowerReplySuccess(payload) &&
+        background_screen_off_active_id.load() == request_id) {
+      background_screen_off_failed_id.store(request_id);
+      WakeSdlForBackgroundState();
+    }
+  }
   // The subscription is authoritative. Never overwrite a newer wake event
   // with an older one-shot command response.
   return true;
@@ -84,6 +122,7 @@ bool PowerStateReply(LSHandle*, LSMessage* message, void*) {
   }
   if (object) json_object_put(object);
   background_panel.store(state);
+  if (state == PanelState::kOff) WakeSdlForBackgroundState();
   SB_LOG(INFO) << "[background-audio] tvpower state: "
                << (payload ? payload : "(empty)");
   return true;
@@ -104,17 +143,22 @@ void SubscribeScreenPower() {
   LSErrorFree(&error);
 }
 
-void RequestScreenPower(bool turn_off) {
+bool RequestScreenPower(bool turn_off, uint32_t request_id = 0) {
   LSHandle* bus = LgNativeAppBus();
   if (!bus) {
     SB_LOG(WARNING) << "[background-audio] no app Luna bus available";
-    return;
+    return false;
   }
   LSError error;
   LSErrorInit(&error);
   LSMessageToken token = LSMESSAGE_TOKEN_INVALID;
-  if (!LSCallOneReply(bus, turn_off ? kScreenOffUri : kScreenOnUri, "{}",
-                      ScreenPowerReply, nullptr, &token, &error)) {
+  void* context = turn_off
+      ? reinterpret_cast<void*>(static_cast<uintptr_t>(request_id))
+      : nullptr;
+  const bool dispatched =
+      LSCallOneReply(bus, turn_off ? kScreenOffUri : kScreenOnUri, "{}",
+                     ScreenPowerReply, context, &token, &error);
+  if (!dispatched) {
     SB_LOG(WARNING) << "[background-audio] tvpower call failed: "
                     << (error.message ? error.message : "unknown error");
   } else {
@@ -122,16 +166,25 @@ void RequestScreenPower(bool turn_off) {
                  << (turn_off ? "off" : "on");
   }
   LSErrorFree(&error);
+  return dispatched;
 }
 
 void CancelBackgroundGesture() {
   background_gesture.Cancel();
 }
 
+void StopBackgroundOverlays() {
+  background_screen_off.Reset();
+  background_screen_off_active_id.store(0);
+  StopBackgroundAudioVisualizer();
+  StopBackgroundAudioBlackScreen();
+  background_pointer.Reset();
+}
+
 void ShutdownBackgroundAudio() {
   visualizer_keys.clear();
   visualizer_mouse_buttons.clear();
-  StopBackgroundAudioVisualizer();
+  StopBackgroundOverlays();
   CancelBackgroundGesture();
   if (background_requested_off &&
       background_panel.load() == PanelState::kOff) RequestScreenPower(false);
@@ -154,6 +207,10 @@ void ExecuteBackgroundAction(BackgroundAudioGesture::Action action) {
   if (action == Action::kWake) {
     if (background_panel.load() == PanelState::kOff) RequestScreenPower(false);
     background_requested_off = false;
+    background_screen_off.Reset();
+    background_screen_off_active_id.store(0);
+    StopBackgroundAudioBlackScreen();
+    background_pointer.Reset();
     return;
   }
   BlueGesture gesture;
@@ -167,25 +224,73 @@ void ExecuteBackgroundAction(BackgroundAudioGesture::Action action) {
   if (background_panel.load() == PanelState::kOff) return;
   switch (GetYtafBlueAction(gesture)) {
     case BlueAction::kVisualizer:
-      ToggleBackgroundAudioVisualizer();
+      background_screen_off.Reset();
+      background_screen_off_active_id.store(0);
+      StopBackgroundAudioBlackScreen();
+      if (ToggleBackgroundAudioVisualizer()) {
+        background_pointer.Activate(SDL_GetTicks());
+      } else {
+        background_pointer.Reset();
+      }
       break;
-    case BlueAction::kScreenOff:
-      StopBackgroundAudioVisualizer();
+    case BlueAction::kScreenOff: {
+      StopBackgroundOverlays();
+      SubscribeScreenPower();
+      const uint32_t now = SDL_GetTicks();
+      const uint32_t request_id = NextScreenOffRequestId();
+      background_screen_off_active_id.store(request_id);
       background_requested_off = true;
-      RequestScreenPower(true);
+      const bool dispatched = RequestScreenPower(true, request_id);
+      if (background_screen_off.BeginRequest(now, request_id, dispatched) ==
+          BackgroundScreenOffFallback::Event::kEnterFallback) {
+        background_requested_off = false;
+        background_screen_off_active_id.store(0);
+        StartBackgroundAudioBlackScreen();
+        background_pointer.Activate(now);
+        SB_LOG(INFO) << "[background-audio] native Screen Off failed; "
+                        "using pure-black fallback";
+      }
       break;
+    }
     case BlueAction::kDisabled:
       break;
   }
 }
 
 void ProcessBackgroundDeadline() {
-  ExecuteBackgroundAction(background_gesture.Poll(SDL_GetTicks()));
+  const uint32_t now = SDL_GetTicks();
+  ExecuteBackgroundAction(background_gesture.Poll(now));
+  const auto event = background_screen_off.Poll(
+      now, background_panel.load() == PanelState::kOff,
+      background_screen_off_failed_id.load());
+  switch (event) {
+    case BackgroundScreenOffFallback::Event::kEnterFallback:
+      background_requested_off = false;
+      background_screen_off_active_id.store(0);
+      StartBackgroundAudioBlackScreen();
+      background_pointer.Activate(now);
+      SB_LOG(INFO) << "[background-audio] native Screen Off unavailable; "
+                      "using pure-black fallback";
+      break;
+    case BackgroundScreenOffFallback::Event::kExitFallback:
+      background_screen_off_active_id.store(0);
+      StopBackgroundAudioBlackScreen();
+      background_pointer.Reset();
+      SB_LOG(INFO) << "[background-audio] native panel turned off; "
+                      "exiting pure-black fallback";
+      break;
+    case BackgroundScreenOffFallback::Event::kNativeConfirmed:
+      background_screen_off_active_id.store(0);
+      break;
+    case BackgroundScreenOffFallback::Event::kNone:
+      break;
+  }
 }
 
 bool HandleBackgroundBlue(const SDL_KeyboardEvent& key) {
   if (SdlKeyToSbKey(key.keysym) != kSbKeyBlue) return false;
-  const bool off = background_panel.load() == PanelState::kOff;
+  const bool off = background_panel.load() == PanelState::kOff ||
+                   BackgroundAudioBlackScreenActive();
   if (key.type == SDL_KEYDOWN) {
     if (!key.repeat) {
       SubscribeScreenPower();
@@ -739,6 +844,10 @@ ApplicationSdl::Event* ApplicationSdl::WaitForSystemEventWithTimeout(
     timeout_ms = std::min(timeout_ms, static_cast<int>(
         background_gesture.Remaining(SDL_GetTicks())));
   }
+  if (background_screen_off.pending()) {
+    timeout_ms = std::min(timeout_ms, static_cast<int>(
+        background_screen_off.Remaining(SDL_GetTicks())));
+  }
   if (!SDL_WaitEventTimeout(&event, timeout_ms)) {
     ProcessBackgroundDeadline();
     return nullptr;
@@ -768,6 +877,7 @@ ApplicationSdl::Event* ApplicationSdl::TranslateEvent(const SDL_Event& event) {
     return nullptr;
   }
   if (event.type == wake_event_type_) {
+    ProcessBackgroundDeadline();
     return nullptr;
   }
   if (event.type == SDL_QUIT || event.type == SDL_APP_TERMINATING) {
@@ -775,7 +885,7 @@ ApplicationSdl::Event* ApplicationSdl::TranslateEvent(const SDL_Event& event) {
     return nullptr;
   }
   if (event.type == SDL_APP_WILLENTERBACKGROUND) {
-    StopBackgroundAudioVisualizer();
+    StopBackgroundOverlays();
     CancelBackgroundGesture();
     Blur(nullptr, nullptr);
     return nullptr;
@@ -812,16 +922,26 @@ ApplicationSdl::Event* ApplicationSdl::TranslateEvent(const SDL_Event& event) {
         if (event.key.repeat) return nullptr;
         visualizer_keys.erase(key);  // recover from a missing release
       }
-      if (BackgroundAudioActive() && scan != SDL_SCANCODE_VOLUMEUP &&
-          scan != SDL_SCANCODE_VOLUMEDOWN && scan != SDL_SCANCODE_MUTE &&
-          scan != SDL_SCANCODE_AUDIOMUTE && scan != SDL_SCANCODE_POWER) {
+      const bool passthrough_key =
+          scan == SDL_SCANCODE_VOLUMEUP || scan == SDL_SCANCODE_VOLUMEDOWN ||
+          scan == SDL_SCANCODE_MUTE || scan == SDL_SCANCODE_AUDIOMUTE ||
+          scan == SDL_SCANCODE_POWER;
+      if (!passthrough_key && background_screen_off.pending()) {
+        background_screen_off.Reset();
+        background_screen_off_active_id.store(0);
+      }
+      if (BackgroundAudioOverlayActive() && !passthrough_key) {
         visualizer_keys.insert(key);
         if (!event.key.repeat) {
-          const auto mapped = SdlKeyToSbKey(event.key.keysym);
-          if (mapped == kSbKeyLeft || mapped == kSbKeyRight)
-            CycleBackgroundAudioVisualizer(mapped == kSbKeyRight ? 1 : -1);
-          else
-            StopBackgroundAudioVisualizer();
+          if (BackgroundAudioBlackScreenActive()) {
+            StopBackgroundOverlays();
+          } else {
+            const auto mapped = SdlKeyToSbKey(event.key.keysym);
+            if (mapped == kSbKeyLeft || mapped == kSbKeyRight)
+              CycleBackgroundAudioVisualizer(mapped == kSbKeyRight ? 1 : -1);
+            else
+              StopBackgroundOverlays();
+          }
         }
         return nullptr;
       }
@@ -853,15 +973,28 @@ ApplicationSdl::Event* ApplicationSdl::TranslateEvent(const SDL_Event& event) {
       return nullptr;
     if (event.type == SDL_MOUSEBUTTONUP &&
         visualizer_mouse_buttons.erase(event.button.button)) return nullptr;
-    if (event.type == SDL_MOUSEBUTTONDOWN || event.type == SDL_MOUSEWHEEL ||
-        (event.type == SDL_MOUSEMOTION && (event.motion.xrel || event.motion.yrel))) {
+    if (event.type == SDL_MOUSEMOTION) {
+      if (BackgroundAudioOverlayActive()) {
+        if (background_pointer.ShouldExit(SDL_GetTicks(), event.motion.xrel,
+                                          event.motion.yrel)) {
+          StopBackgroundOverlays();
+        }
+        return nullptr;
+      }
+      if (event.motion.xrel || event.motion.yrel) CancelBackgroundGesture();
+    } else if (event.type == SDL_MOUSEBUTTONDOWN ||
+               event.type == SDL_MOUSEWHEEL) {
       CancelBackgroundGesture();
+      if (background_screen_off.pending()) {
+        background_screen_off.Reset();
+        background_screen_off_active_id.store(0);
+      }
       if (event.type == SDL_MOUSEBUTTONDOWN)
         visualizer_mouse_buttons.erase(event.button.button);
-      if (BackgroundAudioActive()) {
+      if (BackgroundAudioOverlayActive()) {
         if (event.type == SDL_MOUSEBUTTONDOWN)
           visualizer_mouse_buttons.insert(event.button.button);
-        StopBackgroundAudioVisualizer();
+        StopBackgroundOverlays();
         return nullptr;
       }
     }

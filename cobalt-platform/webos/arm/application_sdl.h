@@ -41,6 +41,7 @@ class ApplicationSdl : public starboard::QueueApplication {
   bool UsesAcbVideo() const { return acb_video_; }
   void SetStarfishMediaId(const char* media_id);
   void OnStarfishEvent(int type, const char* str_value);
+  void WakeBackgroundAudio() { WakeSystemEventWait(); }
 
  protected:
   void AcceptFrame(SbPlayer player,
