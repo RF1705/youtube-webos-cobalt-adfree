@@ -170,7 +170,7 @@ The native runtime and application package are built in two separate manual work
 3. Run [Package starterless Cobalt IPK](https://github.com/RF1705/youtube-webos-cobalt-adfree/actions/workflows/package-starterless-ipk.yml) on the intended packaging branch, preferably the same source revision, and enter the run ID as `cobalt_run_id`. Optionally specify the package version; otherwise the version from `starterless-cobalt/appinfo.json` is used.
 4. Download the generated IPK from the packaging workflow's artifacts.
 
-The packaging workflow verifies the runtime archive checksum before packaging. The original build artifact must still be available.
+The packaging workflow uses the standard-library Python packager (Python 3.10+), so the LG CLI is not required for building IPKs. The optional `ares-install` command still requires a separately installed LG CLI. The packaging workflow verifies the runtime archive checksum before packaging. The original build artifact must still be available.
 
 ## Development
 

@@ -36,15 +36,6 @@ for required in "$compiler" "$strip" "$readelf" "$sdl_archive" \
   fi
 done
 
-ares_package="$(command -v ares-package || true)"
-if [[ -z "$ares_package" && -x "$repo_root/node_modules/.bin/ares-package" ]]; then
-  ares_package="$repo_root/node_modules/.bin/ares-package"
-fi
-if [[ -z "$ares_package" ]]; then
-  echo "ares-package is required" >&2
-  exit 4
-fi
-
 build_root="$(mktemp -d "${TMPDIR:-/tmp}/cobalt-starterless-probe.XXXXXX")"
 trap 'rm -rf "$build_root"' EXIT
 package_dir="$build_root/package"
@@ -68,16 +59,11 @@ cp "$repo_root/assets/icon.png" "$package_dir/icon.png"
 cp "$repo_root/assets/largeIcon.png" "$package_dir/largeIcon.png"
 cp "$repo_root/assets/splashBackground.png" "$package_dir/splashBackground.png"
 
-if command -v python3 >/dev/null 2>&1 &&
-   [[ -f "$repo_root/scripts/normalize-package-mtime.py" ]]; then
-  python3 "$repo_root/scripts/normalize-package-mtime.py" \
-    --mtime "${IPK_MEMBER_MTIME:-$(date +%s)}" "$package_dir"
-fi
-
 echo "Native dependencies:"
 "$readelf" -d "$package_dir/cobalt-starterless-probe" | grep NEEDED || true
 
-"$ares_package" -v --outdir "$package_output" "$package_dir"
+python3 "$repo_root/scripts/create-ipk.py" --outdir "$package_output" \
+  --mtime "${IPK_MEMBER_MTIME:-$(date +%s)}" "$package_dir"
 generated_ipk="$package_output/${package_id}_${package_version}_arm.ipk"
 if [[ ! -f "$generated_ipk" ]]; then
   echo "Expected package was not generated: $generated_ipk" >&2

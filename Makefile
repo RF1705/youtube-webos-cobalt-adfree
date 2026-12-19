@@ -23,8 +23,6 @@ PACKAGE_SOURCE_FORMAT?=auto
 # webOS 5.5 rejects epoch-0 timestamps in IPK member archives. Use the build
 # time by default, while allowing release automation to pin a timestamp.
 IPK_MEMBER_MTIME?=$(shell date +%s)
-PACKAGE_MTIME_NORMALIZER?=scripts/normalize-package-mtime.py
-IPK_OWNERSHIP_NORMALIZER?=scripts/normalize-ipk-ownership.py
 IPK_CONTAINER_VERIFIER?=scripts/verify-ipk-container.py
 PACKAGE_SB_API_VERSION?=$(shell strings $(WORKDIR)/image/usr/palm/applications/$(PACKAGE_NAME_OFFICIAL)/cobalt 2>/dev/null | grep sb_api | jq -r '.sb_api_version' | grep -v null || strings $(WORKDIR)/package/usr/palm/applications/$(PACKAGE_NAME_OFFICIAL)/cobalt 2>/dev/null | grep sb_api | jq -r '.sb_api_version' | grep -v null)
 YTAF_DEBUG?=0
@@ -106,18 +104,11 @@ help:
 	@echo "  PACKAGE_NAME=$(PACKAGE_NAME_OFFICIAL)"
 	@echo ""
 
+# Installation is optional and still uses the separately installed LG CLI.
 .PHONY: ares-install
 ares-install:
-	aresCmd=$$(command -v ares-install); \
-	if [ -z "$$aresCmd" ]; then \
-		npmCmd=$$(command -v npm); \
-		if [ -z "$$npmCmd" ]; then \
-			echo "\"npm\" is required to install the webOS CLI"; \
-		fi; \
-		npm ci --no-fund --no-audit || exit 1; \
-		aresCmd=node_modules/.bin/ares-install; \
-	fi; \
-	$$aresCmd ./output/$(shell ls --sort=time output | head -n 1)
+	@command -v ares-install >/dev/null || (echo "Install the webOS CLI separately to use ares-install." >&2; exit 1)
+	ares-install ./output/$(shell ls --sort=time output | head -n 1)
 
 .PHONY: check-package
 check-package:
@@ -256,25 +247,13 @@ endif
 		cp -r $(WEBAPP_OUTPUT_DIR)/. $(WORKDIR)/ipk/content/app/cobalt/content/web/adblock/; \
 	fi
 
+# Keep the historical make target names as compatibility aliases.
 .PHONY: ares-package
 ares-package:
-	@aresCmd=$$(command -v ares-package); \
-	if [ -z "$$aresCmd" ]; then \
-		npmCmd=$$(command -v npm); \
-		if [ -z "$$npmCmd" ]; then \
-			echo "\"npm\" is required to install the webOS CLI"; \
-		fi; \
-		npm ci --no-fund --no-audit || exit 1; \
-		aresCmd=node_modules/.bin/ares-package; \
-	fi; \
-	python3 $(PACKAGE_MTIME_NORMALIZER) --mtime $(IPK_MEMBER_MTIME) $(WORKDIR)/ipk; \
-	$$aresCmd -v -c $(WORKDIR)/ipk; \
-	$$aresCmd -v --outdir $(WORKDIR)/ipk-output $(WORKDIR)/ipk; \
-	python3 $(IPK_OWNERSHIP_NORMALIZER) $(WORKDIR)/ipk-output/$(PACKAGE_IPK_BUILD)
+	python3 scripts/create-ipk.py --mtime $(IPK_MEMBER_MTIME) --outdir "$(WORKDIR)/ipk-output" "$(WORKDIR)/ipk"
 
 .PHONY: ares-package-docker
-ares-package-docker: docker-make.ares-package
-	@echo ""
+ares-package-docker: ares-package
 
 .PRECIOUS: $(PACKAGE_TARGET)
 $(PACKAGE_TARGET): FORCE $(WORKDIR)/image/usr/palm/applications/$(PACKAGE_NAME_OFFICIAL)/cobalt $(WORKDIR)/cobalt $(WORKDIR)/ipk/content/app/cobalt/content/web/adblock ares-package-docker

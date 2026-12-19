@@ -8,15 +8,6 @@ runtime_dir="${COBALT_RUNTIME_DIR:-$repo_root/starterless-cobalt/lib}"
 webapp_output="${WEBAPP_OUTPUT_DIR:-$repo_root/webapp/output}"
 package_id="$(jq -r '.id' "$repo_root/starterless-cobalt/appinfo.json")"
 package_version="$(jq -r '.version' "$repo_root/starterless-cobalt/appinfo.json")"
-ares_package="$(command -v ares-package || true)"
-
-if [[ -z "$ares_package" && -x "$repo_root/node_modules/.bin/ares-package" ]]; then
-  ares_package="$repo_root/node_modules/.bin/ares-package"
-fi
-if [[ -z "$ares_package" ]]; then
-  echo "ares-package was not found. Install @webos-tools/cli first." >&2
-  exit 2
-fi
 if [[ ! -x "$build_dir/cobalt" || ! -d "$build_dir/content" ]]; then
   echo "Missing completed starterless Cobalt build in: $build_dir" >&2
   exit 3
@@ -149,13 +140,8 @@ grep -Fq '__shorts' "$adblock_target/adblockMain.js"
 grep -Fq '__ytafPreloadExecuted' "$adblock_target/adblockPreload.js"
 
 mkdir -p "$output_dir"
-"$ares_package" --no-minify --outdir "$output_dir" "$package_root"
-
-package_path="$(find "$output_dir" -maxdepth 1 -type f -name "${package_id}_${package_version}_*.ipk" -print -quit)"
-if [[ -z "$package_path" ]]; then
-  echo "ares-package succeeded but its output IPK was not found." >&2
-  exit 9
-fi
-python3 "$repo_root/scripts/normalize-ipk-ownership.py" "$package_path"
+package_path="$output_dir/${package_id}_${package_version}_arm.ipk"
+python3 "$repo_root/scripts/create-ipk.py" --outdir "$output_dir" \
+  --mtime "${IPK_MEMBER_MTIME:-$(date +%s)}" "$package_root"
 python3 "$repo_root/scripts/verify-ipk-container.py" "$package_path"
 echo "Youtube Cobalt AdFree package: $package_path"

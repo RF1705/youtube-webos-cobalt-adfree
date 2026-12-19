@@ -100,9 +100,7 @@ jobs:
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: |
-            package-lock.json
-            webapp/package-lock.json
+          cache-dependency-path: webapp/package-lock.json
 
       - name: Resolve package version
         id: version
@@ -153,7 +151,7 @@ jobs:
           test -s LICENSES/BSD-3-Clause-Cobalt.txt
           test -s LICENSES/Zlib-SDL.txt
           test -s LICENSES/GCC-exception-3.1.txt
-          test -f scripts/normalize-ipk-ownership.py
+          test -f scripts/create-ipk.py
           test -f scripts/verify-ipk-container.py
           test -f starterless-cobalt/appinfo.json
           test -s cobalt-platform/webos/system_fonts/fonts.xml
@@ -162,7 +160,7 @@ jobs:
           test -f assets/largeIcon.png
           test -f assets/extraLargeIcon.png
           test "$(jq -r '.version' starterless-cobalt/appinfo.json)" = "${{ steps.version.outputs.version }}"
-          if [[ "$GITHUB_REF_NAME" == "main" || "$GITHUB_REF_NAME" == "experimental/cobalt25" ]]; then
+          if [[ "$GITHUB_REF_NAME" == "main" || "$GITHUB_REF_NAME" == "experimental/cobalt25" || "$GITHUB_REF_NAME" == "experimental/python-ipk-packager" ]]; then
             if [[ "$RUNTIME_COBALT_REF" != "25.lts.60" || "$RUNTIME_SB_API" != "14" ]]; then
               echo "Cobalt 25 packaging requires 25.lts.60 / Starboard 14; got $RUNTIME_COBALT_REF / $RUNTIME_SB_API." >&2
               exit 5
@@ -215,12 +213,8 @@ jobs:
           grep -aFq '/web/adblock/adblockPreload.js' "$runtime_dir/cobalt"
           echo "runtime_dir=$runtime_dir" >> "$GITHUB_OUTPUT"
 
-      - name: Install webOS packaging tools
-        shell: bash
-        run: |
-          set -euo pipefail
-          npm ci --no-audit --no-fund
-          ./node_modules/.bin/ares-package --version
+      - name: Test native Python IPK packager
+        run: python3 scripts/test-create-ipk.py
 
       - name: Download ARM runtime libraries
         env:

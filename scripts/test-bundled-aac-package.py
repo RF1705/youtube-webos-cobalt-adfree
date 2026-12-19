@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Exercise AAC dependency retention through compilation, archiving and packaging."""
 import json
+import io
+import importlib
 import os
 from pathlib import Path
 import subprocess
@@ -11,6 +13,7 @@ import textwrap
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
+verifier = importlib.import_module('verify-ipk-container')
 AAC_ASSETS = (
     'lib/libfdk-aac.so',
     'lib/fdk-aac-build.txt',
@@ -20,9 +23,9 @@ AAC_ASSETS = (
 
 class AacPackageTests(unittest.TestCase):
     def package(self, root, bundled=True, missing=None):
-        build, runtime, commands, assets = (root / name for name in (
-            'build', 'runtime', 'bin', 'assets'))
-        for path in (build / 'content', runtime, commands, assets):
+        build, runtime, assets = (root / name for name in (
+            'build', 'runtime', 'assets'))
+        for path in (build / 'content', runtime, assets):
             path.mkdir(parents=True)
         binary = build / 'cobalt'
         binary.write_text('/web/adblock/adblockPreload.js\0' + (
@@ -39,29 +42,23 @@ class AacPackageTests(unittest.TestCase):
                 ('adblockMain.js', '__shorts'), ('adblockMain.css', 'body {}'),
                 ('adblockPreload.js', '__ytafPreloadExecuted')):
             (assets / name).write_text(text)
-        # Inspect the real staging tree at the external ares-package boundary.
-        # No native executable or proprietary SDK is needed for these tests.
-        packager = commands / 'ares-package'
-        packager.write_text('#!' + sys.executable + '\n' + textwrap.dedent('''
-            import json, os, sys
-            from pathlib import Path
-            stage = Path(sys.argv[-1])
-            names = json.loads(os.environ['AAC_ASSETS'])
-            report = {name: (stage / name).read_text() if (stage / name).exists()
-                      else None for name in names}
-            Path(os.environ['STAGE_REPORT']).write_text(json.dumps(report))
-            sys.exit(91)
-        '''))
-        packager.chmod(0o755)
         report = root / 'stage.json'
         result = subprocess.run(
             ['bash', str(ROOT / 'scripts/package-starterless-cobalt.sh')],
-            env=dict(os.environ, PATH=str(commands) + os.pathsep + os.environ['PATH'],
-                     COBALT_BUILD_DIR=str(build), COBALT_RUNTIME_DIR=str(runtime),
+            env=dict(os.environ, COBALT_BUILD_DIR=str(build), COBALT_RUNTIME_DIR=str(runtime),
                      COBALT_PACKAGE_OUTPUT_DIR=str(root / 'output'),
-                     WEBAPP_OUTPUT_DIR=str(assets), STAGE_REPORT=str(report),
-                     AAC_ASSETS=json.dumps(AAC_ASSETS)),
+                     WEBAPP_OUTPUT_DIR=str(assets)),
             capture_output=True, text=True)
+        if result.returncode == 0:
+            package, = (root / 'output').glob('*.ipk')
+            members = verifier.read_members(package)
+            app_id = json.loads((ROOT / 'starterless-cobalt/appinfo.json').read_text())['id']
+            with tarfile.open(fileobj=io.BytesIO(members['data.tar.gz'][1])) as archive:
+                files = set(archive.getnames())
+                prefix = f'usr/palm/applications/{app_id}/'
+                report.write_text(json.dumps({
+                    name: archive.extractfile(prefix + name).read().decode()
+                    if prefix + name in files else None for name in AAC_ASSETS}))
         return result, report
 
     def test_new_runtime_rejects_each_missing_dependency_asset(self):
@@ -76,14 +73,14 @@ class AacPackageTests(unittest.TestCase):
     def test_new_runtime_stages_library_provenance_and_notice(self):
         with tempfile.TemporaryDirectory() as temporary:
             result, report = self.package(Path(temporary))
-            self.assertEqual(result.returncode, 91, result.stdout + result.stderr)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertEqual(json.loads(report.read_text()), {
                 name: 'fixture: ' + name for name in AAC_ASSETS})
 
     def test_historical_runtime_can_still_be_packaged(self):
         with tempfile.TemporaryDirectory() as temporary:
             result, report = self.package(Path(temporary), bundled=False)
-            self.assertEqual(result.returncode, 91, result.stdout + result.stderr)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertEqual(json.loads(report.read_text()), {
                 name: None for name in AAC_ASSETS})
 
