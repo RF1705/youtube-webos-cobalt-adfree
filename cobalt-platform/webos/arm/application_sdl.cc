@@ -57,10 +57,13 @@ BackgroundScreenOffFallback background_screen_off;
 uint32_t background_screen_off_seq = 0;
 std::atomic<uint32_t> background_screen_off_active_id{0};
 std::atomic<uint32_t> background_screen_off_failed_id{0};
-bool background_requested_off = false;
 // Consume a whole gesture, including autorepeat and keyup after exiting.
 std::set<std::pair<int, int>> visualizer_keys;
 std::set<Uint8> visualizer_mouse_buttons;
+
+void SyncActiveScreenOffId() {
+  background_screen_off_active_id.store(background_screen_off.request_id());
+}
 
 void WakeSdlForBackgroundState() {
   if (auto* app = ApplicationSdl::Get()) app->WakeBackgroundAudio();
@@ -121,8 +124,8 @@ bool PowerStateReply(LSHandle*, LSMessage* message, void*) {
     }
   }
   if (object) json_object_put(object);
-  background_panel.store(state);
-  if (state == PanelState::kOff) WakeSdlForBackgroundState();
+  const PanelState previous = background_panel.exchange(state);
+  if (previous != state) WakeSdlForBackgroundState();
   SB_LOG(INFO) << "[background-audio] tvpower state: "
                << (payload ? payload : "(empty)");
   return true;
@@ -175,7 +178,7 @@ void CancelBackgroundGesture() {
 
 void StopBackgroundOverlays() {
   background_screen_off.Reset();
-  background_screen_off_active_id.store(0);
+  SyncActiveScreenOffId();
   StopBackgroundAudioVisualizer();
   StopBackgroundAudioBlackScreen();
   background_pointer.Reset();
@@ -184,11 +187,11 @@ void StopBackgroundOverlays() {
 void ShutdownBackgroundAudio() {
   visualizer_keys.clear();
   visualizer_mouse_buttons.clear();
+  const bool restore_panel = background_screen_off.ShouldRestorePanelOnShutdown(
+      background_panel.load() == PanelState::kOff);
   StopBackgroundOverlays();
   CancelBackgroundGesture();
-  if (background_requested_off &&
-      background_panel.load() == PanelState::kOff) RequestScreenPower(false);
-  background_requested_off = false;
+  if (restore_panel) RequestScreenPower(false);
   background_panel.store(PanelState::kUnknown);
   if (background_subscription != LSMESSAGE_TOKEN_INVALID) {
     LSHandle* bus = LgNativeAppBus();
@@ -206,11 +209,7 @@ void ExecuteBackgroundAction(BackgroundAudioGesture::Action action) {
   using Action = BackgroundAudioGesture::Action;
   if (action == Action::kWake) {
     if (background_panel.load() == PanelState::kOff) RequestScreenPower(false);
-    background_requested_off = false;
-    background_screen_off.Reset();
-    background_screen_off_active_id.store(0);
-    StopBackgroundAudioBlackScreen();
-    background_pointer.Reset();
+    StopBackgroundOverlays();
     return;
   }
   BlueGesture gesture;
@@ -225,7 +224,7 @@ void ExecuteBackgroundAction(BackgroundAudioGesture::Action action) {
   switch (GetYtafBlueAction(gesture)) {
     case BlueAction::kVisualizer:
       background_screen_off.Reset();
-      background_screen_off_active_id.store(0);
+      SyncActiveScreenOffId();
       StopBackgroundAudioBlackScreen();
       if (ToggleBackgroundAudioVisualizer()) {
         background_pointer.Activate(SDL_GetTicks());
@@ -239,12 +238,11 @@ void ExecuteBackgroundAction(BackgroundAudioGesture::Action action) {
       const uint32_t now = SDL_GetTicks();
       const uint32_t request_id = NextScreenOffRequestId();
       background_screen_off_active_id.store(request_id);
-      background_requested_off = true;
       const bool dispatched = RequestScreenPower(true, request_id);
-      if (background_screen_off.BeginRequest(now, request_id, dispatched) ==
-          BackgroundScreenOffFallback::Event::kEnterFallback) {
-        background_requested_off = false;
-        background_screen_off_active_id.store(0);
+      const auto event =
+          background_screen_off.BeginRequest(now, request_id, dispatched);
+      SyncActiveScreenOffId();
+      if (event == BackgroundScreenOffFallback::Event::kEnterFallback) {
         StartBackgroundAudioBlackScreen();
         background_pointer.Activate(now);
         SB_LOG(INFO) << "[background-audio] native Screen Off failed; "
@@ -258,30 +256,28 @@ void ExecuteBackgroundAction(BackgroundAudioGesture::Action action) {
 }
 
 void ProcessBackgroundDeadline() {
+  ExecuteBackgroundAction(background_gesture.Poll(SDL_GetTicks()));
+  // Refresh after ExecuteBackgroundAction(): it may have started a new
+  // Screen Off request with a newer SDL_GetTicks() timestamp.
   const uint32_t now = SDL_GetTicks();
-  ExecuteBackgroundAction(background_gesture.Poll(now));
   const auto event = background_screen_off.Poll(
       now, background_panel.load() == PanelState::kOff,
       background_screen_off_failed_id.load());
+  SyncActiveScreenOffId();
   switch (event) {
     case BackgroundScreenOffFallback::Event::kEnterFallback:
-      background_requested_off = false;
-      background_screen_off_active_id.store(0);
       StartBackgroundAudioBlackScreen();
       background_pointer.Activate(now);
       SB_LOG(INFO) << "[background-audio] native Screen Off unavailable; "
                       "using pure-black fallback";
       break;
     case BackgroundScreenOffFallback::Event::kExitFallback:
-      background_screen_off_active_id.store(0);
       StopBackgroundAudioBlackScreen();
       background_pointer.Reset();
       SB_LOG(INFO) << "[background-audio] native panel turned off; "
                       "exiting pure-black fallback";
       break;
     case BackgroundScreenOffFallback::Event::kNativeConfirmed:
-      background_screen_off_active_id.store(0);
-      break;
     case BackgroundScreenOffFallback::Event::kNone:
       break;
   }
@@ -928,7 +924,7 @@ ApplicationSdl::Event* ApplicationSdl::TranslateEvent(const SDL_Event& event) {
           scan == SDL_SCANCODE_POWER;
       if (!passthrough_key && background_screen_off.pending()) {
         background_screen_off.Reset();
-        background_screen_off_active_id.store(0);
+        SyncActiveScreenOffId();
       }
       if (BackgroundAudioOverlayActive() && !passthrough_key) {
         visualizer_keys.insert(key);
@@ -987,7 +983,7 @@ ApplicationSdl::Event* ApplicationSdl::TranslateEvent(const SDL_Event& event) {
       CancelBackgroundGesture();
       if (background_screen_off.pending()) {
         background_screen_off.Reset();
-        background_screen_off_active_id.store(0);
+        SyncActiveScreenOffId();
       }
       if (event.type == SDL_MOUSEBUTTONDOWN)
         visualizer_mouse_buttons.erase(event.button.button);

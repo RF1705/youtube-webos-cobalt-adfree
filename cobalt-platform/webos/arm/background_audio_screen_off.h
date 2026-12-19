@@ -82,22 +82,30 @@ class BackgroundScreenOffFallback {
  public:
   static constexpr uint32_t kTimeoutMs = 1500;
 
-  enum class State { kIdle, kPendingNative, kBlackFallback };
+  enum class State { kIdle, kPendingNative, kBlackFallback, kNativeOff };
   enum class Event { kNone, kEnterFallback, kExitFallback, kNativeConfirmed };
 
   State state() const { return state_; }
   bool pending() const { return state_ == State::kPendingNative; }
   bool black_fallback() const { return state_ == State::kBlackFallback; }
   uint32_t request_id() const { return request_id_; }
+  bool owns_native_off() const {
+    return state_ == State::kNativeOff || state_ == State::kPendingNative ||
+           (state_ == State::kBlackFallback && native_request_outstanding_);
+  }
+  bool ShouldRestorePanelOnShutdown(bool panel_off) const {
+    return panel_off && owns_native_off();
+  }
 
   void Reset() {
     state_ = State::kIdle;
     request_id_ = 0;
+    native_request_outstanding_ = false;
   }
 
   uint32_t Remaining(uint32_t now_ms) const {
     if (state_ != State::kPendingNative) return 0;
-    const uint32_t elapsed = now_ms - requested_at_;
+    const uint32_t elapsed = ElapsedSince(now_ms, requested_at_);
     return elapsed >= kTimeoutMs ? 0 : kTimeoutMs - elapsed;
   }
 
@@ -105,40 +113,73 @@ class BackgroundScreenOffFallback {
     if (!dispatched) {
       state_ = State::kBlackFallback;
       request_id_ = 0;
+      native_request_outstanding_ = false;
       return Event::kEnterFallback;
     }
     state_ = State::kPendingNative;
     request_id_ = request_id;
     requested_at_ = now_ms;
+    native_request_outstanding_ = true;
     return Event::kNone;
   }
 
   Event Poll(uint32_t now_ms, bool panel_off, uint32_t failed_request_id) {
-    if (state_ == State::kPendingNative) {
-      if (panel_off) {
-        state_ = State::kIdle;
-        request_id_ = 0;
-        return Event::kNativeConfirmed;
-      }
-      if ((request_id_ != 0 && failed_request_id == request_id_) ||
-          now_ms - requested_at_ >= kTimeoutMs) {
-        state_ = State::kBlackFallback;
-        request_id_ = 0;
-        return Event::kEnterFallback;
-      }
-      return Event::kNone;
-    }
-    if (state_ == State::kBlackFallback && panel_off) {
-      state_ = State::kIdle;
-      return Event::kExitFallback;
+    const bool request_failed =
+        request_id_ != 0 && failed_request_id == request_id_;
+    switch (state_) {
+      case State::kPendingNative:
+        if (panel_off) {
+          state_ = State::kNativeOff;
+          request_id_ = 0;
+          native_request_outstanding_ = false;
+          return Event::kNativeConfirmed;
+        }
+        if (request_failed) {
+          state_ = State::kBlackFallback;
+          request_id_ = 0;
+          native_request_outstanding_ = false;
+          return Event::kEnterFallback;
+        }
+        if (ElapsedSince(now_ms, requested_at_) >= kTimeoutMs) {
+          // Keep request_id_ and native_request_outstanding_ so a belated
+          // panel-off reconciles ownership and a late rejection clears it.
+          state_ = State::kBlackFallback;
+          return Event::kEnterFallback;
+        }
+        return Event::kNone;
+      case State::kBlackFallback:
+        if (request_failed) {
+          request_id_ = 0;
+          native_request_outstanding_ = false;
+        }
+        if (panel_off) {
+          state_ = native_request_outstanding_ ? State::kNativeOff : State::kIdle;
+          request_id_ = 0;
+          native_request_outstanding_ = false;
+          return Event::kExitFallback;
+        }
+        return Event::kNone;
+      case State::kNativeOff:
+        if (!panel_off) state_ = State::kIdle;
+        return Event::kNone;
+      case State::kIdle:
+        return Event::kNone;
     }
     return Event::kNone;
   }
 
  private:
+  static uint32_t ElapsedSince(uint32_t now_ms, uint32_t start_ms) {
+    const uint32_t diff = now_ms - start_ms;
+    // Treat differences >= 2^31 ms as `now_ms` preceding `start_ms` rather
+    // than an immediate timeout due to unsigned underflow.
+    return diff < 0x80000000u ? diff : 0u;
+  }
+
   State state_ = State::kIdle;
   uint32_t request_id_ = 0;
   uint32_t requested_at_ = 0;
+  bool native_request_outstanding_ = false;
 };
 
 }  // namespace webos

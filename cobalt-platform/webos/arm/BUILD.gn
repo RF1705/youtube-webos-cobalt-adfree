@@ -40,6 +40,7 @@ static_library("starboard_platform") {
     "system_get_property.cc",
     "system_platform_error.h",
     "system_raise_platform_error.cc",
+    "webos_storage_path.h",
     "webos_system_properties.cc",
     "webos_system_properties.h",
     "window_create.cc",

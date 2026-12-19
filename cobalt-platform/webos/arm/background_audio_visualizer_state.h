@@ -2,11 +2,10 @@
 #define STARBOARD_WEBOS_ARM_BACKGROUND_AUDIO_VISUALIZER_STATE_H_
 
 #include "background_audio_visualizer_mesh.h"
+#include "webos_storage_path.h"
 
 #include <errno.h>
 #include <fcntl.h>
-#include <limits.h>
-#include <pwd.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -17,7 +16,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <string>
-#include <vector>
 
 namespace starboard {
 namespace shared {
@@ -182,49 +180,24 @@ class BackgroundAudioLevelSmoother {
   uint32_t fade_start_ms_ = 0;
 };
 
-// Native persistence for the selected visualizer style. Mirrors
-// get_home_directory.cc: uses HOME when writable (rooted TVs) and falls back
-// to packaged <app_dir>/storage (webOS Developer Mode).
+// Native persistence for the selected visualizer style. Shares
+// webos_storage_path.h with get_home_directory.cc so Cobalt and visualizer
+// preferences always resolve the exact same directory.
 class BackgroundAudioVisualizerPrefs {
  public:
   static bool IsWritableDir(const std::string& dir) {
-    return !dir.empty() && access(dir.c_str(), W_OK | X_OK) == 0;
+    return IsWritableStorageDirectory(dir);
   }
 
   static std::string SelectStorageDirectory(const std::string& home,
                                             const std::string& exe_path) {
-    if (IsWritableDir(home)) return home;
-    const std::size_t slash = exe_path.rfind('/');
-    if (slash == std::string::npos || slash == 0) return std::string();
-    const std::string storage = exe_path.substr(0, slash) + "/storage";
-    if (IsWritableDir(storage)) return storage;
-    return std::string();
+    return SelectWebosStorageDirectory(home, exe_path);
   }
 
   static std::string ResolveStoragePath(
       const char* filename = ".ytaf-visualizer-mode") {
     if (!filename || !*filename) return std::string();
-    std::string home;
-    const char* env_home = std::getenv("HOME");
-    if (env_home && *env_home) {
-      home = env_home;
-    } else {
-      struct passwd pwd;
-      std::vector<char> buf(4096);
-      struct passwd* result = nullptr;
-      if (getpwuid_r(getuid(), &pwd, buf.data(), buf.size(), &result) == 0 &&
-          result && pwd.pw_dir) {
-        home = pwd.pw_dir;
-      }
-    }
-    std::string exe_path;
-    char exe_buf[PATH_MAX];
-    const ssize_t len = readlink("/proc/self/exe", exe_buf, sizeof(exe_buf) - 1);
-    if (len > 0) {
-      exe_buf[len] = '\0';
-      exe_path.assign(exe_buf, static_cast<std::size_t>(len));
-    }
-    const std::string dir = SelectStorageDirectory(home, exe_path);
+    const std::string dir = ResolveWebosStorageDirectory();
     if (dir.empty()) return std::string();
     return dir + "/" + filename;
   }

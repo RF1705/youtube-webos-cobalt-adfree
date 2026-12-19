@@ -141,6 +141,21 @@ void TestPrefs() {
   // Skip permission-denial assertions only if running as root (uid 0).
   assert(BackgroundAudioVisualizerPrefs::SelectStorageDirectory(home_rw, exe) ==
          home_rw);
+  // Cold-boot Developer Mode guard (#243): writable HOME equal to the app
+  // directory (directly or via symlink) must still use <app_dir>/storage.
+  bool fell_back = false;
+  std::string candidate;
+  assert(starboard::shared::webos::SelectWebosStorageDirectory(
+             app_dir, exe, &fell_back, &candidate) == app_storage);
+  assert(fell_back && candidate == app_storage);
+  const std::string app_link = root + "/app-link";
+  assert(symlink(app_dir.c_str(), app_link.c_str()) == 0);
+  fell_back = false;
+  assert(starboard::shared::webos::SelectWebosStorageDirectory(
+             app_link, exe, &fell_back) == app_storage);
+  assert(fell_back);
+  assert(BackgroundAudioVisualizerPrefs::SelectStorageDirectory(app_dir, exe) ==
+         app_storage);
   if (geteuid() != 0) {
     assert(BackgroundAudioVisualizerPrefs::SelectStorageDirectory(home_ro, exe) ==
            app_storage);
@@ -176,6 +191,7 @@ void TestPrefs() {
 
   unlink(path.c_str());
   unlink((path + ".tmp").c_str());
+  unlink(app_link.c_str());
   assert(chmod(home_ro.c_str(), 0755) == 0);
   assert(rmdir(app_storage.c_str()) == 0);
   assert(rmdir(app_dir.c_str()) == 0);
