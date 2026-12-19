@@ -18,6 +18,11 @@ import {
 import { createSettingsHeader } from './ui-header.mjs';
 import { readTvInformation } from './tv-information.mjs';
 import { applyNonDolbyGain, normalizeNonDolbyGain, NON_DOLBY_GAIN_KEY, stepNonDolbyGain } from './non-dolby-gain.mjs';
+import {
+  normalizeOnScreenClockMode,
+  normalizeOnScreenClockPosition,
+  normalizeOnScreenClockFormat
+} from './on-screen-clock-controller.mjs';
 
 let lastTabIndex = 0;
 
@@ -612,6 +617,68 @@ export function userScriptStartUI() {
       callbackConfig('hideEndscreenCards')
     )
   );
+  const onScreenClockOptions = document.createElement('div');
+  onScreenClockOptions.style.paddingLeft = '2em';
+  function showOnScreenClockOptions(mode) {
+    const enabled = normalizeOnScreenClockMode(mode) !== 'off';
+    onScreenClockOptions.style.display = enabled ? 'block' : 'none';
+    onScreenClockOptions.setAttribute('aria-hidden', enabled ? 'false' : 'true');
+    Array.from(onScreenClockOptions.querySelectorAll('[tabindex]')).forEach(
+      (item) => {
+        if (!item.dataset.originalIndex)
+          item.dataset.originalIndex = String(item.tabIndex);
+        item.setAttribute(
+          'tabindex',
+          enabled ? item.dataset.originalIndex : '-1'
+        );
+      }
+    );
+  }
+  pages.appearance.appendChild(
+    choiceTools.add(
+      '__on_screen_clock_mode',
+      text('onScreenClock'),
+      normalizeOnScreenClockMode(configRead('onScreenClockMode')),
+      [
+        { value: 'off', label: text('onScreenClockOff') },
+        { value: 'always', label: text('onScreenClockAlways') },
+        { value: 'menus', label: text('onScreenClockMenus') },
+        { value: 'watch', label: text('onScreenClockWatch') }
+      ],
+      (value) => {
+        configWrite('onScreenClockMode', value);
+        showOnScreenClockOptions(value);
+      }
+    )
+  );
+  onScreenClockOptions.appendChild(
+    choiceTools.add(
+      '__on_screen_clock_position',
+      text('onScreenClockPosition'),
+      normalizeOnScreenClockPosition(configRead('onScreenClockPosition')),
+      [
+        { value: 'top-right', label: text('onScreenClockTopRight') },
+        { value: 'top-left', label: text('onScreenClockTopLeft') },
+        { value: 'bottom-left', label: text('onScreenClockBottomLeft') },
+        { value: 'bottom-right', label: text('onScreenClockBottomRight') }
+      ],
+      callbackConfig('onScreenClockPosition')
+    )
+  );
+  onScreenClockOptions.appendChild(
+    choiceTools.add(
+      '__on_screen_clock_format',
+      text('onScreenClockFormat'),
+      normalizeOnScreenClockFormat(configRead('onScreenClockFormat')),
+      [
+        { value: '24h', label: text('onScreenClockFormat24h') },
+        { value: '12h', label: text('onScreenClockFormat12h') }
+      ],
+      callbackConfig('onScreenClockFormat')
+    )
+  );
+  pages.appearance.appendChild(onScreenClockOptions);
+  showOnScreenClockOptions(configRead('onScreenClockMode'));
   pages.sponsorblock.appendChild(
     checkboxTools.add(
       '__sponsorblock',
