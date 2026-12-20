@@ -49,6 +49,7 @@ export default {
     startupPageSubscriptions: 'Подписки',
     startupPageShorts: 'Shorts',
     startupPageLibrary: 'Библиотека',
+    muteStartupSound: 'Отключить звук запуска',
     autoLogin: 'Пропускать экран выбора профиля',
     sponsorblock: 'Включить SponsorBlock',
     ryd: 'Показывать счётчик дизлайков',

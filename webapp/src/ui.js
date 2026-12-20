@@ -448,6 +448,14 @@ export function userScriptStartUI() {
       callbackConfig('startupPage')
     )
   );
+  pages.general.appendChild(
+    checkboxTools.add(
+      '__mute_startup_sound',
+      text('muteStartupSound'),
+      configRead('muteStartupSound'),
+      callbackConfig('muteStartupSound')
+    )
+  );
   pages.playback.appendChild(
     choiceTools.add(
       '__quality_preference',

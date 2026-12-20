@@ -48,6 +48,7 @@ export default {
     startupPageSubscriptions: 'Subscriptions',
     startupPageShorts: 'Shorts',
     startupPageLibrary: 'Library',
+    muteStartupSound: 'Mute startup sound',
     autoLogin: 'Automatically skip account selection',
     sponsorblock: 'Enable SponsorBlock',
     ryd: 'Show dislike counts',
