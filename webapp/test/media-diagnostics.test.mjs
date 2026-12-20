@@ -59,3 +59,12 @@ test('missing streaming data and nested player response are captured; logging fa
   assert.match(lines.join('\n'), /"status":"UNPLAYABLE".*"hasStreamingData":false/);
   assert.doesNotThrow(() => installMediaDiagnostics({}, () => { throw Error('logger failure'); }).captureResponse({ playabilityStatus: { status: 'ERROR' } }));
 });
+
+test('diagnostic logging starts automatically through the native Gold bridge', () => {
+  const lines = [];
+  const win = { ytafMediaDiagnosticLog(line) { lines.push(line); } };
+  const controller = installMediaDiagnostics(win);
+  assert.match(lines[0], /^\[YTAF media\] Diagnostics initialized /);
+  controller.captureResponse({ playabilityStatus: { status: 'UNPLAYABLE' } });
+  assert.match(lines[1], /^\[YTAF media\] player-response /);
+});
