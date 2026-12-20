@@ -48,6 +48,13 @@ if ! grep -aFq '/web/adblock/adblockPreload.js' "$build_dir/cobalt"; then
   exit 5
 fi
 
+# This diagnostic branch requires the native Gold-safe log bridge. Do not
+# silently reuse a regular runtime artifact that drops JavaScript diagnostics.
+if ! grep -aFq 'ytafMediaDiagnosticLog' "$build_dir/cobalt"; then
+  echo "Issue #202 diagnostic package requires a fresh diagnostic Cobalt build." >&2
+  exit 5
+fi
+
 for asset in adblockMain.js adblockMain.css adblockPreload.js; do
   if [[ ! -s "$webapp_output/$asset" ]]; then
     echo "Missing current web asset: $webapp_output/$asset" >&2
@@ -61,6 +68,11 @@ if ! grep -Fq '__shorts' "$webapp_output/adblockMain.js"; then
 fi
 if ! grep -Fq '__ytafPreloadExecuted' "$webapp_output/adblockPreload.js"; then
   echo "Current adblockPreload.js does not contain the early Shorts hook." >&2
+  exit 8
+fi
+
+if ! grep -Fq 'Diagnostics initialized' "$webapp_output/adblockPreload.js"; then
+  echo "Issue #202 diagnostic preload is missing." >&2
   exit 8
 fi
 
