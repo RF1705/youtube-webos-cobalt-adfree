@@ -50,7 +50,13 @@ function describeFormat(format) {
   return { ...mime, ...numericFields(format, ['itag', ...NUMERIC_FIELDS]) };
 }
 
-export function installMediaDiagnostics(win, log = (line) => console.info(line)) {
+export function installMediaDiagnostics(win, log = (line) => {
+  if (typeof win?.ytafMediaDiagnosticLog === 'function') {
+    win.ytafMediaDiagnosticLog(line);
+  } else {
+    console.info(line);
+  }
+}) {
   if (!win) return null;
   const seen = new Set();
   function emit(event, data) {
@@ -162,7 +168,7 @@ export function installMediaDiagnostics(win, log = (line) => console.info(line))
       return result;
     });
 
-  emit('installed', { isTypeSupported, canPlayType, addSourceBuffer, decodingInfo });
+  emit('Diagnostics initialized', { isTypeSupported, canPlayType, addSourceBuffer, decodingInfo });
 
   // Fallback for player responses parsed internally instead of via JSON.parse.
   function inspectPlayer() {
