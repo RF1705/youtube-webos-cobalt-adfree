@@ -46,14 +46,14 @@ std::string ResolveHomeDirectory() {
                                                                &fell_back);
   if (!resolved.empty()) {
     if (fell_back) {
-      SB_LOG(INFO) << "HOME '" << home << "' is not usable; keeping Cobalt "
+      SB_LOG(INFO) << "HOME '" << home << "' is not writable; keeping Cobalt "
                    << "storage in " << resolved;
     }
     return resolved;
   }
   SB_LOG(ERROR) << "Neither HOME '" << home << "' (writable="
                 << IsWritableDirectory(home) << ") nor '" << storage
-                << "' is usable; Cobalt storage will not persist.";
+                << "' is writable; Cobalt storage will not persist.";
   return home;
 }
 

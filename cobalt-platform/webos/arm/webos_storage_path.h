@@ -18,16 +18,6 @@ inline bool IsWritableStorageDirectory(const std::string& path) {
   return !path.empty() && access(path.c_str(), W_OK | X_OK) == 0;
 }
 
-inline bool IsSameStorageDirectory(const std::string& a, const std::string& b) {
-  char real_a[PATH_MAX];
-  char real_b[PATH_MAX];
-  if (a.empty() || b.empty() || !realpath(a.c_str(), real_a) ||
-      !realpath(b.c_str(), real_b)) {
-    return false;
-  }
-  return std::string(real_a) == real_b;
-}
-
 inline std::string GetConfiguredHomeDirectory() {
   const char* home = getenv("HOME");
   if (home && *home) {
@@ -57,9 +47,9 @@ inline std::string GetSelfExecutablePath() {
 
 // Shared by Cobalt's Starboard home directory override (get_home_directory.cc)
 // and native visualizer preferences so both always pick the exact same folder.
-// When HOME is writable and distinct from the packaged app directory, keep
-// using HOME (rooted installs). Otherwise fall back to <app_dir>/storage
-// (Developer Mode installs, including cold-boot launches where HOME=app_dir).
+// Matches upstream/main precedence: use HOME whenever it is writable (preserving
+// rooted installs where HOME is the writable app directory), otherwise fall
+// back to <app_dir>/storage (Developer Mode installs).
 inline std::string SelectWebosStorageDirectory(
     const std::string& home,
     const std::string& exe_path,
@@ -75,8 +65,7 @@ inline std::string SelectWebosStorageDirectory(
   if (storage_candidate) {
     *storage_candidate = storage;
   }
-  if (IsWritableStorageDirectory(home) &&
-      !IsSameStorageDirectory(home, app_dir)) {
+  if (IsWritableStorageDirectory(home)) {
     if (fell_back) *fell_back = false;
     return home;
   }

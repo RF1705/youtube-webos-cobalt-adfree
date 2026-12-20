@@ -137,29 +137,38 @@ void TestPrefs() {
   assert(mkdir(app_dir.c_str(), 0755) == 0);
   assert(mkdir(app_storage.c_str(), 0755) == 0);
 
-  // Writable HOME wins; read-only HOME falls back to <app_dir>/storage.
+  // Matches upstream/main precedence: writable HOME wins (including when
+  // HOME == app_dir on rooted webOS installs), and non-writable HOME falls
+  // back to <app_dir>/storage (Developer Mode installs).
   // Skip permission-denial assertions only if running as root (uid 0).
-  assert(BackgroundAudioVisualizerPrefs::SelectStorageDirectory(home_rw, exe) ==
-         home_rw);
-  // Cold-boot Developer Mode guard (#243): writable HOME equal to the app
-  // directory (directly or via symlink) must still use <app_dir>/storage.
   bool fell_back = false;
   std::string candidate;
   assert(starboard::shared::webos::SelectWebosStorageDirectory(
-             app_dir, exe, &fell_back, &candidate) == app_storage);
-  assert(fell_back && candidate == app_storage);
-  const std::string app_link = root + "/app-link";
-  assert(symlink(app_dir.c_str(), app_link.c_str()) == 0);
-  fell_back = false;
+             home_rw, exe, &fell_back, &candidate) == home_rw);
+  assert(!fell_back && candidate == app_storage);
+  assert(BackgroundAudioVisualizerPrefs::SelectStorageDirectory(home_rw, exe) ==
+         home_rw);
+  // Rooted installs set HOME == app_dir (writable); keep using HOME so
+  // existing logins and Cobalt caches in $APP/ are preserved.
+  fell_back = true;
   assert(starboard::shared::webos::SelectWebosStorageDirectory(
-             app_link, exe, &fell_back) == app_storage);
-  assert(fell_back);
+             app_dir, exe, &fell_back, &candidate) == app_dir);
+  assert(!fell_back && candidate == app_storage);
   assert(BackgroundAudioVisualizerPrefs::SelectStorageDirectory(app_dir, exe) ==
-         app_storage);
+         app_dir);
   if (geteuid() != 0) {
+    fell_back = false;
+    assert(starboard::shared::webos::SelectWebosStorageDirectory(
+               home_ro, exe, &fell_back, &candidate) == app_storage);
+    assert(fell_back && candidate == app_storage);
     assert(BackgroundAudioVisualizerPrefs::SelectStorageDirectory(home_ro, exe) ==
            app_storage);
     const std::string no_storage_exe = home_ro + "/cobalt";
+    fell_back = true;
+    assert(starboard::shared::webos::SelectWebosStorageDirectory(
+               home_ro, no_storage_exe, &fell_back, &candidate)
+               .empty());
+    assert(!fell_back && candidate == home_ro + "/storage");
     assert(BackgroundAudioVisualizerPrefs::SelectStorageDirectory(
                home_ro, no_storage_exe)
                .empty());
@@ -191,7 +200,6 @@ void TestPrefs() {
 
   unlink(path.c_str());
   unlink((path + ".tmp").c_str());
-  unlink(app_link.c_str());
   assert(chmod(home_ro.c_str(), 0755) == 0);
   assert(rmdir(app_storage.c_str()) == 0);
   assert(rmdir(app_dir.c_str()) == 0);
