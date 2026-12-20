@@ -63,28 +63,29 @@ class BackgroundAudioVisualizerMesh {
                    rect.g * fade, rect.b * fade);
       });
     } else {
-      const float slot = width * 0.75f / levels.size();
-      const float row = height * 0.75f / levels.size();
+      const float slot = width * 0.88f / levels.size();
+      const float row = height * 0.86f / levels.size();
       for (std::size_t i = 0; i < levels.size(); ++i) {
         const float level = Geometry::Level(levels[i]);
         if (level <= 0.005f) continue;
         const float t = static_cast<float>(i) / levels.size();
         const float light = (0.20f + 0.80f * level) * fade;
-        const float bar = level * height * 0.40f;
-        const float x = width * 0.125f + shift_x + (i + 0.5f) * slot;
-        const float y = height * 0.125f + shift_y + (i + 0.5f) * row;
+        const float x = width * 0.06f + shift_x + (i + 0.5f) * slot;
+        const float y = height * 0.07f + shift_y + (i + 0.5f) * row;
         if (mode == 0) {
-          mesh.Shape(x, height * 0.30f + shift_y + bar * 0.5f,
+          const float bar = level * height * 0.70f;
+          mesh.Shape(x, height * 0.14f + shift_y + bar * 0.5f,
                      slot * 0.30f, bar * 0.5f, slot * 0.16f, glow,
                      (0.06f + t * 0.08f) * light, 0.28f * light,
                      (0.35f + t * 0.08f) * light);
         } else if (mode == 1) {
+          const float bar = level * height * 0.74f;
           mesh.Shape(x, height * 0.5f + shift_y,
                      slot * 0.30f, bar * 0.5f, slot * 0.16f, glow,
                      0.28f * light, (0.10f + t * 0.18f) * light, 0.36f * light);
         } else {
           mesh.Shape(width * 0.5f + shift_x, y,
-                     level * width * 0.325f, row * 0.30f, row * 0.16f, glow,
+                     level * width * 0.42f, row * 0.30f, row * 0.16f, glow,
                      (0.35f - t * 0.12f) * light, 0.22f * light, 0.07f * light);
         }
       }
@@ -117,7 +118,7 @@ class BackgroundAudioVisualizerMesh {
   void Wave(const Levels& levels, int sx, int sy, double seconds,
             float scale, float glow, float fade) {
     constexpr float pi = 3.14159265358979323846f;
-    const float span = width_ * 0.76f;
+    const float span = width_ * 0.88f;
     const float left = width_ * 0.5f + sx - span * 0.5f;
     const float half = std::max(1.3f, scale * 0.0015f);
     const float colors[3][3] = {
@@ -142,7 +143,7 @@ class BackgroundAudioVisualizerMesh {
                 std::sin(pi * t) *
                 std::sin(2 * pi * (2.5f * t) + layer * 0.52f +
                          static_cast<float>(seconds * 2 * pi / 15.0)) *
-                level * scale * (0.25f - layer * 0.036f);
+                level * scale * (0.34f - layer * 0.045f);
         lights[i] = (0.16f + 0.84f * level) * fade;
       }
       const float dx = span / kWaveSegments;

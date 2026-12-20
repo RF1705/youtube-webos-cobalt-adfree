@@ -21,6 +21,8 @@
 #include <string>
 #include <vector>
 
+#include "starboard/webos/arm/webos_storage_path.h"
+
 #include "starboard/common/log.h"
 #include "starboard/common/string.h"
 #include "starboard/configuration_constants.h"
@@ -32,52 +34,25 @@ namespace nouser {
 namespace {
 
 bool IsWritableDirectory(const std::string& path) {
-  return !path.empty() && access(path.c_str(), W_OK | X_OK) == 0;
-}
-
-std::string GetConfiguredHome() {
-  const char* home = getenv("HOME");
-  if (home && *home) {
-    return home;
-  }
-  struct passwd passwd;
-  std::vector<char> buffer(kSbFileMaxPath * 4);
-  struct passwd* pw_result = NULL;
-  if (getpwuid_r(getuid(), &passwd, buffer.data(), buffer.size(),
-                 &pw_result) == 0 &&
-      pw_result && passwd.pw_dir) {
-    return passwd.pw_dir;
-  }
-  return std::string();
-}
-
-std::string GetPackagedStorageDirectory() {
-  char exe_path[PATH_MAX];
-  ssize_t length = readlink("/proc/self/exe", exe_path, sizeof(exe_path) - 1);
-  if (length <= 0) {
-    return std::string();
-  }
-  exe_path[length] = '\0';
-  std::string app_dir(exe_path);
-  size_t slash = app_dir.rfind('/');
-  if (slash == std::string::npos || slash == 0) {
-    return std::string();
-  }
-  return app_dir.substr(0, slash) + "/storage";
+  return ::starboard::shared::webos::IsWritableStorageDirectory(path);
 }
 
 std::string ResolveHomeDirectory() {
-  std::string home = GetConfiguredHome();
-  if (IsWritableDirectory(home)) {
-    return home;
+  std::string home;
+  std::string storage;
+  bool fell_back = false;
+  std::string resolved =
+      ::starboard::shared::webos::ResolveWebosStorageDirectory(&home, &storage,
+                                                               &fell_back);
+  if (!resolved.empty()) {
+    if (fell_back) {
+      SB_LOG(INFO) << "HOME '" << home << "' is not writable; keeping Cobalt "
+                   << "storage in " << resolved;
+    }
+    return resolved;
   }
-  std::string storage = GetPackagedStorageDirectory();
-  if (IsWritableDirectory(storage)) {
-    SB_LOG(INFO) << "HOME '" << home << "' is not writable; keeping Cobalt "
-                 << "storage in " << storage;
-    return storage;
-  }
-  SB_LOG(ERROR) << "Neither HOME '" << home << "' nor '" << storage
+  SB_LOG(ERROR) << "Neither HOME '" << home << "' (writable="
+                << IsWritableDirectory(home) << ") nor '" << storage
                 << "' is writable; Cobalt storage will not persist.";
   return home;
 }
