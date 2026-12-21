@@ -116,9 +116,12 @@ removes the app directory).
 > (for example `uid=6180`) with
 > `HOME=/media/developer/apps/usr/palm/applications/youtube.leanback.v4`.
 > Writing to `$HOME/.cache/...` from an SSH root shell writes to
-> `/home/root/.cache/...`, which Cobalt will **not** read. Write directly to
-> the app's `.cache` directory and make the file world-readable so the app UID
-> can open it:
+> `/home/root/.cache/...`, which Cobalt will **not** read. Existing rooted
+> profiles with a savegame in the app directory keep using that directory.
+> On fresh installations and Developer Mode installations, Cobalt can instead
+> use the app's `storage/` directory. Place the marker in the **selected**
+> HOME's `.cache` directory and make it world-readable so the app UID can
+> open it. The example below is for an existing app-directory HOME:
 
 ```sh
 mkdir -p /media/developer/apps/usr/palm/applications/youtube.leanback.v4/.cache

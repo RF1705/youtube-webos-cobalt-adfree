@@ -11,7 +11,9 @@
 // HOME and keep using it unchanged.
 //
 // When HOME is not writable, fall back to the packaged <app dir>/storage
-// directory, which the IPK ships as root:5000 0775.
+// directory, which the IPK ships as root:5000 0775. Early Developer Mode
+// launches can instead receive a writable app-directory HOME: select the
+// established profile without moving or replacing any existing savegame.
 
 #include <limits.h>
 #include <pwd.h>
@@ -40,14 +42,34 @@ bool IsWritableDirectory(const std::string& path) {
 std::string ResolveHomeDirectory() {
   std::string home;
   std::string storage;
-  bool fell_back = false;
+  using ::starboard::shared::webos::WebosStorageReason;
+  WebosStorageReason reason;
   std::string resolved =
-      ::starboard::shared::webos::ResolveWebosStorageDirectory(&home, &storage,
-                                                               &fell_back);
+      ::starboard::shared::webos::ResolveWebosStorageDirectory(
+          &home, &storage, nullptr, &reason);
   if (!resolved.empty()) {
-    if (fell_back) {
-      SB_LOG(INFO) << "HOME '" << home << "' is not writable; keeping Cobalt "
-                   << "storage in " << resolved;
+    switch (reason) {
+      case WebosStorageReason::kHomeNotWritable:
+        SB_LOG(INFO) << "HOME '" << home << "' is not writable; keeping Cobalt "
+                     << "storage in " << resolved;
+        break;
+      case WebosStorageReason::kPackagedState:
+      case WebosStorageReason::kFreshInstall:
+      case WebosStorageReason::kRememberedStorage:
+        SB_LOG(INFO) << "Using packaged Cobalt storage '" << resolved
+                     << "' instead of app-directory HOME '" << home << "'.";
+        break;
+      case WebosStorageReason::kAmbiguousHome:
+        SB_LOG(WARNING) << "Ambiguous Cobalt state in HOME '" << home
+                        << "' and '" << storage << "'; retaining HOME.";
+        break;
+      case WebosStorageReason::kStorageUnavailable:
+        SB_LOG(INFO) << "Packaged Cobalt storage '" << storage
+                     << "' is unavailable or aliases HOME; retaining writable HOME '"
+                     << home << "'.";
+        break;
+      default:
+        break;
     }
     return resolved;
   }

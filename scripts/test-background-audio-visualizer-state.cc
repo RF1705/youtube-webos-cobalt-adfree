@@ -137,25 +137,87 @@ void TestPrefs() {
   assert(mkdir(app_dir.c_str(), 0755) == 0);
   assert(mkdir(app_storage.c_str(), 0755) == 0);
 
-  // Matches upstream/main precedence: writable HOME wins (including when
-  // HOME == app_dir on rooted webOS installs), and non-writable HOME falls
-  // back to <app_dir>/storage (Developer Mode installs).
-  // Skip permission-denial assertions only if running as root (uid 0).
+  using namespace starboard::shared::webos;
   bool fell_back = false;
   std::string candidate;
-  assert(starboard::shared::webos::SelectWebosStorageDirectory(
-             home_rw, exe, &fell_back, &candidate) == home_rw);
-  assert(!fell_back && candidate == app_storage);
-  assert(BackgroundAudioVisualizerPrefs::SelectStorageDirectory(home_rw, exe) ==
-         home_rw);
-  // Rooted installs set HOME == app_dir (writable); keep using HOME so
-  // existing logins and Cobalt caches in $APP/ are preserved.
-  fell_back = true;
-  assert(starboard::shared::webos::SelectWebosStorageDirectory(
-             app_dir, exe, &fell_back, &candidate) == app_dir);
-  assert(!fell_back && candidate == app_storage);
-  assert(BackgroundAudioVisualizerPrefs::SelectStorageDirectory(app_dir, exe) ==
-         app_dir);
+  WebosStorageReason reason;
+  auto selected = [&](const std::string& home) {
+    const auto path = SelectWebosStorageDirectory(home, exe, &fell_back,
+                                                 &candidate, &reason);
+    assert(path == BackgroundAudioVisualizerPrefs::SelectStorageDirectory(home, exe));
+    assert(candidate == app_storage);
+    return path;
+  };
+  const std::string home_save = app_dir + "/.starboard.123.storage";
+  const std::string storage_save = app_storage + "/.starboard.storage";
+  const std::string marker = PackagedStorageMarker(app_storage);
+  assert(selected(home_rw) == home_rw && !fell_back);
+  // Fresh install uses packaged storage, including aliases of the app dir.
+  assert(selected(app_dir) == app_storage && fell_back);
+  assert(reason == WebosStorageReason::kFreshInstall);
+  const std::string alias = root + "/alias";
+  assert(symlink(app_dir.c_str(), alias.c_str()) == 0);
+  assert(selected(alias) == app_storage && fell_back);
+  assert(unlink(alias.c_str()) == 0);
+
+  // Existing rooted savegame takes precedence over empty cache, zero-length
+  // savegame, and incomplete temporary writes in packaged storage.
+  WriteRaw(home_save, "rooted profile");
+  assert(mkdir((app_storage + "/.cache").c_str(), 0755) == 0);
+  assert(mkdir((app_storage + "/.cache/cobalt").c_str(), 0755) == 0);
+  WriteRaw(storage_save, "");
+  WriteRaw(storage_save + ".tmp", "partial write");
+  assert(selected(app_dir) == app_dir && !fell_back);
+  assert(reason == WebosStorageReason::kHome);
+  assert(selected(home_rw) == home_rw && !fell_back);
+
+  // An early Developer Mode launch must prefer the established packaged state.
+  assert(unlink(home_save.c_str()) == 0);
+  WriteRaw(storage_save, "developer profile");
+  assert(selected(app_dir) == app_storage && fell_back);
+  assert(reason == WebosStorageReason::kPackagedState);
+
+  // Two nonempty savegames cannot be classified by size/date. Keep the prior
+  // HOME precedence until the normal storage path is established.
+  WriteRaw(home_save, "stale or rooted profile");
+  assert(selected(app_dir) == app_dir && !fell_back);
+  assert(reason == WebosStorageReason::kAmbiguousHome);
+  if (geteuid() != 0) {
+    assert(selected(home_ro) == app_storage && fell_back);
+    assert(reason == WebosStorageReason::kHomeNotWritable);
+  }
+  RememberPackagedStorage(app_storage);
+  RememberPackagedStorage(app_storage);  // idempotent
+  assert(HasPackagedStorageMarker(app_storage));
+  assert(selected(app_dir) == app_storage && fell_back);
+  assert(reason == WebosStorageReason::kRememberedStorage);
+  assert(selected(home_rw) == home_rw && !fell_back);
+  // A marker alone cannot redirect a populated HOME into empty storage.
+  assert(unlink(storage_save.c_str()) == 0);
+  assert(selected(app_dir) == app_dir && !fell_back);
+  assert(unlink(marker.c_str()) == 0);
+  assert(unlink(home_save.c_str()) == 0);
+  assert(unlink((storage_save + ".tmp").c_str()) == 0);
+  assert(rmdir((app_storage + "/.cache/cobalt").c_str()) == 0);
+  assert(rmdir((app_storage + "/.cache").c_str()) == 0);
+
+  // Unavailable storage (even an executable/writable regular file) doesn't
+  // prevent using a writable HOME.
+  assert(rmdir(app_storage.c_str()) == 0);
+  assert(selected(app_dir) == app_dir && !fell_back);
+  assert(reason == WebosStorageReason::kStorageUnavailable);
+  WriteRaw(app_storage, "not a directory");
+  assert(chmod(app_storage.c_str(), 0755) == 0);
+  assert(selected(app_dir) == app_dir && !fell_back);
+  assert(reason == WebosStorageReason::kStorageUnavailable);
+  assert(unlink(app_storage.c_str()) == 0);
+  assert(mkdir(app_storage.c_str(), 0755) == 0);
+  if (geteuid() != 0) {
+    assert(chmod(app_storage.c_str(), 0555) == 0);
+    assert(selected(app_dir) == app_dir && !fell_back);
+    assert(reason == WebosStorageReason::kStorageUnavailable);
+    assert(chmod(app_storage.c_str(), 0755) == 0);
+  }
   if (geteuid() != 0) {
     fell_back = false;
     assert(starboard::shared::webos::SelectWebosStorageDirectory(
