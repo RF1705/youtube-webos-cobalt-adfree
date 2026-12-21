@@ -5,35 +5,57 @@
 #include <limits>
 
 using starboard::shared::webos::BackgroundAudioPointerGuard;
+using starboard::shared::webos::BackgroundOverlayKey;
+using starboard::shared::webos::BackgroundOverlayKeyResult;
+using starboard::shared::webos::BackgroundOverlayMode;
+using starboard::shared::webos::BackgroundOverlayPointerResult;
 using starboard::shared::webos::BackgroundScreenOffFallback;
+using starboard::shared::webos::CanAutoStartBackgroundVisualizer;
+using starboard::shared::webos::EvaluateBackgroundOverlayKeyDown;
+using starboard::shared::webos::EvaluateBackgroundOverlayPointerButtonOrWheel;
+using starboard::shared::webos::EvaluateBackgroundOverlayPointerMotion;
+using starboard::shared::webos::IsBackgroundOverlayOrScreenOffActive;
 using State = BackgroundScreenOffFallback::State;
 using Event = BackgroundScreenOffFallback::Event;
 
 namespace {
 
 void TestPointerGuard() {
+  static_assert(BackgroundAudioPointerGuard::kGraceMs == 4000,
+                "post-entry pointer grace window must be 4000 ms");
   BackgroundAudioPointerGuard guard;
 
   // Inactive guard exits immediately on non-zero movement and ignores (0, 0).
+  assert(!guard.active());
+  assert(!guard.InGraceWindow(0));
   assert(!guard.ShouldExit(0, 0, 0));
   assert(guard.ShouldExit(0, 1, 0));
 
-  // Grace window suppresses post-activation hand wobble, even large motion.
+  // 4000 ms grace window suppresses post-activation hand wobble and putting
+  // the Magic Remote down, even for large motion, with zero carryover.
   guard.Activate(1000);
+  assert(guard.active());
+  assert(guard.InGraceWindow(1000));
   assert(!guard.ShouldExit(1000, 100, 100));
-  assert(!guard.ShouldExit(1399, -120, 80));
+  assert(guard.InGraceWindow(2500));
+  assert(!guard.ShouldExit(2500, -150, 120));
+  assert(guard.InGraceWindow(4999));
+  assert(!guard.ShouldExit(4999, -120, 80));
+  assert(!guard.InGraceWindow(5000));
 
   // Zero deltas never exit.
-  assert(!guard.ShouldExit(1500, 0, 0));
+  assert(!guard.ShouldExit(5000, 0, 0));
+  // Small motion right after grace expires does not carry over suppressed delta.
+  assert(!guard.ShouldExit(5000, 10, 0));
 
   // Oscillating jitter is absorbed.
   for (int i = 0; i < 10; ++i) {
-    assert(!guard.ShouldExit(1500 + i * 20, i % 2 ? -6 : 6, i % 2 ? 4 : -4));
+    assert(!guard.ShouldExit(5700 + i * 20, i % 2 ? -6 : 6, i % 2 ? 4 : -4));
   }
 
   // Tremors separated by >= kIdleResetMs never accumulate.
   for (int i = 0; i < 20; ++i) {
-    assert(!guard.ShouldExit(2000 + i * 120000, 20, 0));
+    assert(!guard.ShouldExit(6500 + i * 120000, 20, 0));
   }
 
   // Slow continuous drift spanning >= kWindowMs resets instead of exiting.
@@ -43,23 +65,170 @@ void TestPointerGuard() {
 
   // Deliberate multi-step displacement exits once >= kThresholdPx (48 px).
   guard.Activate(6000);
-  assert(!guard.ShouldExit(6450, 20, 0));
-  assert(!guard.ShouldExit(6500, 20, 0));
-  assert(guard.ShouldExit(6550, 10, 0));
+  assert(!guard.ShouldExit(9999, 200, 200));
+  assert(!guard.ShouldExit(10050, 20, 0));
+  assert(!guard.ShouldExit(10100, 20, 0));
+  assert(guard.ShouldExit(10150, 10, 0));
 
   // Single large flick (including diagonal/negative) exits immediately.
-  guard.Activate(7000);
-  assert(guard.ShouldExit(7400, -34, -34));  // 34^2 + 34^2 = 2312 >= 2304
+  guard.Activate(12000);
+  assert(!guard.ShouldExit(15999, -34, -34));
+  assert(guard.ShouldExit(16000, -34, -34));  // 34^2 + 34^2 = 2312 >= 2304
+
+  // Backward timestamp does not underflow and expire the grace window.
+  guard.Activate(20000);
+  assert(guard.InGraceWindow(19999));
+  assert(!guard.ShouldExit(19999, 100, 100));
 
   // Uint32 wrap-around and extreme signed deltas do not trigger UB.
-  const uint32_t base = std::numeric_limits<uint32_t>::max() - 100;
+  const uint32_t base = std::numeric_limits<uint32_t>::max() - 1000;
   guard.Activate(base);
-  assert(!guard.ShouldExit(base + 300, 100, 100));
-  assert(guard.ShouldExit(base + 400, std::numeric_limits<int>::max(),
+  assert(guard.InGraceWindow(base + 3999));
+  assert(!guard.ShouldExit(base + 3999, 100, 100));
+  assert(!guard.InGraceWindow(base + 4000));
+  assert(guard.ShouldExit(base + 4000, std::numeric_limits<int>::max(),
                           std::numeric_limits<int>::min()));
 
   guard.Reset();
-  assert(guard.ShouldExit(base + 500, 1, 0));
+  assert(!guard.active());
+  assert(!guard.InGraceWindow(base + 4001));
+  assert(guard.ShouldExit(base + 4500, 1, 0));
+}
+
+void TestOverlayInputAndGracePolicy() {
+  using Mode = BackgroundOverlayMode;
+  using Key = BackgroundOverlayKey;
+  using KeyResult = BackgroundOverlayKeyResult;
+  using PointerResult = BackgroundOverlayPointerResult;
+
+  BackgroundAudioPointerGuard guard;
+
+  // Audio Visualizer (manual or auto-start) shares 4000 ms grace window.
+  guard.Activate(10000);
+  assert(EvaluateBackgroundOverlayPointerMotion(
+             Mode::kVisualizer, &guard, 10000, 200, 200) ==
+         PointerResult::kConsume);
+  assert(EvaluateBackgroundOverlayPointerMotion(
+             Mode::kVisualizer, &guard, 13999, -300, 150) ==
+         PointerResult::kConsume);
+  // LEFT/RIGHT cycles styles immediately inside the 4000 ms grace window.
+  assert(EvaluateBackgroundOverlayKeyDown(Mode::kVisualizer, Key::kLeft,
+                                          false) == KeyResult::kCycleLeft);
+  assert(EvaluateBackgroundOverlayKeyDown(Mode::kVisualizer, Key::kRight,
+                                          false) == KeyResult::kCycleRight);
+  assert(EvaluateBackgroundOverlayKeyDown(Mode::kVisualizer, Key::kLeft,
+                                          true) == KeyResult::kConsume);
+  assert(EvaluateBackgroundOverlayKeyDown(Mode::kVisualizer, Key::kRight,
+                                          true) == KeyResult::kConsume);
+  // Deliberate keys (BACK/OK/UP/DOWN/toggle) and pointer click/wheel exit
+  // immediately inside the 4000 ms grace window.
+  assert(EvaluateBackgroundOverlayKeyDown(Mode::kVisualizer, Key::kOther,
+                                          false) == KeyResult::kExit);
+  assert(EvaluateBackgroundOverlayKeyDown(Mode::kVisualizer, Key::kOther,
+                                          true) == KeyResult::kConsume);
+  assert(EvaluateBackgroundOverlayPointerButtonOrWheel(Mode::kVisualizer) ==
+         PointerResult::kExit);
+  // Volume / Mute / Power remain native system passthrough controls.
+  assert(EvaluateBackgroundOverlayKeyDown(Mode::kVisualizer, Key::kPassthrough,
+                                          false) == KeyResult::kForward);
+  // Re-entering resets the 4000 ms grace window cleanly.
+  guard.Activate(13500);
+  assert(EvaluateBackgroundOverlayPointerMotion(
+             Mode::kVisualizer, &guard, 17499, 200, 200) ==
+         PointerResult::kConsume);
+  // After 4000 ms, small jitter stays absorbed and deliberate motion exits.
+  assert(EvaluateBackgroundOverlayPointerMotion(
+             Mode::kVisualizer, &guard, 17500, 12, 0) ==
+         PointerResult::kConsume);
+  assert(EvaluateBackgroundOverlayPointerMotion(
+             Mode::kVisualizer, &guard, 17550, 40, 0) == PointerResult::kExit);
+
+  // Pure-black #000000 Screen Off fallback shares 4000 ms grace window.
+  guard.Activate(30000);
+  assert(EvaluateBackgroundOverlayPointerMotion(
+             Mode::kBlackScreen, &guard, 30000, 250, -250) ==
+         PointerResult::kConsume);
+  assert(EvaluateBackgroundOverlayPointerMotion(
+             Mode::kBlackScreen, &guard, 33999, 250, -250) ==
+         PointerResult::kConsume);
+  // Deliberate keys (including LEFT/RIGHT) and click/wheel wake immediately.
+  assert(EvaluateBackgroundOverlayKeyDown(Mode::kBlackScreen, Key::kLeft,
+                                          false) == KeyResult::kExit);
+  assert(EvaluateBackgroundOverlayKeyDown(Mode::kBlackScreen, Key::kRight,
+                                          false) == KeyResult::kExit);
+  assert(EvaluateBackgroundOverlayKeyDown(Mode::kBlackScreen, Key::kOther,
+                                          false) == KeyResult::kExit);
+  assert(EvaluateBackgroundOverlayKeyDown(Mode::kBlackScreen, Key::kOther,
+                                          true) == KeyResult::kConsume);
+  assert(EvaluateBackgroundOverlayPointerButtonOrWheel(Mode::kBlackScreen) ==
+         PointerResult::kExit);
+  assert(EvaluateBackgroundOverlayKeyDown(Mode::kBlackScreen, Key::kPassthrough,
+                                          false) == KeyResult::kForward);
+  // Re-entering resets the 4000 ms grace window cleanly.
+  guard.Activate(33000);
+  assert(EvaluateBackgroundOverlayPointerMotion(
+             Mode::kBlackScreen, &guard, 36999, 100, 100) ==
+         PointerResult::kConsume);
+  assert(EvaluateBackgroundOverlayPointerMotion(
+             Mode::kBlackScreen, &guard, 37000, 20, 0) ==
+         PointerResult::kConsume);
+  assert(EvaluateBackgroundOverlayPointerMotion(
+             Mode::kBlackScreen, &guard, 37050, 30, 0) == PointerResult::kExit);
+
+  // Native Screen Off pending & confirmed suppress pointer motion inside grace
+  // window, then forward once grace expires.
+  for (Mode native_mode :
+       {Mode::kNativeScreenOffPending, Mode::kNativeScreenOff}) {
+    guard.Activate(40000);
+    assert(EvaluateBackgroundOverlayPointerMotion(native_mode, &guard, 40000,
+                                                  100, 100) ==
+           PointerResult::kConsume);
+    assert(EvaluateBackgroundOverlayPointerMotion(native_mode, &guard, 43999,
+                                                  100, 100) ==
+           PointerResult::kConsume);
+    assert(EvaluateBackgroundOverlayPointerMotion(native_mode, &guard, 44000,
+                                                  1, 0) ==
+           PointerResult::kForward);
+    guard.Reset();
+    assert(EvaluateBackgroundOverlayPointerMotion(native_mode, &guard, 40001,
+                                                  1, 0) ==
+           PointerResult::kForward);
+    assert(EvaluateBackgroundOverlayKeyDown(native_mode, Key::kOther, false) ==
+           KeyResult::kForward);
+    assert(EvaluateBackgroundOverlayPointerButtonOrWheel(native_mode) ==
+           PointerResult::kForward);
+  }
+
+  // Normal mode always forwards.
+  guard.Activate(50000);
+  assert(EvaluateBackgroundOverlayPointerMotion(Mode::kNone, &guard, 50000, 10,
+                                                10) == PointerResult::kForward);
+  assert(EvaluateBackgroundOverlayKeyDown(Mode::kNone, Key::kOther, false) ==
+         KeyResult::kForward);
+  assert(EvaluateBackgroundOverlayPointerButtonOrWheel(Mode::kNone) ==
+         PointerResult::kForward);
+
+  // Auto-start & overlay-active guards.
+  assert(!IsBackgroundOverlayOrScreenOffActive(false, false, false, false));
+  assert(IsBackgroundOverlayOrScreenOffActive(true, false, false, false));
+  assert(IsBackgroundOverlayOrScreenOffActive(false, true, false, false));
+  assert(IsBackgroundOverlayOrScreenOffActive(false, false, true, false));
+  assert(IsBackgroundOverlayOrScreenOffActive(false, false, false, true));
+
+  assert(CanAutoStartBackgroundVisualizer(true, false, false, false, false,
+                                          false));
+  assert(!CanAutoStartBackgroundVisualizer(false, false, false, false, false,
+                                           false));
+  assert(!CanAutoStartBackgroundVisualizer(true, true, false, false, false,
+                                           false));
+  assert(!CanAutoStartBackgroundVisualizer(true, false, true, false, false,
+                                           false));
+  assert(!CanAutoStartBackgroundVisualizer(true, false, false, true, false,
+                                           false));
+  assert(!CanAutoStartBackgroundVisualizer(true, false, false, false, true,
+                                           false));
+  assert(!CanAutoStartBackgroundVisualizer(true, false, false, false, false,
+                                           true));
 }
 
 void TestScreenOffFallback() {
@@ -168,6 +337,7 @@ void TestScreenOffFallback() {
 
 int main() {
   TestPointerGuard();
+  TestOverlayInputAndGracePolicy();
   TestScreenOffFallback();
   return 0;
 }

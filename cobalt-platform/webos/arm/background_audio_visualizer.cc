@@ -497,6 +497,8 @@ void BackgroundAudioSource(bool available) {
   if (!available) StopBackgroundAudioVisualizer();
 }
 
+bool BackgroundAudioSourceAvailable() { return source.load(); }
+
 bool BackgroundAudioActive() { return active.load(); }
 
 bool BackgroundAudioBlackScreenActive() { return black_screen.load(); }
@@ -517,12 +519,8 @@ void CycleBackgroundAudioVisualizer(int direction) {
   SB_LOG(INFO) << "[background-audio] visualizer mode=" << mode << " (" << names[mode] << ")";
 }
 
-bool ToggleBackgroundAudioVisualizer() {
-  if (black_screen.load()) StopBackgroundAudioBlackScreen();
-  if (active.load()) {
-    StopBackgroundAudioVisualizer();
-    return false;
-  }
+bool StartBackgroundAudioVisualizer() {
+  if (active.load() || black_screen.load()) return false;
   if (!source.load()) {
     SB_LOG(INFO) << "[background-audio] visualizer unavailable: no shared A/V session";
     return false;
@@ -539,6 +537,15 @@ bool ToggleBackgroundAudioVisualizer() {
   SB_LOG(INFO) << "[background-audio] visualizer enabled mode="
                << visualizer_mode.load();
   return true;
+}
+
+bool ToggleBackgroundAudioVisualizer() {
+  if (black_screen.load()) StopBackgroundAudioBlackScreen();
+  if (active.load()) {
+    StopBackgroundAudioVisualizer();
+    return false;
+  }
+  return StartBackgroundAudioVisualizer();
 }
 
 void StopBackgroundAudioVisualizer() {

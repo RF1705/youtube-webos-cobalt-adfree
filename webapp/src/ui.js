@@ -23,6 +23,10 @@ import {
   normalizeOnScreenClockPosition,
   normalizeOnScreenClockFormat
 } from './on-screen-clock-controller.mjs';
+import {
+  VISUALIZER_AUTO_START_KEY,
+  normalizeVisualizerAutoStartMinutes
+} from './visualizer-auto-start-controller.mjs';
 
 let lastTabIndex = 0;
 
@@ -822,6 +826,22 @@ export function userScriptStartUI() {
     addInfo('playback', text('menuScreenOff'), text('menuBlueShort'));
     addInfo('playback', text('menuVisualizer'), text('menuBlueLong'));
   }
+  const visualizerAutoStartOptions = [0, 15, 30, 45, 60].map((minutes) => ({
+    value: minutes,
+    label:
+      minutes === 0
+        ? text('visualizerAutoStartOff')
+        : text('visualizerAutoStartMinutes').replace('{minutes}', String(minutes))
+  }));
+  pages.playback.appendChild(
+    choiceTools.add(
+      '__visualizer_auto_start',
+      text('visualizerAutoStart'),
+      normalizeVisualizerAutoStartMinutes(configRead(VISUALIZER_AUTO_START_KEY)),
+      visualizerAutoStartOptions,
+      callbackConfig(VISUALIZER_AUTO_START_KEY)
+    )
+  );
   addInfo('remote', text('menuGreen'), text('menuToggleSettings'));
   if (configurableBlue) {
     screenOffInfo = addInfo('remote', text('menuScreenOff'), blueLabel(blueBindings.screenOff));
@@ -970,6 +990,23 @@ export function userScriptStartUI() {
     return focusItem(focusableItems.find((item) => item.tabIndex === preferredTabIndex) || categoryControls[activePage]);
   }
 
+  function dispatchUiVisibilityChanged(open) {
+    if (typeof document.dispatchEvent !== 'function') return;
+    try {
+      document.dispatchEvent(
+        new CustomEvent('ytaf-ui-visibility-changed', {
+          detail: { open: Boolean(open) }
+        })
+      );
+    } catch (err) {
+      if (typeof document.createEvent !== 'function') return;
+      const event = document.createEvent('Event');
+      event.initEvent('ytaf-ui-visibility-changed', true, true);
+      event.detail = { open: Boolean(open) };
+      document.dispatchEvent(event);
+    }
+  }
+
   function openContainer() {
     console.info('Container: Showing & Focusing!');
     latestFocus =
@@ -978,6 +1015,7 @@ export function userScriptStartUI() {
         : null;
     suspendSpatialNavigation();
     applyVisibleContainerStyles();
+    dispatchUiVisibilityChanged(true);
     menuOffset = 0;
     menuContent.style.top = '0';
     uiContainer.scrollTop = 0;
@@ -1036,6 +1074,7 @@ export function userScriptStartUI() {
     uiContainer.style.display = 'none';
     uiContainer.style.visibility = 'hidden';
     uiContainer.style.pointerEvents = 'none';
+    dispatchUiVisibilityChanged(false);
     setGainEditing(false);
     heldDirection = null;
     const menuFocus = document.activeElement;

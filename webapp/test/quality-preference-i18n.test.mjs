@@ -11,6 +11,10 @@ import {
   normalizeOnScreenClockPosition,
   normalizeOnScreenClockFormat
 } from '../src/on-screen-clock-controller.mjs';
+import {
+  VISUALIZER_AUTO_START_KEY,
+  normalizeVisualizerAutoStartMinutes
+} from '../src/visualizer-auto-start-controller.mjs';
 
 const LOCALES = ['de', 'en', 'es', 'fr', 'it', 'nl', 'pl', 'pt', 'ru'];
 const QUALITY_KEYS = ['qualityPreference', 'qualityAuto', 'qualityMax'];
@@ -170,6 +174,7 @@ function renderUiForLocale(navigatorLanguages, initialQualityPreference = 'auto'
     onScreenClockMode: 'off',
     onScreenClockPosition: 'top-right',
     onScreenClockFormat: '24h',
+    visualizerAutoStartMinutes: 0,
     enableSponsorBlock: true,
     enableSponsorBlockSponsor: true,
     enableSponsorBlockIntro: true,
@@ -245,6 +250,8 @@ function renderUiForLocale(navigatorLanguages, initialQualityPreference = 'auto'
     normalizeOnScreenClockMode,
     normalizeOnScreenClockPosition,
     normalizeOnScreenClockFormat,
+    VISUALIZER_AUTO_START_KEY,
+    normalizeVisualizerAutoStartMinutes,
     createSettingsHeader,
     console: { info() {}, warn() {}, error() {} },
     setTimeout(callback, delay) {
@@ -732,4 +739,51 @@ test('Appearance skips collapsed on-screen clock sub-options when off and persis
   assert.equal(formatControl.tabIndex, -1);
   assert.equal(ui.getConfig('onScreenClockPosition'), 'top-left');
   assert.equal(ui.getConfig('onScreenClockFormat'), '12h');
+});
+
+test('Playback mounts localized visualizer auto-start selector and cycles across Off/15/30/45/60', () => {
+  const ui = renderUiForLocale(['en'], 'auto', true);
+  const playback = ui.getElement('__ytaf_page_playback');
+  const control = ui.getElement('__visualizer_auto_start');
+  assert.ok(control, 'expected #__visualizer_auto_start control');
+  assert.ok(playback.contains(control));
+  assert.equal(control.parentElement.children[0].textContent, 'Auto-enable audio visualizer');
+  assert.equal(control.textContent, 'Off');
+
+  // Navigate via D-pad to the selector on the Playback page.
+  ui.key('Green', 404);
+  ui.key('ArrowDown', 40);
+  ui.key('ArrowRight', 39);
+  for (let i = 0; i < 6; i += 1) {
+    ui.key('ArrowDown', 40);
+  }
+  assert.equal(ui.active(), control);
+
+  const expected = [
+    [15, '15 min'],
+    [30, '30 min'],
+    [45, '45 min'],
+    [60, '60 min'],
+    [0, 'Off']
+  ];
+  for (const [minutes, label] of expected) {
+    ui.key('Enter', 13);
+    assert.equal(ui.getConfig('visualizerAutoStartMinutes'), minutes);
+    assert.equal(control.textContent, label);
+  }
+
+  // Pointer click also cycles the selector (after OK synthetic-click guard expires).
+  control.parentElement.dataset.ytafIgnoreClickUntil = '0';
+  ui.click('__visualizer_auto_start');
+  assert.equal(ui.getConfig('visualizerAutoStartMinutes'), 15);
+  assert.equal(control.textContent, '15 min');
+
+  // German localization renders properly.
+  const de = renderUiForLocale(['de'], 'auto', false);
+  const deControl = de.getElement('__visualizer_auto_start');
+  assert.equal(deControl.parentElement.children[0].textContent, 'Audio-Visualisierung automatisch starten');
+  assert.equal(deControl.textContent, 'Aus');
+  de.click('__visualizer_auto_start');
+  assert.equal(de.getConfig('visualizerAutoStartMinutes'), 15);
+  assert.equal(deControl.textContent, '15 Min.');
 });
