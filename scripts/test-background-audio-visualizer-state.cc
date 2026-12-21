@@ -164,8 +164,6 @@ void TestPrefs() {
   const std::string other_storage_save = app_storage + "/.starboard.storage";
   const std::string home_prefs = app_dir + "/.ytaf-visualizer-mode";
   const std::string storage_prefs = app_storage + "/.ytaf-visualizer-mode";
-  const std::string marker = StorageMigrationMarker(app_storage);
-  const std::string lock = app_storage + "/.ytaf-storage-migration.lock";
 
   // Existing app-root profile wins once even if storage/ already has a profile.
   WriteRaw(home_save, "rooted profile");
@@ -184,7 +182,6 @@ void TestPrefs() {
   assert(mkdir(other_storage_save.c_str(), 0755) == 0);
   assert(selected(app_dir).empty());
   assert(reason == WebosStorageReason::kMigrationFailed);
-  assert(!exists(marker));
   assert(read(home_save) == "rooted profile");
   assert(read(storage_save) == "old packaged profile");
   assert(rmdir(other_storage_save.c_str()) == 0);
@@ -192,17 +189,14 @@ void TestPrefs() {
 
   assert(selected(app_dir) == app_storage && fell_back);
   assert(reason == WebosStorageReason::kMigrated);
-  assert(exists(marker));
   assert(!exists(home_save) && !exists(other_home_save) && !exists(home_prefs));
   assert(read(storage_save) == "rooted profile");
   assert(read(other_storage_save) == "other rooted profile");
   assert(read(storage_prefs) == "3");
   assert(exists(temporary) && exists(empty_save));
 
-  // Subsequent launches always select storage/ regardless of HOME.
-  // Even if a stale profile reappears in APPDIR, it must never overwrite
-  // the migrated storage again.
-  WriteRaw(home_save, "stale legacy profile");
+  // Subsequent launches always select storage/ regardless of HOME. With no
+  // legacy savegame, the updated packaged profile is left untouched.
   WriteRaw(storage_save, "updated packaged profile");
   assert(selected(app_dir) == app_storage && fell_back);
   assert(reason == WebosStorageReason::kPackagedState);
@@ -212,28 +206,32 @@ void TestPrefs() {
   assert(BackgroundAudioVisualizerPrefs::SelectStorageDirectory(app_dir, exe) ==
          app_storage);
   assert(read(storage_save) == "updated packaged profile");
-  assert(read(home_save) == "stale legacy profile");
-  assert(unlink(home_save.c_str()) == 0);
+  assert(!exists(home_save));
+
+  // A downgrade may recreate an APPDIR profile. On re-upgrade that profile
+  // deliberately replaces the packaged profile again, with no marker needed.
+  WriteRaw(home_save, "profile after downgrade");
+  assert(selected(app_dir) == app_storage && fell_back);
+  assert(reason == WebosStorageReason::kMigrated);
+  assert(read(storage_save) == "profile after downgrade");
+  assert(!exists(home_save));
+  assert(selected(app_dir) == app_storage);
+  assert(reason == WebosStorageReason::kPackagedState);
+  assert(read(storage_save) == "profile after downgrade");
   assert(unlink(storage_save.c_str()) == 0);
   assert(unlink(other_storage_save.c_str()) == 0);
   assert(unlink(storage_prefs.c_str()) == 0);
   assert(unlink(temporary.c_str()) == 0);
   assert(unlink(empty_save.c_str()) == 0);
-  assert(unlink(marker.c_str()) == 0);
 
   // A normal Developer Mode installation with only a packaged profile keeps
   // that profile and a fresh install also selects storage/ with no migration.
   WriteRaw(storage_save, "developer profile");
   assert(selected(home_ro) == app_storage);
   assert(read(storage_save) == "developer profile");
-  assert(exists(marker));
   assert(unlink(storage_save.c_str()) == 0);
-  assert(unlink(marker.c_str()) == 0);
   assert(selected(app_dir) == app_storage);
-  assert(reason == WebosStorageReason::kFreshInstall);
-  assert(exists(marker));
-  assert(unlink(marker.c_str()) == 0);
-  assert(unlink(lock.c_str()) == 0);
+  assert(reason == WebosStorageReason::kPackagedState);
 
   // Unavailable storage never silently reverts to a different HOME.
   assert(rmdir(app_storage.c_str()) == 0);

@@ -120,9 +120,11 @@ removes the app directory).
 > marker still uses the process environment's HOME, not the Starboard
 > savegame directory. The example below is for a rooted app-directory HOME.
 > Cobalt savegames and visualizer preferences themselves now live in
-> `APPDIR/storage/` for all installations. On first launch, nonempty
-> legacy APPDIR savegames are moved there, replacing same-name files once
-> without a backup. A migrated marker prevents future imports.
+> `APPDIR/storage/` for all installations. On launch, nonempty legacy
+> APPDIR savegames are moved there, replacing same-name files without a
+> backup. Once moved, there is nothing to import on later launches. A
+> downgrade may recreate legacy state that overwrites the newer profile
+> when upgrading again; back up savegames before switching versions.
 
 
 ```sh

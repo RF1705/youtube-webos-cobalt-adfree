@@ -72,30 +72,15 @@ inline bool IsSameStorageDirectory(const std::string& a, const std::string& b) {
          left.st_ino == right.st_ino;
 }
 
-inline std::string StorageMigrationMarker(const std::string& storage) {
-  return storage + "/.ytaf-storage-migrated-v1";
-}
-
-inline bool StorageMigrationComplete(const std::string& storage) {
-  struct stat info;
-  return lstat(StorageMigrationMarker(storage).c_str(), &info) == 0 &&
-         S_ISREG(info.st_mode);
-}
-
-// Serialize migration against simultaneous launches. Never remove the lock
-// file: another process may already be waiting on its inode.
+// Serialize migration against simultaneous launches without creating a marker
+// or lock file. The storage directory already exists in the package.
 class StorageMigrationLock {
  public:
   explicit StorageMigrationLock(const std::string& storage)
-      : fd_(open((storage + "/.ytaf-storage-migration.lock").c_str(),
-                 O_RDWR | O_CREAT | O_NOFOLLOW, 0600)) {
-    if (fd_ >= 0) {
-      struct stat info;
-      if (fstat(fd_, &info) != 0 || !S_ISREG(info.st_mode) ||
-          flock(fd_, LOCK_EX) != 0) {
-        close(fd_);
-        fd_ = -1;
-      }
+      : fd_(open(storage.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW)) {
+    if (fd_ >= 0 && flock(fd_, LOCK_EX) != 0) {
+      close(fd_);
+      fd_ = -1;
     }
   }
   ~StorageMigrationLock() { if (fd_ >= 0) close(fd_); }
@@ -134,30 +119,19 @@ inline bool CollectLegacyStorageFiles(const std::string& app_dir,
   return ok;
 }
 
-enum class StorageMigrationResult { kAlreadyComplete, kMigrated, kFresh,
-                                    kFailed };
+enum class StorageMigrationResult { kNoLegacyFiles, kMigrated, kFailed };
 
 // storage/ is the only supported persistent home after migration. The old
-// app-directory savegame intentionally wins a same-name conflict ONCE.
+// app-directory savegame intentionally wins a same-name conflict when present.
+// Moving (not copying) makes this idempotent on subsequent launches.
 // POSIX rename atomically replaces the destination and removes the old name.
 // Both directories are in the packaged app, on the same filesystem. If a
 // move fails, leave that source intact and don't launch with partial state;
 // a later start can resume moving the remaining files. No backup is created.
 inline StorageMigrationResult MigrateLegacyStorage(
     const std::string& app_dir, const std::string& storage) {
-  if (StorageMigrationComplete(storage)) {
-    return StorageMigrationResult::kAlreadyComplete;
-  }
   StorageMigrationLock lock(storage);
   if (!lock.valid()) return StorageMigrationResult::kFailed;
-  if (StorageMigrationComplete(storage)) {
-    return StorageMigrationResult::kAlreadyComplete;
-  }
-  struct stat marker_info;
-  if (lstat(StorageMigrationMarker(storage).c_str(), &marker_info) == 0 ||
-      errno != ENOENT) {
-    return StorageMigrationResult::kFailed;
-  }
 
   std::vector<std::string> names;
   if (!CollectLegacyStorageFiles(app_dir, &names)) {
@@ -191,7 +165,7 @@ inline StorageMigrationResult MigrateLegacyStorage(
     }
   }
 
-  // Flush both directory updates before committing the one-time marker.
+  // Flush both directory updates after moving the files.
   if (!names.empty()) {
     for (const auto& directory : {app_dir, storage}) {
       const int dir_fd = open(directory.c_str(), O_RDONLY | O_DIRECTORY);
@@ -202,19 +176,12 @@ inline StorageMigrationResult MigrateLegacyStorage(
     }
   }
 
-  // Commit only after every move succeeds. Subsequent launches never import
-  // stale files from the app root, even if the packaged profile is reset.
-  const int fd = open(StorageMigrationMarker(storage).c_str(),
-                      O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
-  if (fd < 0) return StorageMigrationResult::kFailed;
-  if (close(fd) != 0) return StorageMigrationResult::kFailed;
-  return names.empty() ? StorageMigrationResult::kFresh
+  return names.empty() ? StorageMigrationResult::kNoLegacyFiles
                        : StorageMigrationResult::kMigrated;
 }
 
 enum class WebosStorageReason {
   kPackagedState,
-  kFreshInstall,
   kMigrated,
   kStorageUnavailable,
   kMigrationFailed,
@@ -245,10 +212,8 @@ inline std::string SelectWebosStorageDirectory(
     return select("", WebosStorageReason::kStorageUnavailable);
   }
   switch (MigrateLegacyStorage(app_dir, storage)) {
-    case StorageMigrationResult::kAlreadyComplete:
+    case StorageMigrationResult::kNoLegacyFiles:
       return select(storage, WebosStorageReason::kPackagedState);
-    case StorageMigrationResult::kFresh:
-      return select(storage, WebosStorageReason::kFreshInstall);
     case StorageMigrationResult::kMigrated:
       return select(storage, WebosStorageReason::kMigrated);
     case StorageMigrationResult::kFailed:
