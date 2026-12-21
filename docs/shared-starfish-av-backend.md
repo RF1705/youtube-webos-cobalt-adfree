@@ -116,9 +116,16 @@ removes the app directory).
 > (for example `uid=6180`) with
 > `HOME=/media/developer/apps/usr/palm/applications/youtube.leanback.v4`.
 > Writing to `$HOME/.cache/...` from an SSH root shell writes to
-> `/home/root/.cache/...`, which Cobalt will **not** read. Write directly to
-> the app's `.cache` directory and make the file world-readable so the app UID
-> can open it:
+> `/home/root/.cache/...`, which Cobalt will **not** read. The diagnostic
+> marker still uses the process environment's HOME, not the Starboard
+> savegame directory. The example below is for a rooted app-directory HOME.
+> Cobalt savegames and visualizer preferences themselves now live in
+> `APPDIR/storage/` for all installations. On launch, nonempty legacy
+> APPDIR savegames are moved there, replacing same-name files without a
+> backup. Once moved, there is nothing to import on later launches. A
+> downgrade may recreate legacy state that overwrites the newer profile
+> when upgrading again; back up savegames before switching versions.
+
 
 ```sh
 mkdir -p /media/developer/apps/usr/palm/applications/youtube.leanback.v4/.cache

@@ -137,41 +137,117 @@ void TestPrefs() {
   assert(mkdir(app_dir.c_str(), 0755) == 0);
   assert(mkdir(app_storage.c_str(), 0755) == 0);
 
-  // Matches upstream/main precedence: writable HOME wins (including when
-  // HOME == app_dir on rooted webOS installs), and non-writable HOME falls
-  // back to <app_dir>/storage (Developer Mode installs).
-  // Skip permission-denial assertions only if running as root (uid 0).
+  using namespace starboard::shared::webos;
   bool fell_back = false;
   std::string candidate;
-  assert(starboard::shared::webos::SelectWebosStorageDirectory(
-             home_rw, exe, &fell_back, &candidate) == home_rw);
-  assert(!fell_back && candidate == app_storage);
-  assert(BackgroundAudioVisualizerPrefs::SelectStorageDirectory(home_rw, exe) ==
-         home_rw);
-  // Rooted installs set HOME == app_dir (writable); keep using HOME so
-  // existing logins and Cobalt caches in $APP/ are preserved.
-  fell_back = true;
-  assert(starboard::shared::webos::SelectWebosStorageDirectory(
-             app_dir, exe, &fell_back, &candidate) == app_dir);
-  assert(!fell_back && candidate == app_storage);
+  WebosStorageReason reason;
+  auto selected = [&](const std::string& home) {
+    const auto path = SelectWebosStorageDirectory(home, exe, &fell_back,
+                                                 &candidate, &reason);
+    assert(candidate == app_storage);
+    return path;
+  };
+  auto exists = [](const std::string& path) {
+    return access(path.c_str(), F_OK) == 0;
+  };
+  auto read = [](const std::string& path) {
+    FILE* file = std::fopen(path.c_str(), "rb");
+    assert(file != nullptr);
+    char data[256];
+    const size_t size = std::fread(data, 1, sizeof(data), file);
+    assert(std::fclose(file) == 0);
+    return std::string(data, size);
+  };
+  const std::string home_save = app_dir + "/.starboard.123.storage";
+  const std::string storage_save = app_storage + "/.starboard.123.storage";
+  const std::string other_home_save = app_dir + "/.starboard.storage";
+  const std::string other_storage_save = app_storage + "/.starboard.storage";
+  const std::string home_prefs = app_dir + "/.ytaf-visualizer-mode";
+  const std::string storage_prefs = app_storage + "/.ytaf-visualizer-mode";
+
+  // Existing app-root profile wins once even if storage/ already has a profile.
+  WriteRaw(home_save, "rooted profile");
+  WriteRaw(storage_save, "old packaged profile");
+  WriteRaw(other_home_save, "other rooted profile");
+  WriteRaw(other_storage_save, "");
+  WriteRaw(home_prefs, "3");
+  WriteRaw(storage_prefs, "1");
+  const std::string temporary = app_dir + "/.starboard.999.storage.tmp";
+  const std::string empty_save = app_dir + "/.starboard.777.storage";
+  WriteRaw(temporary, "unfinished");
+  WriteRaw(empty_save, "");
+
+  // A conflicting directory is not a savegame. Reject before moving anything.
+  assert(unlink(other_storage_save.c_str()) == 0);
+  assert(mkdir(other_storage_save.c_str(), 0755) == 0);
+  assert(selected(app_dir).empty());
+  assert(reason == WebosStorageReason::kMigrationFailed);
+  assert(read(home_save) == "rooted profile");
+  assert(read(storage_save) == "old packaged profile");
+  assert(rmdir(other_storage_save.c_str()) == 0);
+  WriteRaw(other_storage_save, "");
+
+  assert(selected(app_dir) == app_storage && fell_back);
+  assert(reason == WebosStorageReason::kMigrated);
+  assert(!exists(home_save) && !exists(other_home_save) && !exists(home_prefs));
+  assert(read(storage_save) == "rooted profile");
+  assert(read(other_storage_save) == "other rooted profile");
+  assert(read(storage_prefs) == "3");
+  assert(exists(temporary) && exists(empty_save));
+
+  // Subsequent launches always select storage/ regardless of HOME. With no
+  // legacy savegame, the updated packaged profile is left untouched.
+  WriteRaw(storage_save, "updated packaged profile");
+  assert(selected(app_dir) == app_storage && fell_back);
+  assert(reason == WebosStorageReason::kPackagedState);
+  assert(selected(home_rw) == app_storage && fell_back);
+  assert(selected(home_ro) == app_storage && fell_back);
+  assert(selected(app_storage) == app_storage && !fell_back);
   assert(BackgroundAudioVisualizerPrefs::SelectStorageDirectory(app_dir, exe) ==
-         app_dir);
+         app_storage);
+  assert(read(storage_save) == "updated packaged profile");
+  assert(!exists(home_save));
+
+  // A downgrade may recreate an APPDIR profile. On re-upgrade that profile
+  // deliberately replaces the packaged profile again, with no marker needed.
+  WriteRaw(home_save, "profile after downgrade");
+  assert(selected(app_dir) == app_storage && fell_back);
+  assert(reason == WebosStorageReason::kMigrated);
+  assert(read(storage_save) == "profile after downgrade");
+  assert(!exists(home_save));
+  assert(selected(app_dir) == app_storage);
+  assert(reason == WebosStorageReason::kPackagedState);
+  assert(read(storage_save) == "profile after downgrade");
+  assert(unlink(storage_save.c_str()) == 0);
+  assert(unlink(other_storage_save.c_str()) == 0);
+  assert(unlink(storage_prefs.c_str()) == 0);
+  assert(unlink(temporary.c_str()) == 0);
+  assert(unlink(empty_save.c_str()) == 0);
+
+  // A normal Developer Mode installation with only a packaged profile keeps
+  // that profile and a fresh install also selects storage/ with no migration.
+  WriteRaw(storage_save, "developer profile");
+  assert(selected(home_ro) == app_storage);
+  assert(read(storage_save) == "developer profile");
+  assert(unlink(storage_save.c_str()) == 0);
+  assert(selected(app_dir) == app_storage);
+  assert(reason == WebosStorageReason::kPackagedState);
+
+  // Unavailable storage never silently reverts to a different HOME.
+  assert(rmdir(app_storage.c_str()) == 0);
+  assert(selected(app_dir).empty() && !fell_back);
+  assert(reason == WebosStorageReason::kStorageUnavailable);
+  WriteRaw(app_storage, "not a directory");
+  assert(chmod(app_storage.c_str(), 0755) == 0);
+  assert(selected(app_dir).empty() && !fell_back);
+  assert(reason == WebosStorageReason::kStorageUnavailable);
+  assert(unlink(app_storage.c_str()) == 0);
+  assert(mkdir(app_storage.c_str(), 0755) == 0);
   if (geteuid() != 0) {
-    fell_back = false;
-    assert(starboard::shared::webos::SelectWebosStorageDirectory(
-               home_ro, exe, &fell_back, &candidate) == app_storage);
-    assert(fell_back && candidate == app_storage);
-    assert(BackgroundAudioVisualizerPrefs::SelectStorageDirectory(home_ro, exe) ==
-           app_storage);
-    const std::string no_storage_exe = home_ro + "/cobalt";
-    fell_back = true;
-    assert(starboard::shared::webos::SelectWebosStorageDirectory(
-               home_ro, no_storage_exe, &fell_back, &candidate)
-               .empty());
-    assert(!fell_back && candidate == home_ro + "/storage");
-    assert(BackgroundAudioVisualizerPrefs::SelectStorageDirectory(
-               home_ro, no_storage_exe)
-               .empty());
+    assert(chmod(app_storage.c_str(), 0555) == 0);
+    assert(selected(app_dir).empty() && !fell_back);
+    assert(reason == WebosStorageReason::kStorageUnavailable);
+    assert(chmod(app_storage.c_str(), 0755) == 0);
   }
 
   const std::string path = home_rw + "/.ytaf-visualizer-mode";

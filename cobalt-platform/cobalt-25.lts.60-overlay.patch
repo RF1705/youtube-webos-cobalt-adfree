@@ -216,7 +216,7 @@ diff --git a/starboard/webos/arm/background_audio_visualizer.cc b/starboard/webo
 diff --git a/starboard/webos/arm/get_home_directory.cc b/starboard/webos/arm/get_home_directory.cc
 --- a/starboard/webos/arm/get_home_directory.cc
 +++ b/starboard/webos/arm/get_home_directory.cc
-@@ -24,11 +24,11 @@
+@@ -21,11 +21,11 @@
  #include "starboard/common/log.h"
  #include "starboard/common/string.h"
  #include "starboard/configuration_constants.h"
@@ -229,15 +229,14 @@ diff --git a/starboard/webos/arm/get_home_directory.cc b/starboard/webos/arm/get
 +namespace starboard {
  namespace {
  
- bool IsWritableDirectory(const std::string& path) {
-@@ -83,19 +83,19 @@
- }
+ std::string ResolveHomeDirectory() {
+@@ -57,18 +57,18 @@
  
  }  // namespace
  
 -bool GetHomeDirectory(SbUser user, char* out_path, int path_size) {
-+bool GetHomeDirectory(char* out_path, int path_size) {
 -  if (user != SbUserGetCurrent()) {
++bool GetHomeDirectory(char* out_path, int path_size) {
 +  if (!out_path || path_size <= 0) {
      return false;
    }
@@ -246,9 +245,9 @@ diff --git a/starboard/webos/arm/get_home_directory.cc b/starboard/webos/arm/get
      return false;
    }
 -  starboard::strlcpy(out_path, home_directory.c_str(), path_size);
+-  return true;
 +  return ::starboard::strlcpy(out_path, home_directory.c_str(), path_size) <
 +         static_cast<size_t>(path_size);
--  return true;
  }
  
 -}  // namespace nouser

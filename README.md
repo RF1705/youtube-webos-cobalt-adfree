@@ -106,6 +106,17 @@ Download the stable `.ipk` from the [GitHub releases page](https://github.com/RF
 
 Select the IPK for your device; both variants use the same Cobalt runtime. The TV package uses the original `youtube.leanback.v4` application id to preserve YouTube sign-in and phone pairing compatibility. Installing it replaces the official YouTube application.
 
+> **Storage migration and downgrade warning (v3.0.1 onward):** Cobalt now uses
+> `APPDIR/storage/` on both rooted and Developer Mode installations. On launch,
+> existing nonempty savegames in the app directory are moved into `storage/`,
+> replacing conflicting files without a backup. If both locations contain
+> a profile, you may need to sign in again after the upgrade. A downgrade
+> to an older version may create a separate profile or appear to lose your
+> login and settings.
+> Re-upgrading can overwrite the newer profile with the old-version profile.
+> Developers testing older builds should back up their savegames before
+> switching versions.
+
 ### Homebrew Channel repository
 
 Add the following custom repository in Homebrew Channel:
