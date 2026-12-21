@@ -4,6 +4,19 @@ set -euo pipefail
 cd "${1:?expected an installed Cobalt 25 checkout}"
 grep -q '^sb_api_version = 14$' starboard/webos/arm/args.gn
 grep -q 'ReadYtafPreloadScript' cobalt/browser/web_module.cc
+# The actual Window context is created by the templated overload, not the
+# parameterless V8 method. The native bridge must be installed before Execute.
+python3 - <<'PY'
+from pathlib import Path
+source = Path("cobalt/browser/web_module.cc").read_text()
+window = source.index("window_, web_context_->environment_settings());")
+bridge = source.index("->InstallYtafMediaDiagnosticLog();", window)
+execute = source.index("->Execute(", window)
+assert window < bridge < execute, "Media diagnostic bridge must be registered before preload"
+native = Path("cobalt/script/v8c/v8c_global_environment.cc").read_text()
+method = native.split("void V8cGlobalEnvironment::InstallYtafMediaDiagnosticLog()", 1)[1]
+assert 'context->Global()->Set(' in method.split("\n}\n", 1)[0]
+PY
 # Starboard 14 ScopedFile forwards POSIX flags directly to open().
 grep -Fq 'starboard::ScopedFile file(path.c_str(), O_RDONLY);' cobalt/browser/web_module.cc
 grep -q 'adblockPreload.js' cobalt/adblock/content/BUILD.gn
