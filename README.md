@@ -6,7 +6,7 @@
 
 Unofficial Cobalt-based YouTube modification for LG webOS TVs with ad blocking and SponsorBlock support.
 
-**v3.0.0** is the first stable release based on **Cobalt 25 LTS (25.lts.60) / Starboard 14**, featuring native Dolby audio passthrough, improved HDR playback, a redesigned GPU-accelerated audio visualizer and customizable remote control gestures. Press **GREEN** on your LG remote to open settings.
+**v3.0.1** builds on the stable **Cobalt 25 LTS (25.lts.60) / Starboard 14** runtime, featuring native Dolby audio passthrough, improved HDR playback, a GPU-accelerated audio visualizer, customizable remote control gestures and unified persistent storage. Press **GREEN** on your LG remote to open settings.
 
 > This project is unofficial and is not affiliated with YouTube, Google, LG or webOS.
 
@@ -14,18 +14,15 @@ Unofficial Cobalt-based YouTube modification for LG webOS TVs with ad blocking a
 
 ![YouTube playback with SponsorBlock segments and dislike counts](docs/images/playback.webp)
 
-## What's new in v3.0.0
+## What's new in v3.0.1
 
-- **Cobalt 25 LTS / Starboard 14:** Updated native webOS runtime, platform integration, build dependencies and early ad-blocking preload.
-- **HDR playback:** Improved AV1 and VP9 HDR color and metadata handling, including VP9 streams without static mastering metadata.
-- **Native Dolby audio:** Dolby Digital (AC3) and Dolby Digital Plus (E-AC3) passthrough enabled by default on supported playback paths. Dolby Atmos support is experimental.
-- **Audio volume balance:** A persistent 0–100% AAC/Opus volume slider with 1% increments (default: 70%). Dolby passthrough is unaffected.
-- **Redesigned audio visualizer:** Five smooth GPU-rendered spectrum styles with rounded shapes, anti-aliasing, local glow, 30 FPS target, OLED pixel shifting and a legacy renderer fallback.
-- **Customizable BLUE button:** Single click toggles the visualizer and double click requests Screen Off by default. Both functions can be assigned to single click, double click, long press or disabled.
-- **User interface:** Updated launcher icons, improved settings controls, installed version display and Russian localization.
-- **Compatibility:** Improved DIAL startup, TV identification, side-panel playback and volume restoration. Separate TV and projector IPKs use the same Cobalt runtime.
+- **Unified persistent storage ([#250](https://github.com/RF1705/youtube-webos-cobalt-adfree/pull/250)):** Rooted and Developer Mode installations now use `APPDIR/storage/`. Existing app-directory savegames are migrated automatically, fixing the inconsistent storage path after a cold TV boot. See the important upgrade and downgrade warning below.
+- **Audio visualizer improvements ([#242](https://github.com/RF1705/youtube-webos-cobalt-adfree/pull/242)):** Fixed inactive low-frequency bands, smoother fading during silence, wider framing, persistent visualizer style and improved Magic Remote pointer handling.
+- **Screen Off fallback ([#242](https://github.com/RF1705/youtube-webos-cobalt-adfree/pull/242)):** If native panel power-off fails or is unavailable, the app displays a pure-black screen while audio continues. Native Screen Off remains preferred where supported.
+- **Optional on-screen clock ([#245](https://github.com/RF1705/youtube-webos-cobalt-adfree/pull/245)):** Configurable visibility, screen position and 12/24-hour format, with OLED-friendly pixel shifting. Disabled by default.
+- **TV information ([#241](https://github.com/RF1705/youtube-webos-cobalt-adfree/pull/241)):** Restored local model, webOS version, firmware and chipset information without changing the YouTube client identity.
 
-See the [release notes](https://github.com/RF1705/youtube-webos-cobalt-adfree/releases/tag/v3.0.0) and [full changelog](https://github.com/RF1705/youtube-webos-cobalt-adfree/compare/v2.2.0...v3.0.0) for details.
+See the [release notes](https://github.com/RF1705/youtube-webos-cobalt-adfree/releases/tag/v3.0.1) and [full changelog](https://github.com/RF1705/youtube-webos-cobalt-adfree/compare/v3.0.0...v3.0.1) for details. For the Cobalt 25 migration and other major changes introduced in v3.0.0, see the [v3.0.0 release notes](https://github.com/RF1705/youtube-webos-cobalt-adfree/releases/tag/v3.0.0).
 
 ## Features
 
@@ -42,7 +39,8 @@ See the [release notes](https://github.com/RF1705/youtube-webos-cobalt-adfree/re
 - Optional **Disable AV1 (prefer VP9)** toggle in Playback settings for preferring VP9 bitrate/detail or troubleshooting AV1 playback (8K streams require AV1; restart the app after toggling)
 - Optional Shorts visibility and hiding of video end-screen cards
 - Optional pure-black OLED menus
-- Native screen-off background audio (device-dependent)
+- Optional OLED-friendly on-screen clock
+- Native screen-off background audio (device-dependent), with a pure-black screen fallback
 - Real-time GPU-accelerated audio visualizer (five spectrum styles, with legacy rendering fallback)
 - Configurable BLUE button gestures for background audio
 - Native Dolby Digital / Dolby Digital Plus passthrough and experimental Dolby Atmos
@@ -51,7 +49,7 @@ See the [release notes](https://github.com/RF1705/youtube-webos-cobalt-adfree/re
 - Optional autostart integration
 - Native starterless Cobalt 25 LTS runtime (Starboard 14) without the legacy LG Cobalt starter binary
 - LG Magic Remote scroll wheel integration, native pointer behavior and dedicated Pause button support
-- Native LG TV identification and persistent storage for Developer Mode
+- Local LG TV information and unified persistent storage for rooted and Developer Mode installations
 - Improved webOS launch/DIAL handling and bundled AAC decoder for livestreams
 - Installable `.ipk` package
 
@@ -71,9 +69,13 @@ While a video is playing, press **1** to decrease playback speed or **3** to inc
 
 In the **GREEN** settings menu under **Playback**, configure **Screen Off** and **Audio Visualizer** independently. Choose single click, double click, long press or disabled. Assigning an occupied gesture swaps the two assignments. The settings are saved automatically.
 
-The five styles use a smooth OpenGL ES renderer with rounded bars, continuous waves and circular radial dots, local glow and automatic fallback to the original renderer if necessary. Sustained silence and paused playback produce a black screen; OLED pixel shifting is retained.
+The five styles use a smooth OpenGL ES renderer with rounded bars, continuous waves and circular radial dots, local glow and automatic fallback to the original renderer if necessary. Sustained silence fades smoothly to a black screen, and paused playback clears the visualizer. The selected style is saved across app restarts; OLED pixel shifting is retained.
 
-Normal wake input is handled by webOS. Native Screen Off depends on firmware and TV power-service permissions. The visualizer uses actual decoded audio from the unencrypted shared Starfish playback path; legacy and DRM paths are not supported. Screen Off and both Opus VOD and AAC live-stream visualization (including the AAC transport fix) have been confirmed on a rooted LG webOS 6.5 TV. Non-rooted devices and webOS 26 still need verification. See the [hardware test results in #143](https://github.com/RF1705/youtube-webos-cobalt-adfree/issues/143#issuecomment-7564027667). See [background audio details and test notes](docs/background-audio-prototype.md).
+Normal wake input is handled by webOS. Native Screen Off depends on firmware and TV power-service permissions. If the panel cannot be turned off, the app renders a pure-black screen instead; audio playback continues. The visualizer uses actual decoded audio from the unencrypted shared Starfish playback path; legacy and DRM paths are not supported. Screen Off and both Opus VOD and AAC live-stream visualization (including the AAC transport fix) have been confirmed on a rooted LG webOS 6.5 TV. Non-rooted devices and webOS 26 still need verification. See the [hardware test results in #143](https://github.com/RF1705/youtube-webos-cobalt-adfree/issues/143#issuecomment-7564027667). See [background audio details and test notes](docs/background-audio-prototype.md).
+
+### On-screen clock
+
+Under **GREEN → Appearance**, enable the optional on-screen clock and choose whether it is always visible, only shown in menus, or only shown during playback. Choose a screen corner and a 12-hour or 24-hour format. The clock is off by default and periodically shifts its position to reduce OLED burn-in risk.
 
 ### Dolby audio and volume balance
 
@@ -97,12 +99,12 @@ DeArrow uses the [SponsorBlock/DeArrow API](https://wiki.sponsor.ajay.app/w/API_
 
 Download the stable `.ipk` from the [GitHub releases page](https://github.com/RF1705/youtube-webos-cobalt-adfree/releases/latest) and install it using Homebrew Channel, webOS Device Manager, `ares-cli`, or the webOS app install service on rooted devices.
 
-### Current stable release: v3.0.0
+### Current stable release: v3.0.1
 
 | Device | Download |
 | --- | --- |
-| LG webOS TV | [youtube.leanback.v4_3.0.0_arm.ipk](https://github.com/RF1705/youtube-webos-cobalt-adfree/releases/download/v3.0.0/youtube.leanback.v4_3.0.0_arm.ipk) |
-| LG webOS projector | [youtube.leanback.v4-pjtr_3.0.0_arm.ipk](https://github.com/RF1705/youtube-webos-cobalt-adfree/releases/download/v3.0.0/youtube.leanback.v4-pjtr_3.0.0_arm.ipk) |
+| LG webOS TV | [youtube.leanback.v4_3.0.1_arm.ipk](https://github.com/RF1705/youtube-webos-cobalt-adfree/releases/download/v3.0.1/youtube.leanback.v4_3.0.1_arm.ipk) |
+| LG webOS projector | [youtube.leanback.v4-pjtr_3.0.1_arm.ipk](https://github.com/RF1705/youtube-webos-cobalt-adfree/releases/download/v3.0.1/youtube.leanback.v4-pjtr_3.0.1_arm.ipk) |
 
 Select the IPK for your device; both variants use the same Cobalt runtime. The TV package uses the original `youtube.leanback.v4` application id to preserve YouTube sign-in and phone pairing compatibility. Installing it replaces the official YouTube application.
 
