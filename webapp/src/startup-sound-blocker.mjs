@@ -12,7 +12,10 @@ export function readStoredMuteStartupSound(win) {
 
   let raw;
   try {
-    raw = win.localStorage[STORAGE_CONFIG_KEY];
+    raw =
+      typeof win.localStorage.getItem === 'function'
+        ? win.localStorage.getItem(STORAGE_CONFIG_KEY)
+        : win.localStorage[STORAGE_CONFIG_KEY];
   } catch (_) {
     return undefined;
   }
@@ -65,6 +68,15 @@ export function isStartupSoundUrl(url) {
   }
 
   if (!candidate) {
+    return false;
+  }
+
+  const lower = candidate.toLowerCase();
+  if (
+    lower.indexOf('sonicbranding') === -1 ||
+    lower.indexOf('/ytlr/sound/') === -1 ||
+    lower.indexOf('gstatic.com') === -1
+  ) {
     return false;
   }
 
@@ -225,13 +237,56 @@ function defineReadOnlyValue(target, prop, value) {
   }
 }
 
-function createXhrEvent(win, xhr, type, byteLength) {
-  const isProgress = type === 'load' || type === 'loadend';
+function setInstanceOverride(xhr, state, prop, value) {
+  if (!state.overrides) {
+    state.overrides = new Map();
+  }
+  if (!state.overrides.has(prop)) {
+    let hadOwn;
+    let descriptor;
+    try {
+      hadOwn = Object.prototype.hasOwnProperty.call(xhr, prop);
+      descriptor = hadOwn ? Object.getOwnPropertyDescriptor(xhr, prop) : undefined;
+    } catch (_) {
+      hadOwn = false;
+      descriptor = undefined;
+    }
+    state.overrides.set(prop, { hadOwn, descriptor });
+  }
+  defineReadOnlyValue(xhr, prop, value);
+}
+
+function restoreInstanceOverrides(xhr, state) {
+  if (!state || !state.overrides) {
+    return;
+  }
+  state.overrides.forEach((prev, prop) => {
+    try {
+      if (prev.hadOwn && prev.descriptor) {
+        Object.defineProperty(xhr, prop, prev.descriptor);
+      } else {
+        delete xhr[prop];
+      }
+    } catch (_) {
+      // Ignore restoration failures on locked host properties.
+    }
+  });
+  state.overrides = null;
+}
+
+function getEmptyResponseForType(responseType) {
+  return responseType === '' || responseType === 'text' ? '' : null;
+}
+
+function createXhrEvent(win, xhr, type, byteLength, lengthComputable = true) {
+  const isProgress =
+    type === 'load' || type === 'loadend' || type === 'abort';
+  const computable = Boolean(lengthComputable);
 
   if (isProgress && win && typeof win.ProgressEvent === 'function') {
     try {
       return new win.ProgressEvent(type, {
-        lengthComputable: true,
+        lengthComputable: computable,
         loaded: byteLength,
         total: byteLength
       });
@@ -263,7 +318,7 @@ function createXhrEvent(win, xhr, type, byteLength) {
       type,
       target: xhr,
       currentTarget: xhr,
-      lengthComputable: true,
+      lengthComputable: computable,
       loaded: byteLength,
       total: byteLength
     };
@@ -276,8 +331,8 @@ function createXhrEvent(win, xhr, type, byteLength) {
   };
 }
 
-function dispatchXhrEvent(win, xhr, type, byteLength) {
-  const event = createXhrEvent(win, xhr, type, byteLength);
+function dispatchXhrEvent(win, xhr, type, byteLength, lengthComputable = true) {
+  const event = createXhrEvent(win, xhr, type, byteLength, lengthComputable);
   const handlerProp = 'on' + type;
   const originalHandler =
     typeof xhr[handlerProp] === 'function' ? xhr[handlerProp] : null;
@@ -397,6 +452,22 @@ export function installStartupSoundBlocker(win, isEnabled) {
         ? () => isEnabled
         : () => Boolean(readStoredMuteStartupSound(win));
 
+  const schedule =
+    typeof win.setTimeout === 'function'
+      ? (fn, delay) => win.setTimeout(fn, delay)
+      : setTimeout;
+  const cancelSchedule =
+    typeof win.clearTimeout === 'function'
+      ? (id) => win.clearTimeout(id)
+      : clearTimeout;
+
+  const cancelPendingTimer = (state) => {
+    if (state.timerId !== null) {
+      cancelSchedule(state.timerId);
+      state.timerId = null;
+    }
+  };
+
   const restorers = [];
   let restoreXhr = null;
 
@@ -409,14 +480,29 @@ export function installStartupSoundBlocker(win, isEnabled) {
       'open',
       (originalOpen) =>
         function open(method, url) {
+          const existing = trackedRequests.get(this);
+          if (existing) {
+            cancelPendingTimer(existing);
+            existing.generation += 1;
+            restoreInstanceOverrides(this, existing);
+            existing.phase = 'idle';
+            existing.url = null;
+          }
+
           const urlStr = extractUrlString(url);
           if (isStartupSoundUrl(urlStr)) {
-            trackedRequests.set(this, {
-              url: urlStr,
-              aborted: false,
-              timerId: null
-            });
-          } else {
+            if (existing) {
+              existing.url = urlStr;
+            } else {
+              trackedRequests.set(this, {
+                url: urlStr,
+                generation: 1,
+                phase: 'idle',
+                timerId: null,
+                overrides: null
+              });
+            }
+          } else if (existing) {
             trackedRequests.delete(this);
           }
           return originalOpen.apply(this, arguments);
@@ -429,88 +515,143 @@ export function installStartupSoundBlocker(win, isEnabled) {
         'send',
         (originalSend) =>
           function send() {
-            const tracked = trackedRequests.get(this);
-            if (!tracked || !shouldMute() || !isStartupSoundUrl(tracked.url)) {
+            const state = trackedRequests.get(this);
+            if (!state || !state.url || !isStartupSoundUrl(state.url) || !shouldMute()) {
               return originalSend.apply(this, arguments);
             }
 
             const xhr = this;
-            const wavBuffer = createSilentWavArrayBuffer();
-            const byteLength = wavBuffer.byteLength;
-            const responseType = xhr.responseType || '';
-            let responseValue = wavBuffer;
-            let textValue = null;
+            const targetUrl = state.url;
+            cancelPendingTimer(state);
+            const sendGen = (state.generation += 1);
+            state.phase = 'pending';
 
-            if (responseType === 'blob') {
-              responseValue =
-                typeof win.Blob === 'function'
-                  ? new win.Blob([wavBuffer], { type: SILENT_WAV_CONTENT_TYPE })
-                  : wavBuffer;
-            } else if (responseType === '' || responseType === 'text') {
-              textValue = arrayBufferToBinaryString(wavBuffer);
-              responseValue = textValue;
-            }
+            setInstanceOverride(xhr, state, 'abort', () => {
+              if (state.phase === 'pending') {
+                cancelPendingTimer(state);
+                const abortGen = (state.generation += 1);
+                state.phase = 'aborted';
 
-            const schedule =
-              typeof win.setTimeout === 'function'
-                ? (fn, delay) => win.setTimeout(fn, delay)
-                : setTimeout;
-            const cancelSchedule =
-              typeof win.clearTimeout === 'function'
-                ? (id) => win.clearTimeout(id)
-                : clearTimeout;
+                const responseType = xhr.responseType || '';
+                const isText = responseType === '' || responseType === 'text';
+                const emptyResp = getEmptyResponseForType(responseType);
 
-            defineReadOnlyValue(xhr, 'readyState', 4);
-            defineReadOnlyValue(xhr, 'status', 200);
-            defineReadOnlyValue(xhr, 'statusText', 'OK');
-            defineReadOnlyValue(xhr, 'response', responseValue);
-            defineReadOnlyValue(xhr, 'responseURL', tracked.url);
-            if (textValue !== null) {
-              defineReadOnlyValue(xhr, 'responseText', textValue);
-            }
-            defineReadOnlyValue(xhr, 'getResponseHeader', (name) => {
-              const header = String(name || '').toLowerCase();
-              if (header === 'content-type') {
-                return SILENT_WAV_CONTENT_TYPE;
+                setInstanceOverride(xhr, state, 'readyState', 4);
+                setInstanceOverride(xhr, state, 'status', 0);
+                setInstanceOverride(xhr, state, 'statusText', '');
+                setInstanceOverride(xhr, state, 'response', emptyResp);
+                if (isText) {
+                  setInstanceOverride(xhr, state, 'responseText', '');
+                }
+                setInstanceOverride(xhr, state, 'getResponseHeader', () => null);
+                setInstanceOverride(xhr, state, 'getAllResponseHeaders', () => '');
+
+                dispatchXhrEvent(win, xhr, 'readystatechange', 0, false);
+                if (state.generation !== abortGen) {
+                  return;
+                }
+                dispatchXhrEvent(win, xhr, 'abort', 0, false);
+                if (state.generation !== abortGen) {
+                  return;
+                }
+                dispatchXhrEvent(win, xhr, 'loadend', 0, false);
+                if (state.generation !== abortGen) {
+                  return;
+                }
+
+                state.phase = 'idle';
+                state.url = null;
+                setInstanceOverride(xhr, state, 'readyState', 0);
+                setInstanceOverride(xhr, state, 'status', 0);
+                setInstanceOverride(xhr, state, 'statusText', '');
+              } else if (state.phase === 'done') {
+                state.generation += 1;
+                state.phase = 'idle';
+                state.url = null;
+
+                const responseType = xhr.responseType || '';
+                const isText = responseType === '' || responseType === 'text';
+                const emptyResp = getEmptyResponseForType(responseType);
+
+                setInstanceOverride(xhr, state, 'readyState', 0);
+                setInstanceOverride(xhr, state, 'status', 0);
+                setInstanceOverride(xhr, state, 'statusText', '');
+                setInstanceOverride(xhr, state, 'response', emptyResp);
+                if (isText) {
+                  setInstanceOverride(xhr, state, 'responseText', '');
+                }
+                setInstanceOverride(xhr, state, 'getResponseHeader', () => null);
+                setInstanceOverride(xhr, state, 'getAllResponseHeaders', () => '');
+              } else {
+                setInstanceOverride(xhr, state, 'readyState', 0);
+                setInstanceOverride(xhr, state, 'status', 0);
+                setInstanceOverride(xhr, state, 'statusText', '');
               }
-              if (header === 'content-length') {
-                return String(byteLength);
-              }
-              return null;
             });
-            defineReadOnlyValue(
-              xhr,
-              'getAllResponseHeaders',
-              () =>
-                'content-type: ' +
-                SILENT_WAV_CONTENT_TYPE +
-                '\r\ncontent-length: ' +
-                String(byteLength) +
-                '\r\n'
-            );
-            defineReadOnlyValue(xhr, 'abort', () => {
-              tracked.aborted = true;
-              if (tracked.timerId !== null) {
-                cancelSchedule(tracked.timerId);
-                tracked.timerId = null;
-              }
-            });
 
-            tracked.aborted = false;
-            tracked.timerId = schedule(() => {
-              tracked.timerId = null;
-              if (tracked.aborted) {
+            state.timerId = schedule(() => {
+              state.timerId = null;
+              if (state.generation !== sendGen || state.phase !== 'pending') {
                 return;
               }
-              dispatchXhrEvent(win, xhr, 'readystatechange', byteLength);
-              if (tracked.aborted) {
+
+              const wavBuffer = createSilentWavArrayBuffer();
+              const byteLength = wavBuffer.byteLength;
+              const responseType = xhr.responseType || '';
+              let responseValue = wavBuffer;
+              let textValue = null;
+
+              if (responseType === 'blob') {
+                responseValue =
+                  typeof win.Blob === 'function'
+                    ? new win.Blob([wavBuffer], { type: SILENT_WAV_CONTENT_TYPE })
+                    : wavBuffer;
+              } else if (responseType === '' || responseType === 'text') {
+                textValue = arrayBufferToBinaryString(wavBuffer);
+                responseValue = textValue;
+              }
+
+              setInstanceOverride(xhr, state, 'readyState', 4);
+              setInstanceOverride(xhr, state, 'status', 200);
+              setInstanceOverride(xhr, state, 'statusText', 'OK');
+              setInstanceOverride(xhr, state, 'response', responseValue);
+              setInstanceOverride(xhr, state, 'responseURL', targetUrl);
+              if (textValue !== null) {
+                setInstanceOverride(xhr, state, 'responseText', textValue);
+              }
+              setInstanceOverride(xhr, state, 'getResponseHeader', (name) => {
+                const header = String(name || '').toLowerCase();
+                if (header === 'content-type') {
+                  return SILENT_WAV_CONTENT_TYPE;
+                }
+                if (header === 'content-length') {
+                  return String(byteLength);
+                }
+                return null;
+              });
+              setInstanceOverride(
+                xhr,
+                state,
+                'getAllResponseHeaders',
+                () =>
+                  'content-type: ' +
+                  SILENT_WAV_CONTENT_TYPE +
+                  '\r\ncontent-length: ' +
+                  String(byteLength) +
+                  '\r\n'
+              );
+
+              state.phase = 'done';
+
+              dispatchXhrEvent(win, xhr, 'readystatechange', byteLength, true);
+              if (state.generation !== sendGen) {
                 return;
               }
-              dispatchXhrEvent(win, xhr, 'load', byteLength);
-              if (tracked.aborted) {
+              dispatchXhrEvent(win, xhr, 'load', byteLength, true);
+              if (state.generation !== sendGen) {
                 return;
               }
-              dispatchXhrEvent(win, xhr, 'loadend', byteLength);
+              dispatchXhrEvent(win, xhr, 'loadend', byteLength, true);
             }, 0);
           }
       );
@@ -533,7 +674,7 @@ export function installStartupSoundBlocker(win, isEnabled) {
     (originalFetch) =>
       function fetch(input) {
         const urlStr = extractUrlString(input);
-        if (!shouldMute() || !isStartupSoundUrl(urlStr)) {
+        if (!isStartupSoundUrl(urlStr) || !shouldMute()) {
           return originalFetch.apply(this, arguments);
         }
         return Promise.resolve(createSilentResponse(win, urlStr));

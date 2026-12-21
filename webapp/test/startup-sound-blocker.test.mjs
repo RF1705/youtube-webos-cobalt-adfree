@@ -106,7 +106,7 @@ function assertValidSilentWav(buffer) {
 }
 
 function createMockXhrClass({ dispatchTriggersOnHandler = false } = {}) {
-  const nativeCalls = { open: [], send: [] };
+  const nativeCalls = { open: [], send: [], abort: [] };
 
   class MockXMLHttpRequest {
     constructor() {
@@ -115,10 +115,12 @@ function createMockXhrClass({ dispatchTriggersOnHandler = false } = {}) {
       this._nativeStatus = 0;
       this._nativeStatusText = '';
       this._nativeResponse = null;
+      this._nativeResponseText = '';
       this._nativeResponseURL = '';
       this.responseType = '';
       this.onreadystatechange = null;
       this.onload = null;
+      this.onabort = null;
       this.onloadend = null;
     }
 
@@ -134,6 +136,9 @@ function createMockXhrClass({ dispatchTriggersOnHandler = false } = {}) {
     get response() {
       return this._nativeResponse;
     }
+    get responseText() {
+      return this._nativeResponseText;
+    }
     get responseURL() {
       return this._nativeResponseURL;
     }
@@ -141,11 +146,22 @@ function createMockXhrClass({ dispatchTriggersOnHandler = false } = {}) {
     open(method, url) {
       nativeCalls.open.push({ xhr: this, method, url });
       this._nativeReadyState = 1;
+      this._nativeStatus = 0;
+      this._nativeStatusText = '';
+      this._nativeResponse = null;
+      this._nativeResponseText = '';
       this._nativeResponseURL = String(url);
     }
 
     send(body) {
       nativeCalls.send.push({ xhr: this, body });
+    }
+
+    abort() {
+      nativeCalls.abort.push({ xhr: this });
+      this._nativeReadyState = 0;
+      this._nativeStatus = 0;
+      this._nativeStatusText = '';
     }
 
     getResponseHeader() {
@@ -322,7 +338,7 @@ test('XHR interception returns silent WAV and fires readystatechange, load, load
   }
 });
 
-test('XHR interception handles blob and text responseTypes and respects abort()', async () => {
+test('XHR interception handles blob and text responseTypes', async () => {
   const { win, nativeCalls } = createWindowFixture();
   installStartupSoundBlocker(win, true);
 
@@ -349,23 +365,308 @@ test('XHR interception handles blob and text responseTypes and respects abort()'
   assert.equal(textXhr.responseText, textXhr.response);
   assert.equal(textXhr.response.length, 46);
   assert.equal(textXhr.response.slice(0, 4), 'RIFF');
-
-  // Abort cancels pending async callbacks
-  const abortXhr = new win.XMLHttpRequest();
-  abortXhr.open('GET', REAL_CHIME_URL, true);
-  abortXhr.responseType = 'arraybuffer';
-  let fired = false;
-  abortXhr.onload = () => {
-    fired = true;
-  };
-  abortXhr.onloadend = () => {
-    fired = true;
-  };
-  abortXhr.send();
-  abortXhr.abort();
-  await new Promise((resolve) => setTimeout(resolve, 20));
-  assert.equal(fired, false);
   assert.equal(nativeCalls.send.length, 0);
+});
+
+const OVERRIDDEN_XHR_PROPS = [
+  'readyState',
+  'status',
+  'statusText',
+  'response',
+  'responseText',
+  'responseURL',
+  'getResponseHeader',
+  'getAllResponseHeaders',
+  'abort'
+];
+
+test('XHR reuse after completed muted request restores prototype behavior and native abort', async () => {
+  const { win, nativeCalls } = createWindowFixture();
+  installStartupSoundBlocker(win, true);
+
+  const xhr = new win.XMLHttpRequest();
+  xhr.open('GET', REAL_CHIME_URL, true);
+  xhr.responseType = 'arraybuffer';
+  await new Promise((resolve) => {
+    xhr.onloadend = resolve;
+    xhr.send();
+  });
+  assert.equal(xhr.status, 200);
+  assertValidSilentWav(xhr.response);
+
+  // Reuse same XHR for a normal URL
+  const normalUrl = 'https://www.youtube.com/api/stats/playback';
+  xhr.open('GET', normalUrl, true);
+  for (const prop of OVERRIDDEN_XHR_PROPS) {
+    assert.equal(
+      Object.prototype.hasOwnProperty.call(xhr, prop),
+      false,
+      `expected own override ${prop} to be removed on open()`
+    );
+  }
+  assert.equal(xhr.readyState, 1);
+  assert.equal(xhr.responseURL, normalUrl);
+
+  xhr._nativeStatus = 204;
+  xhr._nativeStatusText = 'No Content';
+  xhr._nativeResponse = { native: true };
+  xhr.send();
+
+  assert.equal(nativeCalls.open.length, 2);
+  assert.equal(nativeCalls.send.length, 1);
+  assert.equal(xhr.status, 204);
+  assert.equal(xhr.statusText, 'No Content');
+  assert.deepEqual(xhr.response, { native: true });
+  assert.equal(xhr.getResponseHeader('x-any'), 'native/header');
+  assert.equal(xhr.getAllResponseHeaders(), 'x-native: true\r\n');
+
+  xhr.abort();
+  assert.equal(nativeCalls.abort.length, 1);
+  assert.equal(xhr.readyState, 0);
+});
+
+test('XHR reuse interrupting a pending muted request cancels stale events and restores native behavior', async () => {
+  const { win, nativeCalls } = createWindowFixture();
+  installStartupSoundBlocker(win, true);
+
+  const xhr = new win.XMLHttpRequest();
+  const staleEvents = [];
+  xhr.onreadystatechange = () => staleEvents.push('readystatechange');
+  xhr.onload = () => staleEvents.push('load');
+  xhr.onloadend = () => staleEvents.push('loadend');
+
+  xhr.open('GET', REAL_CHIME_URL, true);
+  xhr.responseType = 'arraybuffer';
+  xhr.send();
+
+  // Reuse BEFORE the synthetic async timer fires
+  const normalUrl = 'https://www.gstatic.com/ytlr/sound/nav_move.wav';
+  xhr.open('GET', normalUrl, true);
+  for (const prop of OVERRIDDEN_XHR_PROPS) {
+    assert.equal(
+      Object.prototype.hasOwnProperty.call(xhr, prop),
+      false,
+      `expected own override ${prop} to be removed on interrupting open()`
+    );
+  }
+  xhr._nativeStatus = 200;
+  xhr._nativeResponse = 'native-sound';
+  xhr.send();
+
+  await new Promise((resolve) => setTimeout(resolve, 25));
+
+  assert.deepEqual(staleEvents, []);
+  assert.equal(nativeCalls.send.length, 1);
+  assert.equal(xhr.status, 200);
+  assert.equal(xhr.response, 'native-sound');
+  assert.equal(xhr.responseURL, normalUrl);
+  assert.equal(xhr.getResponseHeader('content-type'), 'native/header');
+  xhr.abort();
+  assert.equal(nativeCalls.abort.length, 1);
+});
+
+test('XHR abort() on pending muted request follows XHR spec without double-firing and allows reuse', async () => {
+  for (const dispatchTriggersOnHandler of [true, false]) {
+    const { win, nativeCalls } = createWindowFixture({
+      dispatchTriggersOnHandler
+    });
+    installStartupSoundBlocker(win, true);
+
+    const xhr = new win.XMLHttpRequest();
+    const events = [];
+    const snapshots = {};
+    const onCounts = { readystatechange: 0, abort: 0, load: 0, loadend: 0 };
+
+    const record = (name) => {
+      events.push(name);
+      snapshots[name] = {
+        readyState: xhr.readyState,
+        status: xhr.status,
+        statusText: xhr.statusText,
+        response: xhr.response,
+        contentType: xhr.getResponseHeader('content-type'),
+        allHeaders: xhr.getAllResponseHeaders()
+      };
+    };
+
+    xhr.addEventListener('readystatechange', () => events.push('listener:readystatechange'));
+    xhr.addEventListener('abort', () => events.push('listener:abort'));
+    xhr.addEventListener('load', () => events.push('listener:load'));
+    xhr.addEventListener('loadend', () => events.push('listener:loadend'));
+
+    xhr.onreadystatechange = () => {
+      onCounts.readystatechange += 1;
+      record('on:readystatechange');
+    };
+    xhr.onabort = () => {
+      onCounts.abort += 1;
+      record('on:abort');
+    };
+    xhr.onload = () => {
+      onCounts.load += 1;
+      record('on:load');
+    };
+    xhr.onloadend = () => {
+      onCounts.loadend += 1;
+      record('on:loadend');
+    };
+
+    xhr.open('GET', REAL_CHIME_URL, true);
+    xhr.responseType = 'arraybuffer';
+    xhr.send();
+    xhr.abort();
+
+    // Immediately after abort(), state must reset to UNSENT (0)
+    assert.equal(xhr.readyState, 0);
+    assert.equal(xhr.status, 0);
+    assert.equal(xhr.statusText, '');
+
+    await new Promise((resolve) => setTimeout(resolve, 25));
+
+    assert.deepEqual(onCounts, {
+      readystatechange: 1,
+      abort: 1,
+      load: 0,
+      loadend: 1
+    });
+    assert.equal(events.includes('listener:load'), false);
+    assert.ok(events.indexOf('on:readystatechange') < events.indexOf('on:abort'));
+    assert.ok(events.indexOf('on:abort') < events.indexOf('on:loadend'));
+
+    for (const key of ['on:readystatechange', 'on:abort', 'on:loadend']) {
+      assert.deepEqual(snapshots[key], {
+        readyState: 4,
+        status: 0,
+        statusText: '',
+        response: null,
+        contentType: null,
+        allHeaders: ''
+      });
+    }
+
+    // Reuse after abort must restore native behavior
+    xhr.open('GET', 'https://www.youtube.com/youtubei/v1/browse', true);
+    xhr.send();
+    assert.equal(nativeCalls.send.length, 1);
+    assert.equal(xhr.getResponseHeader('x-any'), 'native/header');
+  }
+});
+
+test('XHR abort() handles text empty response and post-DONE reset without spurious events', async () => {
+  const { win, nativeCalls } = createWindowFixture();
+  installStartupSoundBlocker(win, true);
+
+  // Pending abort with text responseType exposes '' response/responseText
+  const textXhr = new win.XMLHttpRequest();
+  let abortedResponse;
+  let abortedResponseText;
+  textXhr.onabort = () => {
+    abortedResponse = textXhr.response;
+    abortedResponseText = textXhr.responseText;
+  };
+  textXhr.open('GET', REAL_CHIME_URL, true);
+  textXhr.send();
+  textXhr.abort();
+  assert.equal(abortedResponse, '');
+  assert.equal(abortedResponseText, '');
+  assert.equal(textXhr.readyState, 0);
+
+  // Abort after DONE resets to UNSENT without firing events
+  const doneXhr = new win.XMLHttpRequest();
+  doneXhr.open('GET', REAL_CHIME_URL, true);
+  doneXhr.responseType = 'arraybuffer';
+  await new Promise((resolve) => {
+    doneXhr.onloadend = resolve;
+    doneXhr.send();
+  });
+  assert.equal(doneXhr.readyState, 4);
+  assert.equal(doneXhr.status, 200);
+
+  const postDoneEvents = [];
+  doneXhr.onreadystatechange = () => postDoneEvents.push('readystatechange');
+  doneXhr.onabort = () => postDoneEvents.push('abort');
+  doneXhr.onloadend = () => postDoneEvents.push('loadend');
+  doneXhr.abort();
+
+  assert.deepEqual(postDoneEvents, []);
+  assert.equal(doneXhr.readyState, 0);
+  assert.equal(doneXhr.status, 0);
+  assert.equal(doneXhr.statusText, '');
+  assert.equal(doneXhr.response, null);
+  assert.equal(doneXhr.getResponseHeader('content-type'), null);
+  assert.equal(doneXhr.getAllResponseHeaders(), '');
+
+  doneXhr.open('GET', 'https://www.youtube.com/youtubei/v1/player', true);
+  doneXhr.send();
+  assert.equal(nativeCalls.send.length, 1);
+});
+
+test('non-matching fetch and XHR requests never read localStorage or invoke config reader', async () => {
+  const { win, nativeCalls, fetchCalls } = createWindowFixture();
+  let isEnabledCalls = 0;
+  const controller = installStartupSoundBlocker(win, () => {
+    isEnabledCalls += 1;
+    return true;
+  });
+
+  const nonMatchingUrls = [
+    'https://www.youtube.com/youtubei/v1/browse',
+    'https://www.gstatic.com/ytlr/sound/click.wav',
+    'https://rr1---sn-foo.googlevideo.com/videoplayback?mime=audio/webm'
+  ];
+
+  for (const url of nonMatchingUrls) {
+    await win.fetch(url);
+    await win.fetch(new URL(url));
+    await win.fetch({ url });
+    const xhr = new win.XMLHttpRequest();
+    xhr.open('GET', url, true);
+    xhr.send();
+  }
+  assert.equal(isEnabledCalls, 0);
+  assert.equal(fetchCalls.length, nonMatchingUrls.length * 3);
+  assert.equal(nativeCalls.send.length, nonMatchingUrls.length);
+
+  // Matching URL consults predicate once per request
+  await win.fetch(REAL_CHIME_URL);
+  assert.equal(isEnabledCalls, 1);
+  const matchingXhr = new win.XMLHttpRequest();
+  matchingXhr.open('GET', REAL_CHIME_URL, true);
+  matchingXhr.responseType = 'arraybuffer';
+  matchingXhr.send();
+  assert.equal(isEnabledCalls, 2);
+
+  controller.uninstall();
+
+  // Verify default localStorage.getItem fast-path as well
+  let getItemCalls = 0;
+  const { win: storageWin } = createWindowFixture();
+  storageWin.localStorage = {
+    getItem(key) {
+      getItemCalls += 1;
+      if (key === STORAGE_CONFIG_KEY) {
+        return JSON.stringify({ [MUTE_STARTUP_SOUND_CONFIG_KEY]: true });
+      }
+      return null;
+    }
+  };
+  installStartupSoundBlocker(storageWin);
+
+  for (const url of nonMatchingUrls) {
+    await storageWin.fetch(url);
+    const xhr = new storageWin.XMLHttpRequest();
+    xhr.open('GET', url, true);
+    xhr.send();
+  }
+  assert.equal(getItemCalls, 0);
+
+  await storageWin.fetch(REAL_CHIME_URL);
+  assert.equal(getItemCalls, 1);
+  const chimeXhr = new storageWin.XMLHttpRequest();
+  chimeXhr.open('GET', REAL_CHIME_URL, true);
+  chimeXhr.responseType = 'arraybuffer';
+  chimeXhr.send();
+  assert.equal(getItemCalls, 2);
 });
 
 test('XHR passes straight through when disabled or URL does not match, and reacts dynamically', () => {
