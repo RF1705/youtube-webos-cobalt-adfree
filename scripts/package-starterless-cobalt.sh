@@ -50,7 +50,8 @@ fi
 
 # This diagnostic branch requires the native Gold-safe log bridge. Do not
 # silently reuse a regular runtime artifact that drops JavaScript diagnostics.
-if ! grep -aFq 'ytafMediaDiagnosticLog' "$build_dir/cobalt"; then
+if ! grep -aFq 'ytafMediaDiagnosticLog' "$build_dir/cobalt" ||
+   ! grep -aFq '[YTAF media] Native bridge registered' "$build_dir/cobalt"; then
   echo "Issue #202 diagnostic package requires a fresh diagnostic Cobalt build." >&2
   exit 5
 fi
