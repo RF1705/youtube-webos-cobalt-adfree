@@ -9,6 +9,8 @@
 #include <stdlib.h>
 #include <unistd.h>
 #include <sys/stat.h>
+#include <sys/file.h>
+#include <stdio.h>
 
 #include <cstddef>
 #include <string>
@@ -51,11 +53,8 @@ inline std::string GetSelfExecutablePath() {
   return std::string(exe_path, static_cast<std::size_t>(length));
 }
 
-// A nonempty savegame is evidence of existing state, not proof of a valid
-// login. Cache directories, temporary savegames and timestamps are not reliable
-// evidence of which profile belongs to the user.
-enum class CobaltStorageState { kAbsent, kPresent, kUnknown };
-
+// Only finalized, nonempty Starboard savegames are migrated. Cache files,
+// empty placeholders and unfinished temporary writes are not login state.
 inline bool IsCobaltSavegameName(const std::string& name) {
   const std::string prefix = ".starboard.";
   const std::string suffix = ".storage";
@@ -63,33 +62,6 @@ inline bool IsCobaltSavegameName(const std::string& name) {
          (name.size() > prefix.size() + suffix.size() &&
           name.compare(0, prefix.size(), prefix) == 0 &&
           name.compare(name.size() - suffix.size(), suffix.size(), suffix) == 0);
-}
-
-inline CobaltStorageState GetCobaltStorageState(const std::string& path) {
-  DIR* dir = opendir(path.c_str());
-  if (!dir) return CobaltStorageState::kUnknown;
-  CobaltStorageState result = CobaltStorageState::kAbsent;
-  for (;;) {
-    errno = 0;
-    const struct dirent* entry = readdir(dir);
-    if (!entry) {
-      if (errno) result = CobaltStorageState::kUnknown;
-      break;
-    }
-    const std::string name(entry->d_name);
-    if (!IsCobaltSavegameName(name)) continue;
-    struct stat info;
-    if (stat((path + "/" + name).c_str(), &info) != 0) {
-      result = CobaltStorageState::kUnknown;
-      continue;
-    }
-    if (S_ISREG(info.st_mode) && info.st_size > 0) {
-      result = CobaltStorageState::kPresent;
-      break;
-    }
-  }
-  closedir(dir);
-  return result;
 }
 
 inline bool IsSameStorageDirectory(const std::string& a, const std::string& b) {
@@ -100,33 +72,152 @@ inline bool IsSameStorageDirectory(const std::string& a, const std::string& b) {
          left.st_ino == right.st_ino;
 }
 
-// This marker records a previously selected packaged storage directory. It
-// never modifies a savegame and is only consulted when BOTH locations contain
-// state. In particular it cannot redirect a rooted profile into empty storage.
-inline std::string PackagedStorageMarker(const std::string& storage) {
-  return storage + "/.ytaf-storage-selected";
+inline std::string StorageMigrationMarker(const std::string& storage) {
+  return storage + "/.ytaf-storage-migrated-v1";
 }
 
-inline bool HasPackagedStorageMarker(const std::string& storage) {
+inline bool StorageMigrationComplete(const std::string& storage) {
   struct stat info;
-  return lstat(PackagedStorageMarker(storage).c_str(), &info) == 0 &&
+  return lstat(StorageMigrationMarker(storage).c_str(), &info) == 0 &&
          S_ISREG(info.st_mode);
 }
 
-inline void RememberPackagedStorage(const std::string& storage) {
-  const int fd = open(PackagedStorageMarker(storage).c_str(),
-                      O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0664);
-  if (fd >= 0) close(fd);
+// Serialize migration against simultaneous launches. Never remove the lock
+// file: another process may already be waiting on its inode.
+class StorageMigrationLock {
+ public:
+  explicit StorageMigrationLock(const std::string& storage)
+      : fd_(open((storage + "/.ytaf-storage-migration.lock").c_str(),
+                 O_RDWR | O_CREAT | O_NOFOLLOW, 0600)) {
+    if (fd_ >= 0) {
+      struct stat info;
+      if (fstat(fd_, &info) != 0 || !S_ISREG(info.st_mode) ||
+          flock(fd_, LOCK_EX) != 0) {
+        close(fd_);
+        fd_ = -1;
+      }
+    }
+  }
+  ~StorageMigrationLock() { if (fd_ >= 0) close(fd_); }
+  bool valid() const { return fd_ >= 0; }
+  StorageMigrationLock(const StorageMigrationLock&) = delete;
+  StorageMigrationLock& operator=(const StorageMigrationLock&) = delete;
+ private:
+  int fd_;
+};
+
+inline bool CollectLegacyStorageFiles(const std::string& app_dir,
+                                      std::vector<std::string>* names) {
+  DIR* dir = opendir(app_dir.c_str());
+  if (!dir) return false;
+  bool ok = true;
+  for (;;) {
+    errno = 0;
+    const struct dirent* entry = readdir(dir);
+    if (!entry) {
+      if (errno) ok = false;
+      break;
+    }
+    const std::string name(entry->d_name);
+    if (!IsCobaltSavegameName(name) && name != ".ytaf-visualizer-mode") {
+      continue;
+    }
+    struct stat info;
+    if (lstat((app_dir + "/" + name).c_str(), &info) != 0 ||
+        !S_ISREG(info.st_mode)) {
+      ok = false;
+      break;
+    }
+    if (info.st_size > 0) names->push_back(name);
+  }
+  closedir(dir);
+  return ok;
+}
+
+enum class StorageMigrationResult { kAlreadyComplete, kMigrated, kFresh,
+                                    kFailed };
+
+// storage/ is the only supported persistent home after migration. The old
+// app-directory savegame intentionally wins a same-name conflict ONCE.
+// POSIX rename atomically replaces the destination and removes the old name.
+// Both directories are in the packaged app, on the same filesystem. If a
+// move fails, leave that source intact and don't launch with partial state;
+// a later start can resume moving the remaining files. No backup is created.
+inline StorageMigrationResult MigrateLegacyStorage(
+    const std::string& app_dir, const std::string& storage) {
+  if (StorageMigrationComplete(storage)) {
+    return StorageMigrationResult::kAlreadyComplete;
+  }
+  StorageMigrationLock lock(storage);
+  if (!lock.valid()) return StorageMigrationResult::kFailed;
+  if (StorageMigrationComplete(storage)) {
+    return StorageMigrationResult::kAlreadyComplete;
+  }
+  struct stat marker_info;
+  if (lstat(StorageMigrationMarker(storage).c_str(), &marker_info) == 0 ||
+      errno != ENOENT) {
+    return StorageMigrationResult::kFailed;
+  }
+
+  std::vector<std::string> names;
+  if (!CollectLegacyStorageFiles(app_dir, &names)) {
+    return StorageMigrationResult::kFailed;
+  }
+  // Reject nonregular destinations before moving any file. In particular,
+  // don't follow a symlink or replace a directory.
+  for (const auto& name : names) {
+    struct stat target;
+    if (lstat((storage + "/" + name).c_str(), &target) == 0) {
+      if (!S_ISREG(target.st_mode)) return StorageMigrationResult::kFailed;
+    } else if (errno != ENOENT) {
+      return StorageMigrationResult::kFailed;
+    }
+  }
+  for (const auto& name : names) {
+    const std::string source = app_dir + "/" + name;
+    const std::string destination = storage + "/" + name;
+    struct stat source_info, destination_info;
+    if (lstat(source.c_str(), &source_info) != 0 ||
+        !S_ISREG(source_info.st_mode)) {
+      return StorageMigrationResult::kFailed;
+    }
+    // rename() is a no-op for two hard links to the same inode.
+    if (lstat(destination.c_str(), &destination_info) == 0 &&
+        source_info.st_dev == destination_info.st_dev &&
+        source_info.st_ino == destination_info.st_ino) {
+      if (unlink(source.c_str()) != 0) return StorageMigrationResult::kFailed;
+    } else if (rename(source.c_str(), destination.c_str()) != 0) {
+      return StorageMigrationResult::kFailed;
+    }
+  }
+
+  // Flush both directory updates before committing the one-time marker.
+  if (!names.empty()) {
+    for (const auto& directory : {app_dir, storage}) {
+      const int dir_fd = open(directory.c_str(), O_RDONLY | O_DIRECTORY);
+      if (dir_fd < 0) return StorageMigrationResult::kFailed;
+      const bool synced = fsync(dir_fd) == 0;
+      close(dir_fd);
+      if (!synced) return StorageMigrationResult::kFailed;
+    }
+  }
+
+  // Commit only after every move succeeds. Subsequent launches never import
+  // stale files from the app root, even if the packaged profile is reset.
+  const int fd = open(StorageMigrationMarker(storage).c_str(),
+                      O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
+  if (fd < 0) return StorageMigrationResult::kFailed;
+  if (close(fd) != 0) return StorageMigrationResult::kFailed;
+  return names.empty() ? StorageMigrationResult::kFresh
+                       : StorageMigrationResult::kMigrated;
 }
 
 enum class WebosStorageReason {
-  kHome,
-  kHomeNotWritable,
   kPackagedState,
   kFreshInstall,
-  kAmbiguousHome,
-  kRememberedStorage,
+  kMigrated,
   kStorageUnavailable,
+  kMigrationFailed,
   kNoWritableDirectory,
 };
 
@@ -144,50 +235,26 @@ inline std::string SelectWebosStorageDirectory(
   const std::string storage =
       app_dir.empty() ? std::string() : app_dir + "/storage";
   if (storage_candidate) *storage_candidate = storage;
-  const auto select = [&](const std::string& dir, bool fallback,
-                          WebosStorageReason why) {
-    if (fell_back) *fell_back = fallback;
+  const auto select = [&](const std::string& dir, WebosStorageReason why) {
+    if (fell_back) *fell_back = !dir.empty() && !IsSameStorageDirectory(home, dir);
     if (reason) *reason = why;
     return dir;
   };
-
-  const bool home_writable = IsWritableStorageDirectory(home);
-  const bool storage_writable = IsWritableStorageDirectory(storage);
-  if (!home_writable) {
-    if (storage_writable) {
-      return select(storage, true, WebosStorageReason::kHomeNotWritable);
-    }
-    return select("", false, WebosStorageReason::kNoWritableDirectory);
+  if (storage.empty() || !IsWritableStorageDirectory(storage) ||
+      IsSameStorageDirectory(app_dir, storage)) {
+    return select("", WebosStorageReason::kStorageUnavailable);
   }
-  // An unrelated writable HOME always retains its original precedence.
-  if (!IsSameStorageDirectory(home, app_dir)) {
-    return select(home, false, WebosStorageReason::kHome);
+  switch (MigrateLegacyStorage(app_dir, storage)) {
+    case StorageMigrationResult::kAlreadyComplete:
+      return select(storage, WebosStorageReason::kPackagedState);
+    case StorageMigrationResult::kFresh:
+      return select(storage, WebosStorageReason::kFreshInstall);
+    case StorageMigrationResult::kMigrated:
+      return select(storage, WebosStorageReason::kMigrated);
+    case StorageMigrationResult::kFailed:
+      return select("", WebosStorageReason::kMigrationFailed);
   }
-  if (!storage_writable || IsSameStorageDirectory(home, storage)) {
-    return select(home, false, WebosStorageReason::kStorageUnavailable);
-  }
-
-  const auto home_state = GetCobaltStorageState(home);
-  const auto storage_state = GetCobaltStorageState(storage);
-  if (home_state == CobaltStorageState::kUnknown ||
-      storage_state == CobaltStorageState::kUnknown) {
-    return select(home, false, WebosStorageReason::kAmbiguousHome);
-  }
-  if (home_state == CobaltStorageState::kPresent) {
-    if (storage_state == CobaltStorageState::kPresent) {
-      if (HasPackagedStorageMarker(storage)) {
-        return select(storage, true, WebosStorageReason::kRememberedStorage);
-      }
-      // Both profiles may be legitimate. Preserve v3.0.0 precedence until a
-      // normal Developer Mode launch establishes which directory it uses.
-      return select(home, false, WebosStorageReason::kAmbiguousHome);
-    }
-    return select(home, false, WebosStorageReason::kHome);
-  }
-  return select(storage, true,
-                storage_state == CobaltStorageState::kPresent
-                    ? WebosStorageReason::kPackagedState
-                    : WebosStorageReason::kFreshInstall);
+  return select("", WebosStorageReason::kMigrationFailed);
 }
 
 // Shared by Cobalt and the visualizer. Resolve once per process, so a savegame
@@ -206,7 +273,6 @@ inline WebosStorageResolution ResolveWebosStorageDirectoryOnce() {
   result.selected = SelectWebosStorageDirectory(
       result.home, GetSelfExecutablePath(), &result.fell_back, &result.storage,
       &result.reason);
-  if (result.fell_back) RememberPackagedStorage(result.selected);
   return result;
 }
 
