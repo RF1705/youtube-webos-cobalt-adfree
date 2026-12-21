@@ -48,6 +48,7 @@ export default {
     startupPageSubscriptions: 'Abos',
     startupPageShorts: 'Shorts',
     startupPageLibrary: 'Mediathek',
+    muteStartupSound: 'Startton stummschalten',
     autoLogin: 'Kontoauswahl automatisch überspringen',
     sponsorblock: 'SponsorBlock aktivieren',
     ryd: 'Dislike-Zahlen anzeigen',

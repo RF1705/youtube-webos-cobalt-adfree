@@ -48,6 +48,7 @@ export default {
     startupPageSubscriptions: 'Iscrizioni',
     startupPageShorts: 'Shorts',
     startupPageLibrary: 'Raccolta',
+    muteStartupSound: 'Disattiva suono di avvio',
     autoLogin: 'Salta automaticamente la selezione account',
     sponsorblock: 'Attiva SponsorBlock',
     ryd: 'Mostra numero di non mi piace',

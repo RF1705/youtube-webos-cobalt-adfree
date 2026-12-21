@@ -155,6 +155,7 @@ function renderUiForLocale(navigatorLanguages, initialQualityPreference = 'auto'
   const configValues = {
     enableAdBlock: true,
     startupPage: 'home',
+    muteStartupSound: false,
     qualityPreference: initialQualityPreference,
     disableAv1: false,
     enableAutoLogin: false,
@@ -550,6 +551,8 @@ test('General skips collapsed DeArrow options and preserves individual choices',
   ui.key('Green', 404);
   ui.key('ArrowRight', 39);
   down();
+  down();
+  assert.equal(ui.active().id, '__mute_startup_sound');
   down();
   down();
   assert.equal(ui.active().id, '__dearrow');

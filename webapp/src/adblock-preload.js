@@ -6,6 +6,11 @@ import {
   DISABLE_AV1_CONFIG_KEY,
   installAv1Capabilities
 } from './av1-capabilities.mjs';
+import {
+  MUTE_STARTUP_SOUND_CONFIG_KEY,
+  installStartupSoundBlocker,
+  readStoredMuteStartupSound
+} from './startup-sound-blocker.mjs';
 import { installDeepLinkHook } from './deep-link-hook.mjs';
 import { stripYouTubeAds, stripAdditionalYouTubeAds } from './ad-response-filter.mjs';
 import { stripSponsoredQrCodePopups } from './sponsored-qr-code-block.mjs';
@@ -24,6 +29,13 @@ installPlaybackSpeedCapabilities(window);
 installAv1Capabilities(window, () =>
   Boolean(configRead(DISABLE_AV1_CONFIG_KEY))
 );
+installStartupSoundBlocker(window, () => {
+  const stored = readStoredMuteStartupSound(window);
+  if (typeof stored === 'boolean') {
+    return stored;
+  }
+  return Boolean(configRead(MUTE_STARTUP_SOUND_CONFIG_KEY));
+});
 installDeepLinkHook(window);
 installDeArrowPreload();
 
