@@ -7,9 +7,9 @@ export default {
     sbChannelExceptions: "Wyjątki kanałów",
     sbChannelNameUnknown: "Nazwa kanału niedostępna",
     sbChannelUnavailable: "Odtwórz film, aby wybrać kanał",
-    sbEnableChannel: "Włącz pomijanie na tym kanale",
-    sbExcludeChannel: "Nigdy nie pomijaj na tym kanale",
-    sbRemoveException: "Usuń wybrany wyjątek",
+    sbEnableChannel: "Włącz pomijanie na bieżącym kanale",
+    sbExcludeChannel: "Dodaj bieżący kanał",
+    sbRemoveException: "Usuń",
     sbNoExceptions: "Brak zapisanych wyjątków",
     sbExceptionFull: "Lista wyjątków jest pełna",
 

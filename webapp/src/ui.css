@@ -386,3 +386,15 @@
 .ytaf-channel-action .choice-value[aria-disabled='true'] {
   opacity: 0.55;
 }
+
+.ytaf-channel-list-row .choice-value {
+  flex: 0 0 auto;
+  min-width: 0;
+  white-space: normal;
+}
+
+.ytaf-channel-list-row .desc {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: break-word;
+}

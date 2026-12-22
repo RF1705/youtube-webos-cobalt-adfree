@@ -93,7 +93,7 @@ You can also drag the slider using the Magic Remote pointer. Changes take effect
 
 Under **GREEN → SponsorBlock**, choose a mode for each segment category: **Auto skip**, **Ask first**, **Markers only**, or **Off**. Existing enabled categories keep auto-skipping; disabled categories stay off. With Ask first, press **OK** (or click the hint with the Magic Remote) while the unobtrusive skip hint is visible. Doing nothing keeps the video playing.
 
-While watching a video, open **Channel exceptions** at the top of SponsorBlock settings to disable skipping for that channel. The submenu displays channel names whenever available and automatically updates older ID-only entries when the app learns their names. Timeline markers remain visible for enabled categories. Saved exceptions can be cycled through and removed directly from the settings menu. Exceptions are identified by channel ID and stored locally; skipping waits for matching channel metadata whenever exceptions exist.
+While watching a video, select **Add current channel** at the top of SponsorBlock settings to disable skipping for that channel. Open **Channel exceptions** to see all saved channels and select **Remove** next to any entry. The app displays channel names whenever available and can look up missing names from YouTube when the settings are open. Timeline markers remain visible for enabled categories. Exceptions are identified by channel ID and stored locally; skipping waits for matching channel metadata whenever exceptions exist.
 
 ### DeArrow settings
 

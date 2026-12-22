@@ -7,9 +7,9 @@ export default {
     sbChannelExceptions: "Kanalausnahmen",
     sbChannelNameUnknown: "Kanalname nicht verfügbar",
     sbChannelUnavailable: "Video starten, um den Kanal auszuwählen",
-    sbEnableChannel: "Überspringen für diesen Kanal aktivieren",
-    sbExcludeChannel: "Auf diesem Kanal nie überspringen",
-    sbRemoveException: "Ausgewählte Ausnahme entfernen",
+    sbEnableChannel: "Aktuellen Kanal freigeben",
+    sbExcludeChannel: "Aktuellen Kanal hinzufügen",
+    sbRemoveException: "Entfernen",
     sbNoExceptions: "Keine gespeicherten Ausnahmen",
     sbExceptionFull: "Ausnahmeliste ist voll",
 

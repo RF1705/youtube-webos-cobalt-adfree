@@ -99,7 +99,7 @@ export function rememberChannel(win, response) {
 
 export function knownChannelName(win, id) {
   const cached = (win.__ytafSponsorChannels || []).find(item => item.id === id && channelName(item.name));
-  return channelName(cached?.name);
+  return channelName(cached?.name) || channelName(win.__ytafResolvedChannelNames?.[id]);
 }
 
 export function currentChannel(win, doc, videoId = playbackVideoId(win, doc)) {
