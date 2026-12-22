@@ -8,7 +8,7 @@ export default {
     sbChannelExceptions: "Исключения каналов",
     sbChannelNameUnknown: "Название канала недоступно",
     sbChannelUnavailable: "Запустите видео для выбора канала",
-    sbEnableChannel: "Включить пропуск для текущего канала",
+    sbEnableChannel: "Удалить текущий канал",
     sbExcludeChannel: "Добавить текущий канал",
     sbRemoveException: "Удалить",
     sbNoExceptions: "Нет сохранённых исключений",

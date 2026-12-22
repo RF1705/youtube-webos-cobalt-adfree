@@ -828,7 +828,7 @@ test('channel exceptions show a real list above category modes and support direc
   assert.equal(secondControl.tabIndex,-1);
   assert.equal(ui.active(),menu);
   ui.click('__sb_channel_toggle');
-  assert.equal(toggle.textContent,'Aktuellen Kanal freigeben');
+  assert.equal(toggle.textContent,'Aktuellen Kanal entfernen');
   assert.equal(ui.getConfig('sponsorBlockExcludedChannels').length,2);
   ui.click('__sb_channel_menu');
   assert.ok(panel.contains(ui.getElement('__sb_exception_'+current.id)));

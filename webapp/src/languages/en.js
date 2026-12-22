@@ -7,7 +7,7 @@ export default {
     sbChannelExceptions: "Channel exceptions",
     sbChannelNameUnknown: "Channel name unavailable",
     sbChannelUnavailable: "Play a video to select its channel",
-    sbEnableChannel: "Re-enable skipping for current channel",
+    sbEnableChannel: "Remove current channel",
     sbExcludeChannel: "Add current channel",
     sbRemoveException: "Remove",
     sbNoExceptions: "No saved exceptions",

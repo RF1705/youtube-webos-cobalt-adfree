@@ -7,7 +7,7 @@ export default {
     sbChannelExceptions: "Eccezioni canali",
     sbChannelNameUnknown: "Nome del canale non disponibile",
     sbChannelUnavailable: "Riproduci un video per scegliere il canale",
-    sbEnableChannel: "Riattiva i salti per il canale attuale",
+    sbEnableChannel: "Rimuovi il canale attuale",
     sbExcludeChannel: "Aggiungi il canale attuale",
     sbRemoveException: "Rimuovi",
     sbNoExceptions: "Nessuna eccezione salvata",

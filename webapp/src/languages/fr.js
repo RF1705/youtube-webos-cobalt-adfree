@@ -7,7 +7,7 @@ export default {
     sbChannelExceptions: "Exceptions de chaînes",
     sbChannelNameUnknown: "Nom de chaîne indisponible",
     sbChannelUnavailable: "Lancez une vidéo pour choisir la chaîne",
-    sbEnableChannel: "Réactiver le saut pour la chaîne actuelle",
+    sbEnableChannel: "Retirer la chaîne actuelle",
     sbExcludeChannel: "Ajouter la chaîne actuelle",
     sbRemoveException: "Supprimer",
     sbNoExceptions: "Aucune exception enregistrée",

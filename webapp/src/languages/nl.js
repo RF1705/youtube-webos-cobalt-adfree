@@ -7,7 +7,7 @@ export default {
     sbChannelExceptions: "Kanaaluitzonderingen",
     sbChannelNameUnknown: "Kanaalnaam niet beschikbaar",
     sbChannelUnavailable: "Speel een video af om het kanaal te kiezen",
-    sbEnableChannel: "Overslaan voor huidig kanaal inschakelen",
+    sbEnableChannel: "Huidig kanaal verwijderen",
     sbExcludeChannel: "Huidig kanaal toevoegen",
     sbRemoveException: "Verwijderen",
     sbNoExceptions: "Geen opgeslagen uitzonderingen",
