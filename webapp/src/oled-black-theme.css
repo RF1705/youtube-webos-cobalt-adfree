@@ -9,8 +9,9 @@
  *
  * Page roots and browse surfaces are scoped to non-playback pages. On
  * WEB_PAGE_TYPE_WATCH, only the explicitly identified native sidesheet
- * content is themed; never paint the fullscreen overlay or player hosts.
- * The runtime marks only verified right-hand panels, not fullscreen hosts.
+ * content and its already-opaque player backdrop are themed. The runtime
+ * marks them only while a verified right-hand panel is visible; never paint
+ * the fullscreen overlay or transparent video surfaces.
  * WEB_PAGE_TYPE_SHORTS stays untouched to protect video punch-through.
  *
  * Uses background-color (never background: shorthand) on YouTube surfaces
@@ -87,9 +88,17 @@ html.ytaf-oled-black:not(.ytaf-oled-preview-playing) body.WEB_PAGE_TYPE_BROWSE .
 /*
  * The controller labels only visible, right-hand, dark sidesheets inside
  * ytlr-animated-overlay. Closure-renamed class names are not required.
- * Never set a background on the fullscreen host or player container.
+ * The fullscreen overlay itself is never painted.
  */
 html.ytaf-oled-black body.WEB_PAGE_TYPE_WATCH ytlr-animated-overlay > div.ytaf-oled-watch-panel {
+  background-color: #000000 !important;
+}
+
+/*
+ * Only active with a detected sidesheet and an already opaque gray backdrop.
+ * Changing just background-color preserves the existing video layer geometry.
+ */
+html.ytaf-oled-black body.WEB_PAGE_TYPE_WATCH ytlr-app > ytlr-player-container.ytaf-oled-watch-backdrop {
   background-color: #000000 !important;
 }
 

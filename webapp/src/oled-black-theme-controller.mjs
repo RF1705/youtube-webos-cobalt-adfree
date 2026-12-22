@@ -77,14 +77,15 @@ export function syncOledPreviewState(enabled, doc) {
 
 
 export const OLED_WATCH_PANEL_CLASS = 'ytaf-oled-watch-panel';
+export const OLED_WATCH_BACKDROP_CLASS = 'ytaf-oled-watch-backdrop';
 
 function isWatchPage(doc) {
   return Boolean(doc.body && doc.body.classList.contains('WEB_PAGE_TYPE_WATCH') &&
     !doc.body.classList.contains('WEB_PAGE_TYPE_SHORTS'));
 }
 
-// Only a visible, narrow right-hand panel may be painted. The fullscreen
-// overlay/player container must never be painted, even with a sidesheet open.
+// Only a visible, narrow right-hand panel enables the watch theme.
+// Never paint transparent video surfaces or the fullscreen overlay.
 export function isOledWatchPanel(panel, view) {
   if (!panel || !view || !view.innerWidth || !view.innerHeight ||
       typeof panel.getBoundingClientRect !== 'function' ||
@@ -108,6 +109,7 @@ export function isOledWatchPanel(panel, view) {
 function installWatchPanelTracking(doc) {
   const view = doc.defaultView;
   const marked = new Set();
+  const backdrops = new Set();
   let observer = null;
   let frame = null;
   let enabled = false;
@@ -115,6 +117,31 @@ function installWatchPanelTracking(doc) {
   function clear() {
     for (const panel of marked) panel.classList.remove(OLED_WATCH_PANEL_CLASS);
     marked.clear();
+    for (const backdrop of backdrops) backdrop.classList.remove(OLED_WATCH_BACKDROP_CLASS);
+    backdrops.clear();
+  }
+
+  function syncBackdrops(hasPanel) {
+    const next = new Set();
+    if (hasPanel) {
+      // Only replace an existing opaque gray background, never introduce one
+      // on a transparent video punch-through surface.
+      for (const backdrop of doc.querySelectorAll('ytlr-app > ytlr-player-container')) {
+        const color = view.getComputedStyle(backdrop).backgroundColor;
+        if (color === 'rgb(15, 15, 15)' ||
+            (backdrops.has(backdrop) && color === 'rgb(0, 0, 0)')) {
+          next.add(backdrop);
+        }
+      }
+    }
+    for (const backdrop of backdrops) {
+      if (!next.has(backdrop)) backdrop.classList.remove(OLED_WATCH_BACKDROP_CLASS);
+    }
+    for (const backdrop of next) {
+      if (!backdrops.has(backdrop)) backdrop.classList.add(OLED_WATCH_BACKDROP_CLASS);
+    }
+    backdrops.clear();
+    for (const backdrop of next) backdrops.add(backdrop);
   }
 
   function scan() {
@@ -134,6 +161,7 @@ function installWatchPanelTracking(doc) {
     }
     marked.clear();
     for (const panel of next) marked.add(panel);
+    syncBackdrops(next.size > 0);
   }
 
   function schedule() {
@@ -152,12 +180,15 @@ function installWatchPanelTracking(doc) {
     if (record.target === doc.body) return true;
     const target = record.target;
     if (target.closest && target.closest('ytlr-animated-overlay')) return true;
+    if (marked.size && target.localName === 'ytlr-player-container') return true;
     if (record.type !== 'childList') return false;
     for (const nodes of [record.addedNodes, record.removedNodes]) {
       for (const node of nodes) {
         if (node.nodeType === 1 &&
             (node.localName === 'ytlr-animated-overlay' ||
-              (node.querySelector && node.querySelector('ytlr-animated-overlay')))) return true;
+              (marked.size && node.localName === 'ytlr-player-container') ||
+              (node.querySelector && node.querySelector(marked.size
+                ? 'ytlr-animated-overlay, ytlr-player-container' : 'ytlr-animated-overlay')))) return true;
       }
     }
     return false;
