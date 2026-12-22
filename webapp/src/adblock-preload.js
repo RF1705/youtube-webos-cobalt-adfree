@@ -1,3 +1,4 @@
+import { rememberChannel } from './sponsorblock-policy.mjs';
 import { installDeArrowPreload } from './dearrow-preload.js';
 import { configRead } from './config.js';
 import { applyNonDolbyGain, NON_DOLBY_GAIN_KEY } from './non-dolby-gain.mjs';
@@ -247,6 +248,8 @@ if (!window.__ytafPreloadExecuted) {
       try {
         const value = downstreamParse.apply(this, arguments);
         const guideResponse = isGuideResponse(value);
+
+        rememberChannel(window, value);
 
         if (guideResponse) {
           captureGuideResponse(value);

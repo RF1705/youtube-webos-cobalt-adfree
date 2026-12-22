@@ -1,5 +1,18 @@
 export default {
   ui: {
+    sbMode_auto: "Auto skip",
+    sbMode_ask: "Ask first",
+    sbMode_markers: "Markers only",
+    sbMode_off: "Off",
+    sbChannelExceptions: "Channel exceptions",
+    sbChannelNameUnknown: "Channel name unavailable",
+    sbChannelUnavailable: "Play a video to select its channel",
+    sbEnableChannel: "Remove current channel",
+    sbExcludeChannel: "Add current channel",
+    sbRemoveException: "Remove",
+    sbNoExceptions: "No saved exceptions",
+    sbExceptionFull: "Exception list is full",
+
     autoSubtitles: "Automatically enable subtitles",
     menuUnknown: "Unknown",
     menuTvModel: "TV model",
@@ -93,6 +106,7 @@ export default {
     playbackSpeed: 'Playback speed: {rate}x'
   },
   sponsorBlock: {
+    askSkip: "OK · Skip {category}",
     sponsor: 'sponsor',
     intro: 'intro',
     outro: 'outro',

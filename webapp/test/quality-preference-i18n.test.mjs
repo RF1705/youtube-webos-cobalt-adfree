@@ -1,3 +1,4 @@
+import * as sponsorPolicy from '../src/sponsorblock-policy.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
@@ -54,7 +55,7 @@ function loadLanguageHelpers(navigatorLanguages) {
   return context;
 }
 
-function renderUiForLocale(navigatorLanguages, initialQualityPreference = 'auto', nativeGain = false, nativeInfo = undefined) {
+function renderUiForLocale(navigatorLanguages, initialQualityPreference = 'auto', nativeGain = false, nativeInfo = undefined, sponsorFixture = {}) {
   const gainCalls = [];
   const blueCalls = [];
   const elementsById = new Map();
@@ -175,6 +176,7 @@ function renderUiForLocale(navigatorLanguages, initialQualityPreference = 'auto'
     onScreenClockPosition: 'top-right',
     onScreenClockFormat: '24h',
     visualizerAutoStartMinutes: 0,
+    sponsorBlockExcludedChannels: sponsorFixture.saved || [],
     enableSponsorBlock: true,
     enableSponsorBlockSponsor: true,
     enableSponsorBlockIntro: true,
@@ -264,6 +266,10 @@ function renderUiForLocale(navigatorLanguages, initialQualityPreference = 'auto'
     configWrite: (key, value) => {
       configValues[key] = value;
     },
+    ...sponsorPolicy,
+    ...(sponsorFixture.channel ? {currentChannel: () => sponsorFixture.channel} : {}),
+    sponsorBlockCategories: ['sponsor','intro','outro','interaction','selfpromo','music_offtopic','preview','filler','hook'],
+    sponsorBlockCategoryConfig: {sponsor:'enableSponsorBlockSponsor',intro:'enableSponsorBlockIntro',outro:'enableSponsorBlockOutro',interaction:'enableSponsorBlockInteraction',selfpromo:'enableSponsorBlockSelfPromo',music_offtopic:'enableSponsorBlockMusicOfftopic',preview:'enableSponsorBlockPreview',filler:'enableSponsorBlockFiller',hook:'enableSponsorBlockHook'},
     sponsorBlockCategoryColors: {
       sponsor: '#00d400',
       intro: '#00ffff',
@@ -786,4 +792,50 @@ test('Playback mounts localized visualizer auto-start selector and cycles across
   de.click('__visualizer_auto_start');
   assert.equal(de.getConfig('visualizerAutoStartMinutes'), 15);
   assert.equal(deControl.textContent, '15 Min.');
+});
+
+test('channel exceptions show a real list above category modes and support direct removal', () => {
+  const first = {id:'UC'+'a'.repeat(22),name:'Example One'};
+  const second = {id:'UC'+'b'.repeat(22),name:'Example Two'};
+  const current = {id:'UC'+'c'.repeat(22),name:'Current',videoId:'abcdefghijk'};
+  const ui = renderUiForLocale(['de'], 'auto', false, undefined, {saved:[first,second],channel:current});
+  const page = ui.getElement('__ytaf_page_sponsorblock');
+  const menu = ui.getElement('__sb_channel_menu');
+  const panel = ui.getElement('__sb_channel_panel');
+  const toggle = ui.getElement('__sb_channel_toggle');
+  const categories = ui.getElement('__sponsorblock_sponsor').parentElement.parentElement;
+  const firstControl = ui.getElement('__sb_exception_'+first.id);
+  const secondControl = ui.getElement('__sb_exception_'+second.id);
+  assert.ok(page.children.indexOf(menu.parentElement) < page.children.indexOf(categories));
+  assert.equal(panel.style.display,'none');
+  assert.equal(toggle.textContent,'Aktuellen Kanal hinzufügen');
+  assert.equal(firstControl.tabIndex,-1);
+  ui.key('Green',404);
+  ui.click('__ytaf_category_sponsorblock');
+  ui.click('__sb_channel_menu');
+  assert.equal(menu.getAttribute('aria-expanded'),'true');
+  assert.equal(panel.style.display,'block');
+  assert.equal(firstControl.parentElement.children[0].textContent,'Example One');
+  assert.equal(secondControl.parentElement.children[0].textContent,'Example Two');
+  assert.equal(firstControl.tabIndex,1402);
+  ui.key('ArrowDown',40);
+  assert.equal(ui.active(),firstControl);
+  ui.key('Enter',13);
+  assert.deepEqual(Array.from(ui.getConfig('sponsorBlockExcludedChannels'), channel=>channel.id),[second.id]);
+  assert.equal(ui.active(),secondControl);
+  ui.key('Escape',27);
+  assert.equal(panel.style.display,'none');
+  assert.equal(secondControl.tabIndex,-1);
+  assert.equal(ui.active(),menu);
+  ui.click('__sb_channel_toggle');
+  assert.equal(toggle.textContent,'Aktuellen Kanal entfernen');
+  assert.equal(ui.getConfig('sponsorBlockExcludedChannels').length,2);
+  ui.click('__sb_channel_menu');
+  assert.ok(panel.contains(ui.getElement('__sb_exception_'+current.id)));
+  ui.click('__sb_exception_'+second.id);
+  assert.equal(ui.getConfig('sponsorBlockExcludedChannels').length,1);
+  ui.click('__sb_channel_toggle');
+  assert.equal(toggle.textContent,'Aktuellen Kanal hinzufügen');
+  assert.equal(ui.getConfig('sponsorBlockExcludedChannels').length,0);
+  assert.equal(menu.textContent,'Kanalausnahmen (0) ▾');
 });

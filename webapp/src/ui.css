@@ -345,3 +345,56 @@
   color: #a4ffbf;
   font-weight: bold;
 }
+
+.ytaf-sponsorblock-prompt {
+  position: fixed;
+  right: 4%;
+  top: 8%;
+  z-index: 2147483645;
+  color: #fff;
+  background: rgba(15, 17, 20, 0.94);
+  border: 1px solid rgba(255,255,255,0.28);
+  border-left: 5px solid #00d400;
+  border-radius: 7px;
+  padding: 14px 20px;
+  font: inherit;
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+
+/* Compact nested channel management, above the per-category modes. */
+.ytaf-channel-panel {
+  margin: 4px 0 10px 12px;
+  padding: 6px 8px;
+  border-left: 2px solid rgba(68, 204, 102, 0.6);
+}
+
+.ytaf-channel-title {
+  color: rgba(255,255,255,0.9);
+  font-size: 0.86rem;
+  padding: 5px 10px;
+  overflow-wrap: break-word;
+}
+
+.ytaf-channel-action .choice-value {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: break-word;
+}
+
+.ytaf-channel-action .choice-value[aria-disabled='true'] {
+  opacity: 0.55;
+}
+
+.ytaf-channel-list-row .choice-value {
+  flex: 0 0 auto;
+  min-width: 0;
+  white-space: normal;
+}
+
+.ytaf-channel-list-row .desc {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: break-word;
+}

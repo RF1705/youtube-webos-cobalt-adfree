@@ -1,5 +1,18 @@
 export default {
   ui: {
+    sbMode_auto: "Automatisch overslaan",
+    sbMode_ask: "Eerst vragen",
+    sbMode_markers: "Alleen markeren",
+    sbMode_off: "Uit",
+    sbChannelExceptions: "Kanaaluitzonderingen",
+    sbChannelNameUnknown: "Kanaalnaam niet beschikbaar",
+    sbChannelUnavailable: "Speel een video af om het kanaal te kiezen",
+    sbEnableChannel: "Huidig kanaal verwijderen",
+    sbExcludeChannel: "Huidig kanaal toevoegen",
+    sbRemoveException: "Verwijderen",
+    sbNoExceptions: "Geen opgeslagen uitzonderingen",
+    sbExceptionFull: "Uitzonderingslijst is vol",
+
     autoSubtitles: "Ondertiteling automatisch inschakelen",
     menuUnknown: "Onbekend",
     menuTvModel: "Tv-model",
@@ -74,6 +87,7 @@ export default {
     playbackSpeed: 'Afspeelsnelheid: {rate}x'
   },
   sponsorBlock: {
+    askSkip: "OK · {category} overslaan",
     sponsor: 'sponsor', intro: 'intro', outro: 'outro', interaction: 'interactie', selfpromo: 'zelfpromotie',
     music_offtopic: 'off-topic', preview: 'vooruitblik', filler: 'opvulling', hook: 'groet', skipping: 'Overslaan'
   }
