@@ -5,6 +5,7 @@ export default {
     sbMode_markers: "Markers only",
     sbMode_off: "Off",
     sbChannelExceptions: "Channel exceptions",
+    sbChannelNameUnknown: "Channel name unavailable",
     sbChannelUnavailable: "Play a video to select its channel",
     sbEnableChannel: "Enable skipping for this channel",
     sbExcludeChannel: "Never skip on this channel",

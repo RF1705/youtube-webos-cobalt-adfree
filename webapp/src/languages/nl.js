@@ -5,6 +5,7 @@ export default {
     sbMode_markers: "Alleen markeren",
     sbMode_off: "Uit",
     sbChannelExceptions: "Kanaaluitzonderingen",
+    sbChannelNameUnknown: "Kanaalnaam niet beschikbaar",
     sbChannelUnavailable: "Speel een video af om het kanaal te kiezen",
     sbEnableChannel: "Overslaan voor dit kanaal inschakelen",
     sbExcludeChannel: "Nooit overslaan op dit kanaal",

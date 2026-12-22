@@ -361,3 +361,28 @@
   font-size: 0.9rem;
   cursor: pointer;
 }
+
+/* Compact nested channel management, above the per-category modes. */
+.ytaf-channel-panel {
+  margin: 4px 0 10px 12px;
+  padding: 6px 8px;
+  border-left: 2px solid rgba(68, 204, 102, 0.6);
+}
+
+.ytaf-channel-title {
+  color: rgba(255,255,255,0.9);
+  font-size: 0.86rem;
+  padding: 5px 10px;
+  overflow-wrap: break-word;
+}
+
+.ytaf-channel-action .choice-value {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: break-word;
+}
+
+.ytaf-channel-action .choice-value[aria-disabled='true'] {
+  opacity: 0.55;
+}

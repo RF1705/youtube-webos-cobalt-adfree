@@ -10,7 +10,7 @@ import { checkboxTools } from './checkboxTools.js';
 import { choiceTools } from './choiceTools.js';
 import { normalizeBlueBindings, changeBlueBinding, applyBlueBindings } from './blue-bindings.mjs';
 import { text as languageText } from './languages/index.js';
-import { ACTIONS, ACTIONS_KEY, EXCLUSIONS_KEY, categoryAction, currentChannel, normalizeExceptions } from './sponsorblock-policy.mjs';
+import { ACTIONS, ACTIONS_KEY, EXCLUSIONS_KEY, categoryAction, currentChannel, normalizeExceptions, enrichExceptions, displayChannelName } from './sponsorblock-policy.mjs';
 import { sponsorBlockCategories, sponsorBlockCategoryConfig, sponsorBlockCategoryColors } from './sponsorblock-categories.js';
 import {
   isSubtitleShortcut,
@@ -265,6 +265,10 @@ export function userScriptStartUI() {
       return;
     }
     if (dir === 'left') {
+      if (activePage === 'sponsorblock' && exceptionsOpen && exceptionsPanel.contains(origin)) {
+        setExceptionsOpen(false);
+        return;
+      }
       focusCategory();
       return;
     }
@@ -703,31 +707,13 @@ export function userScriptStartUI() {
     )
   );
 
-  const sponsorBlock = document.createElement('div');
-  sponsorBlock.classList.add('blockquote');
-  const actionOptions = ACTIONS.map(value => ({
-    value, label: text('sbMode_' + value)
-  }));
-  sponsorBlockCategories.forEach(category => {
-    const row = choiceTools.add(
-      '__sponsorblock_' + category,
-      languageText('sponsorBlock', category),
-      categoryAction(configRead(ACTIONS_KEY), category, configRead(sponsorBlockCategoryConfig[category])),
-      actionOptions,
-      value => configWrite(ACTIONS_KEY, {...configRead(ACTIONS_KEY), [category]: value})
-    );
-    row.style.borderLeft = '4px solid ' + sponsorBlockCategoryColors[category];
-    sponsorBlock.appendChild(row);
-  });
-  pages.sponsorblock.appendChild(sponsorBlock);
-
   // Action rows use the same keyboard and pointer routing as existing choices.
   let actionIndex = 1400;
   let displayedChannel = null;
   let selectedException = null;
-  function channelAction(id, label, callback) {
+  function channelAction(id, label, callback, parent = pages.sponsorblock) {
     const row = document.createElement('div');
-    row.className = 'choice-wrapper';
+    row.className = 'choice-wrapper ytaf-channel-action';
     const control = document.createElement('div');
     control.id = id;
     control.className = 'choice-value';
@@ -748,10 +734,22 @@ export function userScriptStartUI() {
     });
     control.addEventListener('focus', () => row.classList.add('ytaf-focused'));
     control.addEventListener('blur', () => row.classList.remove('ytaf-focused'));
-    pages.sponsorblock.appendChild(row);
+    parent.appendChild(row);
     return control;
   }
-  const channelTitle = addInfo('sponsorblock', text('sbChannelExceptions'), '');
+  const exceptionsPanel = document.createElement('div');
+  exceptionsPanel.id = '__sb_channel_panel';
+  exceptionsPanel.className = 'ytaf-channel-panel';
+  let exceptionsOpen = false;
+  const exceptionsMenu = channelAction('__sb_channel_menu', text('sbChannelExceptions'), () => {
+    refreshChannelExceptions();
+    setExceptionsOpen(!exceptionsOpen);
+  });
+  exceptionsMenu.setAttribute('aria-controls', exceptionsPanel.id);
+  pages.sponsorblock.appendChild(exceptionsPanel);
+  const channelTitle = document.createElement('div');
+  channelTitle.className = 'ytaf-channel-title';
+  exceptionsPanel.appendChild(channelTitle);
   const toggleException = channelAction('__sb_channel_toggle', '', () => {
     const channel = currentChannel(window, document);
     if (!channel || channel.id !== displayedChannel?.id) {
@@ -766,37 +764,75 @@ export function userScriptStartUI() {
       selectedException = channel.id;
     } else showNotification(text('sbExceptionFull'), 2000, 'yellow');
     refreshChannelExceptions();
-  });
+  }, exceptionsPanel);
   const nextException = channelAction('__sb_channel_next', '', () => {
     const saved = normalizeExceptions(configRead(EXCLUSIONS_KEY));
     const index = saved.findIndex(item => item.id === selectedException);
     selectedException = saved.length ? saved[(index + 1) % saved.length].id : null;
     refreshChannelExceptions();
-  });
+  }, exceptionsPanel);
   const removeException = channelAction('__sb_channel_remove', text('sbRemoveException'), () => {
     if (!selectedException) return;
     configWrite(EXCLUSIONS_KEY, normalizeExceptions(configRead(EXCLUSIONS_KEY))
       .filter(item => item.id !== selectedException));
     refreshChannelExceptions();
-  });
+  }, exceptionsPanel);
   function refreshChannelExceptions() {
     displayedChannel = currentChannel(window, document);
-    const saved = normalizeExceptions(configRead(EXCLUSIONS_KEY));
+    const original = normalizeExceptions(configRead(EXCLUSIONS_KEY));
+    const saved = enrichExceptions(original, window, displayedChannel);
+    if (saved.some((item, index) => item.name !== original[index].name)) {
+      configWrite(EXCLUSIONS_KEY, saved);
+    }
+    exceptionsMenu.textContent = text('sbChannelExceptions') + ' (' + saved.length + ') ' + (exceptionsOpen ? '▾' : '›');
     const excluded = saved.some(item => item.id === displayedChannel?.id);
-    channelTitle.textContent = displayedChannel?.name || text('sbChannelUnavailable');
+    channelTitle.textContent = displayedChannel ? displayChannelName(displayedChannel, text('sbChannelNameUnknown')) : text('sbChannelUnavailable');
     toggleException.textContent = text(excluded ? 'sbEnableChannel' : 'sbExcludeChannel');
     toggleException.setAttribute('aria-disabled', String(!displayedChannel));
     let index = saved.findIndex(item => item.id === selectedException);
     if (index < 0 && saved.length) index = 0;
     selectedException = saved[index]?.id || null;
     nextException.textContent = index < 0 ? text('sbNoExceptions') :
-      (index + 1) + '/' + saved.length + ' · ' + saved[index].name + ' ›';
+      (index + 1) + '/' + saved.length + ' · ' + displayChannelName(saved[index], text('sbChannelNameUnknown')) + ' ›';
     removeException.setAttribute('aria-disabled', String(!selectedException));
+  }
+  function setExceptionsOpen(open) {
+    exceptionsOpen = open;
+    exceptionsPanel.style.display = open ? 'block' : 'none';
+    exceptionsPanel.setAttribute('aria-hidden', String(!open));
+    exceptionsMenu.setAttribute('aria-expanded', String(open));
+    [toggleException, nextException, removeException].forEach((control, index) => {
+      control.setAttribute('tabindex', open ? String(1401 + index) : '-1');
+    });
+    refreshChannelExceptions();
+    if (!open && isContainerOpen() && exceptionsPanel.contains(document.activeElement)) focusItem(exceptionsMenu);
   }
   document.addEventListener('ytaf-ui-visibility-changed', event => {
     if (event.detail?.open) refreshChannelExceptions();
+    else setExceptionsOpen(false);
   });
-  refreshChannelExceptions();
+  document.addEventListener('yt-navigate-finish', () => {
+    if (exceptionsOpen) refreshChannelExceptions();
+  });
+  setExceptionsOpen(false);
+
+  const sponsorBlock = document.createElement('div');
+  sponsorBlock.classList.add('blockquote');
+  const actionOptions = ACTIONS.map(value => ({
+    value, label: text('sbMode_' + value)
+  }));
+  sponsorBlockCategories.forEach(category => {
+    const row = choiceTools.add(
+      '__sponsorblock_' + category,
+      languageText('sponsorBlock', category),
+      categoryAction(configRead(ACTIONS_KEY), category, configRead(sponsorBlockCategoryConfig[category])),
+      actionOptions,
+      value => configWrite(ACTIONS_KEY, {...configRead(ACTIONS_KEY), [category]: value})
+    );
+    row.style.borderLeft = '4px solid ' + sponsorBlockCategoryColors[category];
+    sponsorBlock.appendChild(row);
+  });
+  pages.sponsorblock.appendChild(sponsorBlock);
 
   let blueBindings = normalizeBlueBindings({
     visualizer: configRead('blueVisualizerGesture'),
@@ -1152,6 +1188,8 @@ export function userScriptStartUI() {
       if (evt.type === 'keydown' && !heldBack && !evt.repeat && menuOpen) {
         heldBack = true;
         if (gainEditing) setGainEditing(false);
+        else if (activePage === 'sponsorblock' && exceptionsOpen &&
+          (exceptionsPanel.contains(document.activeElement) || document.activeElement === exceptionsMenu)) setExceptionsOpen(false);
         else if (menuContent.contains(document.activeElement)) focusCategory();
         else closeContainer();
       }

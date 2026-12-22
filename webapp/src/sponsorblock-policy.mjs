@@ -43,34 +43,103 @@ export function playbackVideoId(win, doc) {
   return VIDEO_ID.test(id) ? id : null;
 }
 
-function details(value) {
+// A channel ID is an identity, not a usable display name.
+function channelName(value) {
+  const name = typeof value === 'string' ? value.trim() :
+    typeof value?.simpleText === 'string' ? value.simpleText.trim() :
+    Array.isArray(value?.runs) ? value.runs.map(run => run.text || '').join('').trim() : '';
+  return name && !CHANNEL_ID.test(name) ? name.slice(0, 100) : '';
+}
+
+function details(value, ownerName) {
   if (!value || !VIDEO_ID.test(value.videoId) || !CHANNEL_ID.test(value.channelId)) return null;
-  return {videoId: value.videoId, id: value.channelId, name: String(value.author || value.channelId).slice(0, 100)};
+  const name = channelName(value.author) || channelName(value.channelName) ||
+    channelName(ownerName) || value.channelId;
+  return {videoId: value.videoId, id: value.channelId, name};
+}
+
+function watchResponseChannel(response) {
+  // A watch-next response explicitly identifies its current video. Only use
+  // its primary metadata, never owner names from recommended video tiles.
+  const videoId = response?.currentVideoEndpoint?.watchEndpoint?.videoId;
+  if (!VIDEO_ID.test(videoId)) return null;
+  const results = response?.contents?.singleColumnWatchNextResults ||
+    response?.contents?.twoColumnWatchNextResults;
+  const items = results?.results?.results?.contents;
+  if (!Array.isArray(items)) return null;
+  for (const item of items) {
+    const owner = item?.videoSecondaryInfoRenderer?.owner?.videoOwnerRenderer ||
+      item?.videoMetadataRenderer?.owner?.videoOwnerRenderer ||
+      item?.videoOwnerRenderer;
+    if (owner) {
+      const endpoint = owner.navigationEndpoint || owner.title?.runs?.[0]?.navigationEndpoint;
+      const channel = details({videoId, channelId: endpoint?.browseEndpoint?.browseId, author: owner.title});
+      if (channel) return channel;
+    }
+  }
+  return null;
+}
+
+function responseChannel(response) {
+  const player = response?.videoDetails ? response : response?.playerResponse;
+  return details(player?.videoDetails, player?.microformat?.playerMicroformatRenderer?.ownerChannelName) ||
+    watchResponseChannel(response);
 }
 
 // Keep only a few public metadata records in memory, never complete responses.
+// A later partial response must not erase a name we already received.
 export function rememberChannel(win, response) {
-  const channel = details(response?.videoDetails || response?.playerResponse?.videoDetails);
+  const channel = responseChannel(response);
   if (!channel) return;
   const previous = win.__ytafSponsorChannels || [];
+  const known = previous.find(item => item.id === channel.id && channelName(item.name));
+  if (!channelName(channel.name) && known) channel.name = known.name;
   win.__ytafSponsorChannels = [channel, ...previous.filter(item => item.videoId !== channel.videoId)].slice(0, 12);
+}
+
+export function knownChannelName(win, id) {
+  const cached = (win.__ytafSponsorChannels || []).find(item => item.id === id && channelName(item.name));
+  return channelName(cached?.name);
 }
 
 export function currentChannel(win, doc, videoId = playbackVideoId(win, doc)) {
   if (!videoId || playbackVideoId(win, doc) !== videoId) return null;
   const live = playerData(doc);
   const candidates = [
-    details({videoId: live?.video_id, channelId: live?.channel_id, author: live?.author}),
-    details(win.ytInitialPlayerResponse?.videoDetails),
+    details({videoId: live?.video_id, channelId: live?.channel_id,
+      author: live?.author, channelName: live?.channel_name || live?.channelName}),
+    responseChannel(win.ytInitialPlayerResponse),
+    responseChannel(win.ytInitialData),
     ...(win.__ytafSponsorChannels || [])
-  ];
-  const match = candidates.find(item => item?.videoId === videoId);
-  if (match) return match;
+  ].filter(item => item?.videoId === videoId);
+  let match = candidates[0];
+  const named = candidates.find(item => item.id === match?.id && channelName(item.name));
+  if (named) return named;
+  if (match) {
+    const cached = knownChannelName(win, match.id);
+    if (cached) return {...match, name: cached};
+  }
   try {
     const raw = win.ytplayer?.config?.args?.player_response;
-    const fallback = details((typeof raw === 'string' ? JSON.parse(raw) : raw)?.videoDetails);
-    return fallback?.videoId === videoId ? fallback : null;
-  } catch { return null; }
+    const fallback = responseChannel(typeof raw === 'string' ? JSON.parse(raw) : raw);
+    if (fallback?.videoId === videoId && (!match || fallback.id === match.id)) {
+      if (!match || channelName(fallback.name)) match = fallback;
+    }
+  } catch { /* Player metadata may be temporarily unavailable. */ }
+  return match || null;
+}
+
+// Upgrade old ID-only entries when the app has learned a verified name.
+export function enrichExceptions(entries, win, channel) {
+  return normalizeExceptions(entries).map(entry => {
+    const name = (entry.id === channel?.id && channelName(channel.name)) ||
+      knownChannelName(win, entry.id);
+    return name && name !== entry.name ? {...entry, name} : entry;
+  });
+}
+
+export function displayChannelName(channel, unknown) {
+  return channelName(channel?.name) || unknown;
 }
 
 export function channelAllowsSkip(exceptions, channel) {

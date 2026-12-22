@@ -5,6 +5,7 @@ export default {
     sbMode_markers: "Tylko oznaczenia",
     sbMode_off: "Wyłączone",
     sbChannelExceptions: "Wyjątki kanałów",
+    sbChannelNameUnknown: "Nazwa kanału niedostępna",
     sbChannelUnavailable: "Odtwórz film, aby wybrać kanał",
     sbEnableChannel: "Włącz pomijanie na tym kanale",
     sbExcludeChannel: "Nigdy nie pomijaj na tym kanale",

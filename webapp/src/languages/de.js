@@ -5,6 +5,7 @@ export default {
     sbMode_markers: "Nur markieren",
     sbMode_off: "Aus",
     sbChannelExceptions: "Kanalausnahmen",
+    sbChannelNameUnknown: "Kanalname nicht verfügbar",
     sbChannelUnavailable: "Video starten, um den Kanal auszuwählen",
     sbEnableChannel: "Überspringen für diesen Kanal aktivieren",
     sbExcludeChannel: "Auf diesem Kanal nie überspringen",

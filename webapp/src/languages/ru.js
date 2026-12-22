@@ -6,6 +6,7 @@ export default {
     sbMode_markers: "Только метки",
     sbMode_off: "Выкл.",
     sbChannelExceptions: "Исключения каналов",
+    sbChannelNameUnknown: "Название канала недоступно",
     sbChannelUnavailable: "Запустите видео для выбора канала",
     sbEnableChannel: "Включить пропуск на этом канале",
     sbExcludeChannel: "Не пропускать на этом канале",

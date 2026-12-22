@@ -791,3 +791,27 @@ test('Playback mounts localized visualizer auto-start selector and cycles across
   assert.equal(de.getConfig('visualizerAutoStartMinutes'), 15);
   assert.equal(deControl.textContent, '15 Min.');
 });
+
+test('channel exceptions appear above category modes and collapse outside remote navigation', () => {
+  const ui = renderUiForLocale(['de']);
+  const page = ui.getElement('__ytaf_page_sponsorblock');
+  const menu = ui.getElement('__sb_channel_menu');
+  const panel = ui.getElement('__sb_channel_panel');
+  const toggle = ui.getElement('__sb_channel_toggle');
+  const categories = ui.getElement('__sponsorblock_sponsor').parentElement.parentElement;
+  assert.ok(page.children.indexOf(menu.parentElement) < page.children.indexOf(categories));
+  assert.equal(panel.style.display,'none');
+  assert.equal(toggle.tabIndex,-1);
+  ui.key('Green',404);
+  ui.click('__ytaf_category_sponsorblock');
+  ui.click('__sb_channel_menu');
+  assert.equal(menu.getAttribute('aria-expanded'),'true');
+  assert.equal(panel.style.display,'block');
+  assert.equal(toggle.tabIndex,1401);
+  ui.key('ArrowDown',40);
+  assert.equal(ui.active(),toggle);
+  ui.key('Escape',27);
+  assert.equal(panel.style.display,'none');
+  assert.equal(toggle.tabIndex,-1);
+  assert.equal(ui.active(),menu);
+});
