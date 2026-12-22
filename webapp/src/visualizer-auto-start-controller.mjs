@@ -104,6 +104,10 @@ function findActiveVideo(doc) {
   return null;
 }
 
+function isConnectedElement(element) {
+  return Boolean(element && element.isConnected !== false);
+}
+
 function getPlaybackKey(video, win) {
   const src = video ? String(video.currentSrc || video.src || '') : '';
   const href =
@@ -132,6 +136,14 @@ export function installVisualizerAutoStart(options) {
     return null;
   }
 
+  const getNow =
+    typeof opts.now === 'function'
+      ? opts.now
+      : targetWin &&
+          targetWin.performance &&
+          typeof targetWin.performance.now === 'function'
+        ? () => targetWin.performance.now()
+        : () => Date.now();
   const scheduleTimeout =
     opts.setTimeoutFn ||
     (targetWin && typeof targetWin.setTimeout === 'function'
@@ -157,6 +169,7 @@ export function installVisualizerAutoStart(options) {
 
   let timerId = null;
   let scheduledMinutes = 0;
+  let lastActivityAt = getNow();
   let attemptLocked = false;
   let attachedVideo = null;
   let lastPlaybackKey = null;
@@ -217,7 +230,19 @@ export function installVisualizerAutoStart(options) {
     }
   };
 
-  const syncUiObserver = () => {
+  const resolveVideo = ({ forceQuery = false } = {}) => {
+    if (!forceQuery && isConnectedElement(attachedVideo)) {
+      return attachedVideo;
+    }
+    const video = findActiveVideo(targetDoc);
+    attachVideo(video);
+    return video;
+  };
+
+  const syncUiObserver = ({ forceQuery = false } = {}) => {
+    if (!forceQuery && isConnectedElement(observingUi)) {
+      return;
+    }
     const container =
       typeof targetDoc.querySelector === 'function'
         ? targetDoc.querySelector('.ytaf-ui-container')
@@ -240,6 +265,16 @@ export function installVisualizerAutoStart(options) {
       attributeFilter: ['style']
     });
     observingUi = container;
+  };
+
+  const isCachedSettingsOverlayOpen = ({ forceQuery = false } = {}) => {
+    if (!forceQuery && isConnectedElement(observingUi)) {
+      const style = observingUi.style;
+      return Boolean(
+        style && style.display !== 'none' && style.visibility !== 'hidden'
+      );
+    }
+    return isSettingsOverlayOpen(targetDoc);
   };
 
   const syncBodyObserver = () => {
@@ -265,9 +300,9 @@ export function installVisualizerAutoStart(options) {
     observingBody = body;
   };
 
-  const isEligible = (video) =>
+  const isEligible = (video, eligibilityOptions) =>
     isPlaybackWatchPage(targetDoc) &&
-    !isSettingsOverlayOpen(targetDoc) &&
+    !isCachedSettingsOverlayOpen(eligibilityOptions) &&
     isVideoActivelyPlaying(video);
 
   const onTimerExpired = () => {
@@ -281,16 +316,27 @@ export function installVisualizerAutoStart(options) {
       readConfig(VISUALIZER_AUTO_START_KEY)
     );
     if (minutes <= 0) {
-      attemptLocked = false;
+      resetAttempt();
+      detachVideo();
+      disconnectUiObserver();
+      disconnectBodyObserver();
       return;
     }
-    const video = findActiveVideo(targetDoc);
-    if (!isEligible(video)) {
+    const video = resolveVideo({ forceQuery: false });
+    if (!isEligible(video, { forceQuery: false })) {
       attemptLocked = false;
       return;
     }
     if (isOverlayActive()) {
       attemptLocked = true;
+      return;
+    }
+    const timeoutMs = minutes * 60 * 1000;
+    const elapsedMs = Math.max(0, getNow() - lastActivityAt);
+    const remainingMs = timeoutMs - elapsedMs;
+    if (remainingMs > 0) {
+      scheduledMinutes = minutes;
+      timerId = scheduleTimeout(onTimerExpired, remainingMs);
       return;
     }
     attemptLocked = true;
@@ -319,7 +365,22 @@ export function installVisualizerAutoStart(options) {
     if (disposed) {
       return;
     }
-    sync({ reset: true });
+    lastActivityAt = getNow();
+    if (timerId !== null) {
+      return;
+    }
+    if (attemptLocked) {
+      attemptLocked = false;
+      sync({ forceVideoQuery: !isConnectedElement(attachedVideo) });
+      return;
+    }
+    if (
+      isConnectedElement(attachedVideo) &&
+      isVideoActivelyPlaying(attachedVideo) &&
+      isPlaybackWatchPage(targetDoc)
+    ) {
+      sync({ forceVideoQuery: false });
+    }
   };
 
   const onConfigChanged = (event) => {
@@ -350,6 +411,10 @@ export function installVisualizerAutoStart(options) {
       return false;
     }
     const reset = Boolean(syncOptions && syncOptions.reset);
+    const forceVideoQuery =
+      syncOptions && typeof syncOptions.forceVideoQuery === 'boolean'
+        ? syncOptions.forceVideoQuery
+        : true;
     if (reset) {
       resetAttempt();
     }
@@ -366,10 +431,9 @@ export function installVisualizerAutoStart(options) {
     }
 
     syncBodyObserver();
-    syncUiObserver();
+    syncUiObserver({ forceQuery: forceVideoQuery });
 
-    const video = findActiveVideo(targetDoc);
-    attachVideo(video);
+    const video = resolveVideo({ forceQuery: forceVideoQuery });
 
     const nextKey = getPlaybackKey(video, targetWin);
     if (!isSamePlaybackKey(lastPlaybackKey, nextKey)) {
@@ -377,7 +441,7 @@ export function installVisualizerAutoStart(options) {
       resetAttempt();
     }
 
-    if (!isEligible(video)) {
+    if (!isEligible(video, { forceQuery: forceVideoQuery })) {
       resetAttempt();
       return false;
     }
@@ -397,6 +461,7 @@ export function installVisualizerAutoStart(options) {
     }
 
     clearTimer();
+    lastActivityAt = getNow();
     scheduledMinutes = minutes;
     timerId = scheduleTimeout(onTimerExpired, minutes * 60 * 1000);
     return true;

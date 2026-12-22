@@ -79,8 +79,13 @@ function createHarness(options = {}) {
   const startCalls = [];
   let overlayActive = Boolean(options.overlayActive);
   let nextTimerId = 1;
+  let nowMs = options.initialNowMs || 0;
+  let videoQueryCount = 0;
+  let setTimeoutCount = 0;
+  let clearTimeoutCount = 0;
 
   const uiContainer = {
+    isConnected: true,
     style: {
       display: options.menuOpen ? 'block' : 'none',
       visibility: options.menuOpen ? 'visible' : 'hidden'
@@ -89,6 +94,7 @@ function createHarness(options = {}) {
 
   function makeVideo(overrides = {}) {
     const v = {
+      isConnected: true,
       paused: false,
       ended: false,
       readyState: 4,
@@ -133,12 +139,14 @@ function createHarness(options = {}) {
         return options.hasUiContainer === false ? null : uiContainer;
       }
       if (selector === 'video') {
+        videoQueryCount += 1;
         return videos[0] || null;
       }
       return null;
     },
     querySelectorAll(selector) {
       if (selector === 'video') {
+        videoQueryCount += 1;
         return videos;
       }
       return [];
@@ -199,12 +207,15 @@ function createHarness(options = {}) {
     readConfig: (key) => config[key],
     doc,
     win,
+    now: () => nowMs,
     setTimeoutFn(fn, delay) {
+      setTimeoutCount += 1;
       const id = nextTimerId++;
-      timers.set(id, { fn, delay });
+      timers.set(id, { fn, delay, fireAt: nowMs + delay });
       return id;
     },
     clearTimeoutFn(id) {
+      clearTimeoutCount += 1;
       clearedTimers.push(id);
       timers.delete(id);
     },
@@ -213,7 +224,7 @@ function createHarness(options = {}) {
     startVisualizer: options.useNativeBridge
       ? undefined
       : () => {
-          startCalls.push(Date.now());
+          startCalls.push(nowMs);
           return options.startReturn !== undefined ? options.startReturn : true;
         }
   });
@@ -244,6 +255,7 @@ function createHarness(options = {}) {
     assert.ok(!entry.done, 'expected a scheduled timer');
     const [id, timer] = entry.value;
     timers.delete(id);
+    nowMs = Math.max(nowMs, timer.fireAt);
     timer.fn();
     return timer.delay;
   }
@@ -263,6 +275,20 @@ function createHarness(options = {}) {
     winListeners,
     videoListeners,
     makeVideo,
+    getNow: () => nowMs,
+    advance(ms) {
+      nowMs += ms;
+    },
+    getCounters: () => ({
+      videoQueryCount,
+      setTimeoutCount,
+      clearTimeoutCount
+    }),
+    resetCounters() {
+      videoQueryCount = 0;
+      setTimeoutCount = 0;
+      clearTimeoutCount = 0;
+    },
     getVideo: () => videos[0],
     setVideos(next) {
       videos = next;
@@ -418,8 +444,8 @@ test('timer fires only during active playback on watch/shorts pages and triggers
   assert.equal(shorts.startCalls.length, 1);
 });
 
-test('any user activity resets the countdown to the full configured interval', () => {
-  const h = createHarness({ minutes: 15 });
+test('any user activity lazily extends the countdown to the full configured interval', () => {
+  const timeoutMs = 15 * 60 * 1000;
   for (const eventName of [
     'keydown',
     'keyup',
@@ -430,13 +456,138 @@ test('any user activity resets the countdown to the full configured interval', (
     'click',
     'wheel'
   ]) {
-    const prevId = Array.from(h.timers.keys())[0];
+    const h = createHarness({ minutes: 15 });
+    const initialId = Array.from(h.timers.keys())[0];
+    h.resetCounters();
+    h.advance(4 * 60 * 1000);
     h.emitDoc(eventName);
-    const nextId = Array.from(h.timers.keys())[0];
-    assert.ok(prevId !== nextId, `${eventName} must reschedule timer`);
-    assert.ok(h.clearedTimers.includes(prevId), `${eventName} must clear prior timer`);
-    assert.equal(h.timers.get(nextId).delay, 15 * 60 * 1000);
+
+    // No eager timer churn or DOM video query during active countdown.
+    assert.deepEqual(h.getCounters(), {
+      videoQueryCount: 0,
+      setTimeoutCount: 0,
+      clearTimeoutCount: 0
+    });
+    assert.equal(Array.from(h.timers.keys())[0], initialId);
+
+    // Initial timer fires at 15 min: must reschedule for remaining 4 min, not start.
+    h.fireNextTimer();
+    assert.equal(h.startCalls.length, 0, `${eventName} must prevent early start`);
+    assert.equal(h.timers.size, 1);
+    const rescheduledDelay = Array.from(h.timers.values())[0].delay;
+    assert.equal(rescheduledDelay, 4 * 60 * 1000, `${eventName} remaining delay`);
+
+    // Rescheduled timer fires at exact 19 min deadline (4 min after activity).
+    h.fireNextTimer();
+    assert.deepEqual(h.startCalls, [4 * 60 * 1000 + timeoutMs]);
   }
+});
+
+test('rapid burst of mousemove and pointermove causes zero video queries and zero timer churn', () => {
+  const h = createHarness({ minutes: 15 });
+  assert.equal(h.timers.size, 1);
+  const initialId = Array.from(h.timers.keys())[0];
+  h.resetCounters();
+
+  for (let i = 0; i < 100; i += 1) {
+    h.advance(50);
+    h.emitDoc('mousemove');
+    h.advance(50);
+    h.emitDoc('pointermove');
+  }
+
+  assert.deepEqual(h.getCounters(), {
+    videoQueryCount: 0,
+    setTimeoutCount: 0,
+    clearTimeoutCount: 0
+  });
+  assert.equal(h.timers.size, 1);
+  assert.equal(Array.from(h.timers.keys())[0], initialId);
+});
+
+test('lazy deadline extension fires at exact extended time and re-queries when cached video disconnects', () => {
+  const timeoutMs = 15 * 60 * 1000;
+  const h = createHarness({ minutes: 15 });
+  assert.equal(h.getNow(), 0);
+  h.resetCounters();
+
+  // Activity at t = 5 min and t = 6 min.
+  h.advance(5 * 60 * 1000);
+  h.emitDoc('pointermove');
+  h.advance(1 * 60 * 1000);
+  h.emitDoc('keydown');
+  assert.deepEqual(h.getCounters(), {
+    videoQueryCount: 0,
+    setTimeoutCount: 0,
+    clearTimeoutCount: 0
+  });
+
+  // Initial 15 min timer fires at t = 15 min -> 9 min elapsed since t = 6 min, 6 min left.
+  h.fireNextTimer();
+  assert.equal(h.getNow(), timeoutMs);
+  assert.equal(h.startCalls.length, 0);
+  assert.deepEqual(h.getCounters(), {
+    videoQueryCount: 0,
+    setTimeoutCount: 1,
+    clearTimeoutCount: 0
+  });
+  assert.equal(Array.from(h.timers.values())[0].delay, 6 * 60 * 1000);
+
+  // Rescheduled timer fires at exact t = 21 min.
+  h.fireNextTimer();
+  assert.equal(h.getNow(), 21 * 60 * 1000);
+  assert.deepEqual(h.startCalls, [21 * 60 * 1000]);
+
+  // If cached video disconnects, lifecycle sync re-queries DOM for replacement video.
+  const replacement = h.makeVideo({
+    currentSrc: 'https://www.youtube.com/watch?v=replacement'
+  });
+  h.getVideo().isConnected = false;
+  h.setVideos([replacement]);
+  h.resetCounters();
+  h.emitDoc('keydown');
+  assert.equal(h.getCounters().videoQueryCount, 1);
+  assert.equal(h.timers.size, 1);
+  assert.equal(Array.from(h.timers.values())[0].delay, timeoutMs);
+});
+
+test('user activity after attemptLocked unlocks using cached video without spamming', () => {
+  const timeoutMs = 15 * 60 * 1000;
+  const h = createHarness({ minutes: 15, startReturn: false });
+
+  h.fireNextTimer();
+  assert.equal(h.startCalls.length, 1);
+  assert.equal(h.timers.size, 0);
+
+  // Without user activity, sync/playing stays locked.
+  h.controller.sync();
+  h.emitVideo('playing');
+  assert.equal(h.timers.size, 0);
+
+  // User activity unlocks and arms a single countdown using cached connected video.
+  h.resetCounters();
+  h.advance(1000);
+  h.emitDoc('pointermove');
+  assert.deepEqual(h.getCounters(), {
+    videoQueryCount: 0,
+    setTimeoutCount: 1,
+    clearTimeoutCount: 0
+  });
+  assert.equal(h.timers.size, 1);
+  assert.equal(Array.from(h.timers.values())[0].delay, timeoutMs);
+
+  // Follow-up burst of pointer moves causes zero extra DOM queries or timer churn.
+  h.resetCounters();
+  for (let i = 0; i < 50; i += 1) {
+    h.advance(40);
+    h.emitDoc('pointermove');
+  }
+  assert.deepEqual(h.getCounters(), {
+    videoQueryCount: 0,
+    setTimeoutCount: 0,
+    clearTimeoutCount: 0
+  });
+  assert.equal(h.startCalls.length, 1);
 });
 
 test('pause, ended, non-watch screens, open Green menu, and active overlay suspend/reset countdown', () => {
