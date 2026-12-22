@@ -353,6 +353,11 @@ struct NativeSession {
   bool native_unloaded = false;
   bool unload_accepted = false;
   double rate = 1, volume = -1;
+  // Reapply non-Dolby gain on lifecycle events and explicit requests, even
+  // when the last successfully requested mixer value was identical.
+  std::atomic<bool> volume_dirty{true};
+  bool resolution_volume_pending = false;
+  uint64_t volume_revision = 0, gain_revision = 0;
   // Some firmware initializes the audio mixer only after Play/first frame,
   // discarding a volume accepted during Load. Reassert once after startup.
   SbTime volume_reapply_at = 0;
@@ -383,7 +388,10 @@ struct NativeSession {
     switch (type) {
       case PF_EVENT_TYPE_FRAMEREADY:
         self->frame_ns.store(value); self->frame_count.fetch_add(1); break;
-      case PF_EVENT_TYPE_STR_STATE_UPDATE__LOADCOMPLETED: self->loaded.store(true); break;
+      case PF_EVENT_TYPE_STR_STATE_UPDATE__LOADCOMPLETED:
+        self->volume_dirty.store(true);
+        self->loaded.store(true);
+        break;
       case PF_EVENT_TYPE_STR_STATE_UPDATE__UNLOADCOMPLETED: self->unloaded.store(true); break;
       case PF_EVENT_TYPE_STR_STATE_UPDATE__ENDOFSTREAM: self->ended.store(true); break;
       case PF_EVENT_TYPE_INT_ERROR:
@@ -719,7 +727,10 @@ class Owner : public player::JobQueue::JobOwner {
     Guard guard(mutex_);
     if (!std::isfinite(volume) || volume < 0 || volume > 1)
       FailLocked("invalid shared A/V volume");
-    else volume_ = volume;
+    else {
+      volume_ = volume;
+      ++volume_revision_;
+    }
     wake_.notify_one();
   }
   SbTime Time(bool* playing, bool* eos, bool* underflow, double* rate) {
@@ -1172,6 +1183,7 @@ class Owner : public player::JobQueue::JobOwner {
             info.color_metadata.bits_per_channel, info.is_key_frame);
         if (configuration_result == StarfishVideoConfiguration::UpdateResult::
                                         kResolutionChanged) {
+          if (!audio_.is_dolby) session.resolution_volume_pending = true;
           ApplicationSdl::Get()->SetVideoResolution(info.frame_width,
                                                     info.frame_height);
           ApplicationSdl::Get()->ConfigureFullscreenVideo();
@@ -1231,6 +1243,14 @@ class Owner : public player::JobQueue::JobOwner {
                                    : session.video_backpressure;
       const SbTime now = SbTimeGetMonotonicNow();
       if (result == State::FeedResult::kAccepted) {
+        // A resolution change can reset the mixer. Wait until Starfish has
+        // accepted the new video packet (including BufferFull retries).
+        if (stream == Stream::kVideo && session.resolution_volume_pending) {
+          session.resolution_volume_pending = false;
+          session.volume_dirty.store(true);
+          session.volume_reapply_frame = session.frame_count.load();
+          session.volume_reapply_at = now + 250000;
+        }
         (stream == Stream::kAudio ? session.audio_pts : session.video_pts) = ticket.packet.pts_us;
         const bool key = stream == Stream::kVideo && ticket.packet.buffer->video_sample_info().is_key_frame;
         if (key) session.keyframe_pts = ticket.packet.pts_us;
@@ -1450,10 +1470,12 @@ class Owner : public player::JobQueue::JobOwner {
     }
     bool paused, hdr_expected;
     double rate, volume;
+    uint64_t volume_revision;
     std::string hdr_payload;
     {
       Guard guard(mutex_);
       paused = paused_ || rate_ == 0; rate = rate_; volume = volume_;
+      volume_revision = volume_revision_;
       hdr_expected = video_hdr_; hdr_payload = hdr_payload_;
     }
     // Feed while initially paused too, so the worker can finish preroll without
@@ -1489,6 +1511,7 @@ class Owner : public player::JobQueue::JobOwner {
               status == StarfishSetHdrInfoStatus::kAccepted);
       }
     }
+    const uint64_t gain_revision = YtafNonDolbyGainRevision().load(std::memory_order_acquire);
     const double effective_volume = YtafEffectiveAudioVolume(volume, audio_.is_dolby);
     const auto apply_volume = [&]() {
       const auto payload = FormatString("{\"volume\":%d}", int(std::lround(effective_volume * 100)));
@@ -1497,9 +1520,16 @@ class Owner : public player::JobQueue::JobOwner {
         return false;
       }
       session.volume = effective_volume;
+      session.volume_revision = volume_revision;
+      session.gain_revision = gain_revision;
       return true;
     };
-    if (loaded && effective_volume != session.volume && !apply_volume()) return;
+    const bool volume_requested = loaded && !audio_.is_dolby &&
+        (session.volume_dirty.exchange(false) ||
+         session.volume_revision != volume_revision ||
+         session.gain_revision != gain_revision);
+    if (loaded && (volume_requested || effective_volume != session.volume) &&
+        !apply_volume()) return;
     if (!UpdatePlaybackRate(session, loaded, paused, rate, now)) return;
     if (session.initial_play_pending && loaded && !paused && session.audio_fed &&
         session.video_fed && std::fabs(rate - session.rate) < 0.0001)
@@ -1814,6 +1844,7 @@ class Owner : public player::JobQueue::JobOwner {
   int window_width_ = 0, window_height_ = 0;
   unsigned video_bits_ = 0;
   double rate_ = 1, applied_rate_ = 1, volume_ = 1;
+  uint64_t volume_revision_ = 0;
   std::string error_;
   std::string hdr_payload_;
   filter::ErrorCB error_cb_;
