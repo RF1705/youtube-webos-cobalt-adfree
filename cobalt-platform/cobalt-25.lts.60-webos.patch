@@ -1,0 +1,184 @@
+diff --git a/starboard/build/platforms.py b/starboard/build/platforms.py
+--- a/starboard/build/platforms.py
++++ b/starboard/build/platforms.py
+@@ -38,6 +38,7 @@ PLATFORMS = {
+     'evergreen-arm-hardfp': 'starboard/evergreen/arm/hardfp',
+     'evergreen-arm-softfp': 'starboard/evergreen/arm/softfp',
+     'evergreen-arm64': 'starboard/evergreen/arm64',
++    'webos-arm': 'starboard/webos/arm',
+     'win-win32': 'starboard/win/win32',
+     'xb1': 'starboard/xb1',
+ }
+diff --git a/starboard/shared/linux/time_zone_get_name.cc b/starboard/shared/linux/time_zone_get_name.cc
+--- a/starboard/shared/linux/time_zone_get_name.cc
++++ b/starboard/shared/linux/time_zone_get_name.cc
+@@ -12,64 +12,108 @@
+ // See the License for the specific language governing permissions and
+ // limitations under the License.
+ 
+-#include <string.h>
+-#include <time.h>
+-#include <unistd.h>
+-
+-#include "starboard/common/log.h"
+-#include "starboard/time_zone.h"
+-
+-#define TZDEFAULT "/etc/localtime"
+-#define TZZONEINFOTAIL "/zoneinfo/"
+-#define isNonDigit(ch) (ch < '0' || '9' < ch)
+-
+-static char gTimeZoneBuffer[PATH_MAX];
+-static char* gTimeZoneBufferPtr = NULL;
+-
+-static bool isValidOlsonID(const char* id) {
+-  int32_t idx = 0;
+-
+-  /* Determine if this is something like Iceland (Olson ID)
+-  or AST4ADT (non-Olson ID) */
+-  while (id[idx] && isNonDigit(id[idx]) && id[idx] != ',') {
+-    idx++;
+-  }
+-
+-  /* If we went through the whole string, then it might be okay.
+-  The timezone is sometimes set to "CST-7CDT", "CST6CDT5,J129,J131/19:30",
+-  "GRNLNDST3GRNLNDDT" or similar, so we cannot use it.
+-  The rest of the time it could be an Olson ID. George */
+-  return static_cast<bool>(id[idx] == 0 || strcmp(id, "PST8PDT") == 0 ||
+-                           strcmp(id, "MST7MDT") == 0 ||
+-                           strcmp(id, "CST6CDT") == 0 ||
+-                           strcmp(id, "EST5EDT") == 0);
+-}
+-
+-// Similar to how ICU::putil.cpp gets IANA(Olsen) timezone ID.
+-const char* SbTimeZoneGetName() {
+-  /*
+-  This is a trick to look at the name of the link to get the Olson ID
+-  because the tzfile contents is underspecified.
+-  This isn't guaranteed to work because it may not be a symlink.
+-  But this is production-tested solution for most versions of Linux.
+-  */
+-
+-  if (gTimeZoneBufferPtr == NULL) {
+-    int32_t ret = (int32_t)readlink(TZDEFAULT, gTimeZoneBuffer,
+-                                    sizeof(gTimeZoneBuffer) - 1);
+-    if (0 < ret) {
+-      int32_t tzZoneInfoTailLen = strlen(TZZONEINFOTAIL);
+-      gTimeZoneBuffer[ret] = 0;
+-      char* tzZoneInfoTailPtr = strstr(gTimeZoneBuffer, TZZONEINFOTAIL);
+-
+-      if (tzZoneInfoTailPtr != NULL &&
+-          isValidOlsonID(tzZoneInfoTailPtr + tzZoneInfoTailLen)) {
+-        return (gTimeZoneBufferPtr = tzZoneInfoTailPtr + tzZoneInfoTailLen);
+-      }
+-    }
+-    SB_NOTREACHED();
+-    return "";
+-  } else {
+-    return gTimeZoneBufferPtr;
+-  }
+-}
++#include <limits.h>
++#include <stdio.h>
++#include <stdlib.h>
++
++#include <initializer_list>
++#include <string>
++
++#include <json-c/json.h>
++
++#include "starboard/time_zone.h"
++
++namespace {
++
++// Accept area/location IDs, not POSIX rules, raw offsets or file paths.
++std::string ZoneId(const std::string& value) {
++  std::string id = value;
++  if (!id.empty() && id[0] == ':') {
++    id.erase(0, 1);
++  }
++  const std::string marker = "/zoneinfo/";
++  const size_t pos = id.rfind(marker);
++  if (pos != std::string::npos) {
++    id.erase(0, pos + marker.size());
++  }
++  if (id == "UTC" || id == "GMT") {
++    return "Etc/UTC";
++  }
++  if (id.empty() || id.size() > 255 || id.front() == '/' ||
++      id.back() == '/' || id.find('/') == std::string::npos ||
++      id.find("//") != std::string::npos) {
++    return {};
++  }
++  if (id.find_first_not_of(
++          "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_+-/") !=
++      std::string::npos) {
++    return {};
++  }
++  return id;
++}
++
++std::string ZoneFromFile(const char* path) {
++  char resolved[PATH_MAX];
++  return realpath(path, resolved) ? ZoneId(resolved) : std::string();
++}
++
++std::string ZoneFromLuna(const char* command) {
++  FILE* pipe = popen(command, "r");
++  if (!pipe) {
++    return {};
++  }
++  char reply[8192];
++  const size_t count = fread(reply, 1, sizeof(reply) - 1, pipe);
++  const int status = pclose(pipe);
++  reply[count] = '\0';
++  if (status != 0 || count == sizeof(reply) - 1) {
++    return {};
++  }
++  json_object* root = json_tokener_parse(reply);
++  json_object* timezone = nullptr;
++  std::string result;
++  if (root && json_object_is_type(root, json_type_object) &&
++      json_object_object_get_ex(root, "timezone", &timezone) &&
++      json_object_is_type(timezone, json_type_string)) {
++    result = ZoneId(json_object_get_string(timezone));
++  }
++  if (root) {
++    json_object_put(root);
++  }
++  return result;
++}
++
++std::string ResolveTimeZone() {
++  const char* tz = getenv("TZ");
++  std::string zone = tz ? ZoneId(tz) : std::string();
++  if (!zone.empty()) {
++    return zone;
++  }
++  for (const char* path : {"/var/luna/preferences/localtime", "/etc/localtime"}) {
++    zone = ZoneFromFile(path);
++    if (!zone.empty()) {
++      return zone;
++    }
++  }
++  // LG webOS TV and newer webOS system service names. Bound each call.
++  for (const char* command : {
++           "luna-send-pub -n 1 -w 1500 "
++           "luna://com.palm.systemservice/time/getSystemTime '{}' 2>/dev/null",
++           "luna-send-pub -n 1 -w 1500 "
++           "luna://com.webos.service.systemservice/time/getSystemTime '{}' 2>/dev/null"}) {
++    zone = ZoneFromLuna(command);
++    if (!zone.empty()) {
++      return zone;
++    }
++  }
++  // An unavailable or unrecognized timezone must not abort a devel build.
++  fprintf(stderr, "[YTAF timezone] No IANA timezone available; using Etc/UTC\n");
++  return "Etc/UTC";
++}
++
++}  // namespace
++
++const char* SbTimeZoneGetName() {
++  static const std::string timezone = ResolveTimeZone();
++  return timezone.c_str();
++}

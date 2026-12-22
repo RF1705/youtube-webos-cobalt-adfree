@@ -129,14 +129,14 @@ if [[ "$bundled_aac" == 1 ]]; then
   cp "$build_dir/lib/libfdk-aac.so" "$package_root/lib/libfdk-aac.so"
   cp "$build_dir/lib/fdk-aac-build.txt" "$package_root/lib/fdk-aac-build.txt"
 fi
-cp "$repo_root/assets/icon.png" "$package_root/icon.png"
-cp "$repo_root/assets/largeIcon.png" "$package_root/largeIcon.png"
+for icon in icon.png mediumLargeIcon.png largeIcon.png extraLargeIcon.png; do
+  cp "$repo_root/assets/$icon" "$package_root/$icon"
+done
 chmod +x "$package_root/cobalt"
-# Writable Cobalt storage home for Developer Mode installs, where the jail's
-# HOME (/media/developer) is not writable by the app user. Packaged as
-# root:5000 0775 like every other directory; see get_home_directory.cc.
+# Canonical writable Cobalt storage home for rooted and Developer Mode apps.
+# Packaged as root:5000 0775; legacy APPDIR savegames are migrated at launch.
 mkdir -p "$package_root/storage"
-printf '%s\n' "Cobalt storage (cookies, sign-in) when HOME is not writable." \
+printf '%s\n' "Cobalt storage (cookies, sign-in) for all installations." \
   > "$package_root/storage/README.txt"
 
 # Final guard on the exact package tree, not only the source/output directories.

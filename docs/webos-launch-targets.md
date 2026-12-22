@@ -13,7 +13,14 @@ including nested parameter objects or JSON strings. It maps:
 
 Only YouTube hosts are accepted for explicit URLs; malformed, oversized and
 newline-containing targets are rejected. Pairing/list/time parameters are kept.
-Initial targets use `--link`, preserving the normal TV entry page. SDL sends
+Initial targets use `--link`, preserving the normal TV entry page. For the
+default startup URL, the native entry point follows stock LG YouTube:
+`https://www.youtube.com/tv?launch=menu&additionalDataUrl=http%3A%2F%2Flocalhost%3A18181%2Fapps%2FYouTube%2Fdial_data`.
+This lets YouTube publish the active screenId and session metadata to the
+local webOS DIAL service. For hidden preload launches, the URL omits
+`launch=menu` so Cobalt can append `launch=preload` without duplication.
+Explicit URL switches and Cobalt 25 positional URLs are preserved; generated
+switches precede the option terminator. SDL sends
 relaunch parameters in an owned user event, consumed by `ApplicationSdl::Link`.
 SDL's lifecycle log records the notification without its full payload.
 
@@ -23,8 +30,9 @@ continues to own DIAL discovery; the change does not add another DIAL server.
 ## Validation
 
 Run `bash scripts/test-webos-launch-parameters.sh` with g++, pkg-config and
-json-c development headers. Eleven host cases cover video, pairing, query and
-already-recognized LG voice intents, nested parameters and rejected URLs.
+json-c development headers. Host cases cover video, pairing, query, voice
+intents, nested parameters, rejected URLs, and startup argument construction
+for both Cobalt versions.
 CI checks the SDL patch against the pinned webOS SDL source and verifies its
 reverse application. This does not implement raw microphone capture.
 

@@ -10,6 +10,7 @@
  * Page roots and browse surfaces are scoped to non-playback pages. On
  * WEB_PAGE_TYPE_WATCH, only the explicitly identified native sidesheet
  * content is themed; never paint the fullscreen overlay or player hosts.
+ * The runtime marks only verified right-hand panels, not fullscreen hosts.
  * WEB_PAGE_TYPE_SHORTS stays untouched to protect video punch-through.
  *
  * Uses background-color (never background: shorthand) on YouTube surfaces
@@ -21,10 +22,12 @@ html.ytaf-oled-black body.WEB_PAGE_TYPE_BROWSE,
 html.ytaf-oled-black body.WEB_PAGE_TYPE_SEARCH,
 html.ytaf-oled-black body.WEB_PAGE_TYPE_SETTINGS,
 html.ytaf-oled-black body.WEB_PAGE_TYPE_ACCOUNT_SELECTOR,
+html.ytaf-oled-black body.WEB_PAGE_TYPE_ACCOUNTS,
 html.ytaf-oled-black body.WEB_PAGE_TYPE_BROWSE #container,
 html.ytaf-oled-black body.WEB_PAGE_TYPE_SEARCH #container,
 html.ytaf-oled-black body.WEB_PAGE_TYPE_SETTINGS #container,
-html.ytaf-oled-black body.WEB_PAGE_TYPE_ACCOUNT_SELECTOR #container {
+html.ytaf-oled-black body.WEB_PAGE_TYPE_ACCOUNT_SELECTOR #container,
+html.ytaf-oled-black body.WEB_PAGE_TYPE_ACCOUNTS #container {
   background-color: #000000 !important;
 }
 
@@ -61,6 +64,7 @@ html.ytaf-oled-black.ytaf-oled-preview-playing body.WEB_PAGE_TYPE_SEARCH ytlr-se
 
 /* Account picker: the actual host may be a styled inner element. */
 html.ytaf-oled-black body.WEB_PAGE_TYPE_ACCOUNT_SELECTOR #app-background,
+html.ytaf-oled-black body.WEB_PAGE_TYPE_ACCOUNTS #app-background,
 html.ytaf-oled-black body.WEB_PAGE_TYPE_ACCOUNT_SELECTOR .ytLrAccountSelectorHost,
 html.ytaf-oled-black body.WEB_PAGE_TYPE_ACCOUNT_SELECTOR .ytLrAccountPicker {
   background-color: #000000 !important;
@@ -74,18 +78,18 @@ html.ytaf-oled-black body.WEB_PAGE_TYPE_ACCOUNT_SELECTOR .ytLrAccountPicker {
 html.ytaf-oled-black:not(.ytaf-oled-preview-playing) body.WEB_PAGE_TYPE_BROWSE .ytLrTvBrowseRendererHost,
 html.ytaf-oled-black:not(.ytaf-oled-preview-playing) body.WEB_PAGE_TYPE_BROWSE .ytLrTvSurfaceContentRendererContentHasOffsetInlineSearchBar,
 html.ytaf-oled-black:not(.ytaf-oled-preview-playing) body.WEB_PAGE_TYPE_BROWSE ytlr-surface-page [class="ytVirtualListContainer"],
-html.ytaf-oled-black:not(.ytaf-oled-preview-playing) body.WEB_PAGE_TYPE_BROWSE ytlr-tv-browse-renderer [class="ytVirtualListContainer"] {
+html.ytaf-oled-black:not(.ytaf-oled-preview-playing) body.WEB_PAGE_TYPE_BROWSE ytlr-tv-browse-renderer [class="ytVirtualListContainer"],
+/* Production TVHTML5 subscription column observed on Cobalt 25; narrow fallback. */
+html.ytaf-oled-black:not(.ytaf-oled-preview-playing) body.WEB_PAGE_TYPE_BROWSE .QnUWQc .TYE3Ed {
   background-color: #000000 !important;
 }
 
 /*
- * Native watch sidesheets (description, comments, video settings).
- * The sidesheet qualifier is essential: the animated overlay container is
- * also used for fullscreen and long-press overlays. Never color those.
+ * The controller labels only visible, right-hand, dark sidesheets inside
+ * ytlr-animated-overlay. Closure-renamed class names are not required.
+ * Never set a background on the fullscreen host or player container.
  */
-html.ytaf-oled-black body.WEB_PAGE_TYPE_WATCH .ytLrAnimatedOverlaySidesheet .ytLrAnimatedOverlayContainer,
-html.ytaf-oled-black body.WEB_PAGE_TYPE_WATCH .ytLrAnimatedOverlaySidesheet .ytLrOverlayPanelRendererContent,
-html.ytaf-oled-black body.WEB_PAGE_TYPE_WATCH .ytLrAnimatedOverlaySidesheet .ytLrOverlayTwoPanelRendererActionPanel {
+html.ytaf-oled-black body.WEB_PAGE_TYPE_WATCH ytlr-animated-overlay > div.ytaf-oled-watch-panel {
   background-color: #000000 !important;
 }
 

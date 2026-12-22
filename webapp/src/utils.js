@@ -190,7 +190,12 @@ export async function waitForChildAdd(parent, predicate, abortSignal) {
             break;
           }
           case 'childList': {
-            for (const node of mut.addedNodes) {
+            // Cobalt 25 exposes a NodeList without Symbol.iterator.
+            const nodes = mut.addedNodes;
+            for (let index = 0; index < nodes.length; index += 1) {
+              const node = typeof nodes.item === 'function'
+                ? nodes.item(index)
+                : nodes[index];
               if (predicate(node)) {
                 obs.disconnect();
                 resolve(node);

@@ -310,6 +310,35 @@ WebOsSystemIdentity LoadWebOsSystemIdentityFromPaths(
                                   ReadSmallFile(os_info_path));
 }
 
+std::string SerializeWebOsLocalDeviceInformation(
+    const WebOsSystemIdentity& identity) {
+  const std::string prefix = "webOS.TV ";
+  const std::string webos = identity.platform_name.compare(
+      0, prefix.size(), prefix) == 0
+      ? identity.platform_name.substr(prefix.size()) : std::string();
+  const std::string model = identity.model_name == "webOS_TV"
+      ? std::string() : identity.model_name;
+  const std::string firmware = identity.firmware_version == webos
+      ? std::string() : identity.firmware_version;
+
+  json_object* result = json_object_new_object();
+  if (!result) {
+    return std::string();
+  }
+  json_object_object_add(result, "brand",
+                         json_object_new_string(identity.brand_name.c_str()));
+  json_object_object_add(result, "model", json_object_new_string(model.c_str()));
+  json_object_object_add(result, "webos", json_object_new_string(webos.c_str()));
+  json_object_object_add(result, "firmware",
+                         json_object_new_string(firmware.c_str()));
+  json_object_object_add(result, "chipset",
+                         json_object_new_string(identity.chipset_model_number.c_str()));
+  const char* json = json_object_to_json_string_ext(result, JSON_C_TO_STRING_PLAIN);
+  const std::string output = json ? json : "";
+  json_object_put(result);
+  return output;
+}
+
 const WebOsSystemIdentity& GetWebOsSystemIdentity() {
   static const WebOsSystemIdentity identity = LoadWebOsSystemIdentityFromPaths(
       "/var/run/nyx/device_info.json", "/var/run/nyx/os_info.json");

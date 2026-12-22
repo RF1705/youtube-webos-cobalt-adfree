@@ -242,7 +242,7 @@ with tempfile.TemporaryDirectory(prefix="ytaf-visualizer-") as directory:
                     "-fno-sanitize-recover=all", "-DSTARBOARD_WEBOS",
                     "-I" + str(stubs), "-I" + str(cobalt), str(cpp),
                     str(cobalt / "starboard/shared/libfdkaac/libfdkaac_library_loader.cc"),
-                    "-lopus", "-lGLESv2", "-ldl", "-o", str(binary)], check=True)
+                    "-lopus", "-lGLESv2", "-lEGL", "-ldl", "-o", str(binary)], check=True)
     # Exercise process teardown repeatedly, not only the successful decode.
     for _ in range(5):
         subprocess.run([str(binary), str(root / "scripts/fixtures/aac/stereo-48k.aac")],

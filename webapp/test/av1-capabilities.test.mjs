@@ -8,7 +8,7 @@ import {
   installAv1Capabilities
 } from '../src/av1-capabilities.mjs';
 
-const LOCALES = ['de', 'en', 'es', 'fr', 'it', 'nl', 'pl', 'pt'];
+const LOCALES = ['de', 'en', 'es', 'fr', 'it', 'nl', 'pl', 'pt', 'ru'];
 const AV1_UI_KEYS = ['disableAv1', 'disableAv1Hint'];
 
 function loadLocale(code) {

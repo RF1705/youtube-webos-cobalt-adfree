@@ -350,7 +350,7 @@ void TestUnicodeEscapesViaJsonC() {
 }
 
 void TestEmptyMissingMalformedAndStarboardEntrypoints() {
-  assert(SbSystemGetDeviceType() == kSbSystemDeviceTypeTV);
+  assert(SbSystemGetDeviceType() == kSbSystemDeviceTypeDesktopPC);
 
   const WebOsSystemIdentity empty_id = ParseWebOsSystemIdentity("", "");
   AssertPropertyEquals(empty_id, kSbSystemPropertyBrandName, "LG");
@@ -415,9 +415,56 @@ void TestEmptyMissingMalformedAndStarboardEntrypoints() {
                              static_cast<int>(sizeof(buf))));
   assert(std::string(buf) == "2022");
 
-  assert(SbSystemGetProperty(kSbSystemPropertyBrandName, buf,
-                             static_cast<int>(sizeof(buf))));
-  assert(std::string(buf) == "LG");
+  // Public Starboard metadata must stay generic while the NYX fixtures above
+  // continue to verify the real device identity independently.
+  const struct {
+    SbSystemPropertyId property;
+    const char* expected;
+  } legacy_properties[] = {
+      {kSbSystemPropertyBrandName, "BrandName"},
+      {kSbSystemPropertySystemIntegratorName, "SystemIntegratorName"},
+      {kSbSystemPropertyPlatformName, "X11; Linux x86_64"},
+      {kSbSystemPropertyModelName, "ModelName"},
+      {kSbSystemPropertyChipsetModelNumber, "ChipsetModelNumber"},
+      {kSbSystemPropertyFirmwareVersion, "FirmwareVersion"},
+      {kSbSystemPropertyFriendlyName, "Linux Desktop"},
+      {kSbSystemPropertyModelYear, "2022"},
+  };
+  for (const auto& entry : legacy_properties) {
+    assert(SbSystemGetProperty(entry.property, buf,
+                               static_cast<int>(sizeof(buf))));
+    assert(std::string(buf) == entry.expected);
+  }
+}
+
+void TestLocalDeviceInformation() {
+  using starboard::shared::webos::SerializeWebOsLocalDeviceInformation;
+  const auto id = ParseWebOsSystemIdentity(
+      R"({"product_id":"OLED55C24LA","board_type":"O22_DVB","serial_number":"PRIVATE_SERIAL","nduid":"PRIVATE_ID","wifi_addr":"PRIVATE_MAC"})",
+      R"({"webos_release":"8.3.0","webos_manufacturing_version":"13.30.85"})");
+  const std::string json = SerializeWebOsLocalDeviceInformation(id);
+  const struct { const char* key; const char* value; } fields[] = {
+      {"brand", "LG"}, {"model", "OLED55C24LA"}, {"webos", "8.3.0"},
+      {"firmware", "13.30.85"}, {"chipset", "O22_DVB"},
+  };
+  for (const auto& field : fields) {
+    std::string out;
+    assert(ExtractJsonStringValue(json, field.key, &out));
+    assert(out == field.value);
+  }
+  assert(json.find("PRIVATE_") == std::string::npos);
+  const auto missing = ParseWebOsSystemIdentity("{}", R"({"webos_release":"10.3.1"})");
+  const std::string partial = SerializeWebOsLocalDeviceInformation(missing);
+  std::string value;
+  assert(ExtractJsonStringValue(partial, "webos", &value) && value == "10.3.1");
+  for (const char* key : {"model", "firmware", "chipset"}) {
+    assert(!ExtractJsonStringValue(partial, key, &value));
+  }
+  // The externally visible profile must still use the v2.0.3 identity.
+  char model[128];
+  assert(SbSystemGetDeviceType() == kSbSystemDeviceTypeDesktopPC);
+  assert(SbSystemGetProperty(kSbSystemPropertyModelName, model, sizeof(model)));
+  assert(std::string(model) == "ModelName");
 }
 
 void TestFileLoadingFromDisk() {
@@ -463,6 +510,7 @@ int main() {
   TestDeviceNameNeverExposedAsModelFallback();
   TestUnicodeEscapesViaJsonC();
   TestEmptyMissingMalformedAndStarboardEntrypoints();
+  TestLocalDeviceInformation();
   TestFileLoadingFromDisk();
   std::puts("webos system properties tests passed.");
   return 0;

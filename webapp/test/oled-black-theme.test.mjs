@@ -6,6 +6,8 @@ import {
   OLED_BLACK_THEME_CLASS,
   OLED_BLACK_THEME_CONFIG_KEY,
   OLED_PREVIEW_PLAYING_CLASS,
+  OLED_WATCH_PANEL_CLASS,
+  isOledWatchPanel,
   applyOledBlackTheme,
   installOledBlackTheme
 } from '../src/oled-black-theme-controller.mjs';
@@ -224,18 +226,11 @@ test('oled-black-theme.css scopes every selector under html.ytaf-oled-black and 
       const isAppUiSelector =
         /^html\.ytaf-oled-black\s+[.#]ytaf-/.test(selector);
       const isNonPlaybackPageSelector =
-        /^html\.ytaf-oled-black(?:\.ytaf-oled-preview-playing|:not\(\.ytaf-oled-preview-playing\))?\s+body\.WEB_PAGE_TYPE_(BROWSE|SEARCH|SETTINGS|ACCOUNT_SELECTOR)(?:$|\s)/.test(
+        /^html\.ytaf-oled-black(?:\.ytaf-oled-preview-playing|:not\(\.ytaf-oled-preview-playing\))?\s+body\.WEB_PAGE_TYPE_(BROWSE|SEARCH|SETTINGS|ACCOUNT_SELECTOR|ACCOUNTS)(?:$|\s)/.test(
           selector
         );
-      const isWatchSidesheetSelector = [
-        '.ytLrAnimatedOverlayContainer',
-        '.ytLrOverlayPanelRendererContent',
-        '.ytLrOverlayTwoPanelRendererActionPanel'
-      ].some(
-        (surface) =>
-          selector ===
-          `html.ytaf-oled-black body.WEB_PAGE_TYPE_WATCH .ytLrAnimatedOverlaySidesheet ${surface}`
-      );
+      const isWatchSidesheetSelector =
+        selector === 'html.ytaf-oled-black body.WEB_PAGE_TYPE_WATCH ytlr-animated-overlay > div.ytaf-oled-watch-panel';
       assert.ok(
         isAppUiSelector || isNonPlaybackPageSelector || isWatchSidesheetSelector,
         `YouTube selector must be scoped to a non-playback page or an explicit watch sidesheet: ${selector}`
@@ -317,6 +312,7 @@ test('oled-black-theme.css scopes every selector under html.ytaf-oled-black and 
 
   // Must not target video playback, subtitles, progress bars, or preview tiles.
   for (const excluded of [
+    'ytlr-player-container',
     'WEB_PAGE_TYPE_SHORTS',
     'html5-video-player',
     'ytlr-player__player-container-player',
@@ -352,8 +348,12 @@ test('OLED additions cover the account picker, subscription lists and watch side
 
   const account = 'html.ytaf-oled-black body.WEB_PAGE_TYPE_ACCOUNT_SELECTOR';
   const browse = 'html.ytaf-oled-black:not(.ytaf-oled-preview-playing) body.WEB_PAGE_TYPE_BROWSE';
-  const watch = 'html.ytaf-oled-black body.WEB_PAGE_TYPE_WATCH .ytLrAnimatedOverlaySidesheet';
+  const watch = 'html.ytaf-oled-black body.WEB_PAGE_TYPE_WATCH ytlr-animated-overlay > div.ytaf-oled-watch-panel';
+  const accounts = 'html.ytaf-oled-black body.WEB_PAGE_TYPE_ACCOUNTS';
   for (const selector of [
+    accounts,
+    accounts + ' #container',
+    accounts + ' #app-background',
     account + ' #app-background',
     account + ' .ytLrAccountSelectorHost',
     account + ' .ytLrAccountPicker',
@@ -361,22 +361,19 @@ test('OLED additions cover the account picker, subscription lists and watch side
     browse + ' .ytLrTvSurfaceContentRendererContentHasOffsetInlineSearchBar',
     browse + ' ytlr-surface-page [class="ytVirtualListContainer"]',
     browse + ' ytlr-tv-browse-renderer [class="ytVirtualListContainer"]',
-    watch + ' .ytLrAnimatedOverlayContainer',
-    watch + ' .ytLrOverlayPanelRendererContent',
-    watch + ' .ytLrOverlayTwoPanelRendererActionPanel'
+    browse + ' .QnUWQc .TYE3Ed',
+    watch
   ]) {
     assert.match(declarations.get(selector) || '', /^background-color:\s*#000000\s*!important;$/, selector);
   }
 
   for (const selector of declarations.keys()) {
-    if (selector.includes('ytVirtualListContainer') || selector.includes('ytLrTvBrowseRendererHost') ||
+    if (selector.includes('.TYE3Ed') || selector.includes('ytVirtualListContainer') || selector.includes('ytLrTvBrowseRendererHost') ||
         selector.includes('ytLrTvSurfaceContentRendererContentHasOffsetInlineSearchBar')) {
       assert.ok(selector.startsWith(browse + ' '), selector);
     }
-    if (selector.includes('ytLrAnimatedOverlayContainer') ||
-        selector.includes('ytLrOverlayPanelRendererContent') ||
-        selector.includes('ytLrOverlayTwoPanelRendererActionPanel')) {
-      assert.ok(selector.startsWith(watch + ' '), selector);
+    if (selector.includes('WEB_PAGE_TYPE_WATCH')) {
+      assert.equal(selector, watch);
     }
   }
 });
@@ -446,4 +443,96 @@ test('UI menu, entrypoint, and all language files wire oledBlackTheme setting', 
       `missing oledBlackTheme translation for locale: ${locale}`
     );
   }
+});
+
+test('watch panel detector accepts only visible dark right-hand overlay content', () => {
+  const view = {
+    innerWidth: 1920, innerHeight: 1080,
+    getComputedStyle: (panel) => panel.style
+  };
+  const rect = { left: 1218, right: 1902, top: 0, bottom: 1080, width: 684, height: 1080 };
+  const panel = {
+    style: { backgroundColor: 'rgb(15, 15, 15)', opacity: '1' },
+    getBoundingClientRect: () => rect,
+    classList: { contains: () => false },
+    querySelector: () => null
+  };
+  assert.equal(isOledWatchPanel(panel, view), true);
+  assert.equal(isOledWatchPanel({ ...panel, getBoundingClientRect: () => ({
+    ...rect, left: 0, right: 1920, width: 1920
+  }) }, view), false);
+  assert.equal(isOledWatchPanel({ ...panel, getBoundingClientRect: () => ({
+    ...rect, left: 0, right: 684
+  }) }, view), false);
+  assert.equal(isOledWatchPanel({ ...panel, querySelector: () => ({}) }, view), false);
+  assert.equal(isOledWatchPanel({ ...panel, style: { ...panel.style, opacity: '0' } }, view), false);
+  assert.equal(isOledWatchPanel({ ...panel, style: { ...panel.style, backgroundColor: 'rgb(26, 26, 26)' } }, view), false);
+  assert.equal(isOledWatchPanel({ ...panel, style: { ...panel.style, backgroundColor: 'rgb(0, 0, 0)' },
+    classList: { contains: (cls) => cls === OLED_WATCH_PANEL_CLASS } }, view), true);
+});
+
+test('watch tracking marks the panel, removes it on navigation and disconnects on disable', () => {
+  const { configRead, configWrite, doc } = loadConfigModule();
+  const panelClasses = new Set();
+  const panel = {
+    classList: {
+      contains: (cls) => panelClasses.has(cls),
+      add: (cls) => panelClasses.add(cls),
+      remove: (cls) => panelClasses.delete(cls)
+    },
+    getBoundingClientRect: () => ({
+      left: 1218, right: 1902, top: 0, bottom: 1080, width: 684, height: 1080
+    }),
+    querySelector: () => null
+  };
+  let callback;
+  let disconnected = false;
+  const frames = new Map();
+  let nextFrame = 0;
+  doc.defaultView = {
+    innerWidth: 1920, innerHeight: 1080,
+    getComputedStyle: () => ({
+      backgroundColor: panelClasses.has(OLED_WATCH_PANEL_CLASS) ? 'rgb(0, 0, 0)' : 'rgb(15, 15, 15)',
+      opacity: '1'
+    }),
+    addEventListener() {},
+    removeEventListener() {},
+    requestAnimationFrame(fn) { frames.set(++nextFrame, fn); return nextFrame; },
+    cancelAnimationFrame(id) { frames.delete(id); },
+    MutationObserver: class {
+      constructor(fn) { callback = fn; }
+      observe() {}
+      disconnect() { disconnected = true; }
+    }
+  };
+  doc.querySelectorAll = (selector) => selector === 'ytlr-animated-overlay > div' ? [panel] : [];
+  function flush() {
+    for (const [id, fn] of frames) {
+      frames.delete(id);
+      fn();
+    }
+  }
+  const controller = installOledBlackTheme({ readConfig: configRead, doc });
+  assert.equal(callback, undefined);
+  configWrite(OLED_BLACK_THEME_CONFIG_KEY, true);
+  assert.equal(panelClasses.size, 0);
+  doc.body.classList.remove('WEB_PAGE_TYPE_BROWSE');
+  doc.body.classList.add('WEB_PAGE_TYPE_WATCH');
+  callback([{ target: doc.body, type: 'attributes' }]);
+  flush();
+  assert.equal(panelClasses.has(OLED_WATCH_PANEL_CLASS), true);
+  doc.body.classList.remove('WEB_PAGE_TYPE_WATCH');
+  doc.body.classList.add('WEB_PAGE_TYPE_SHORTS');
+  callback([{ target: doc.body, type: 'attributes' }]);
+  flush();
+  assert.equal(panelClasses.size, 0);
+  doc.body.classList.remove('WEB_PAGE_TYPE_SHORTS');
+  doc.body.classList.add('WEB_PAGE_TYPE_WATCH');
+  callback([{ target: doc.body, type: 'attributes' }]);
+  flush();
+  assert.equal(panelClasses.has(OLED_WATCH_PANEL_CLASS), true);
+  configWrite(OLED_BLACK_THEME_CONFIG_KEY, false);
+  assert.equal(panelClasses.size, 0);
+  assert.equal(disconnected, true);
+  controller.dispose();
 });

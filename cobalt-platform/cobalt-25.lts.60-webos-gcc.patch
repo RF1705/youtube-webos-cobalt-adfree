@@ -1,0 +1,1353 @@
+diff --git a/net/BUILD.gn b/net/BUILD.gn
+index ec5057e99..8fafc0831 100644
+--- a/net/BUILD.gn
++++ b/net/BUILD.gn
+@@ -124,6 +124,10 @@ buildflag_header("cronet_buildflags") {
+   flags = [ "CRONET_BUILD=$is_cronet_build" ]
+ }
+ 
++config("webos_gcc_compat") {
++  cflags_cc = [ "-Wno-invalid-offsetof" ]
++}
++
+ component("net") {
+   sources = [
+     "base/address_family.cc",
+@@ -1723,6 +1727,9 @@ source_set("net_deps") {
+     public_deps += [ "//starboard/common" ]
+   }
+ 
++  if (target_platform == "webos-arm") {
++    configs += [ ":webos_gcc_compat" ]
++  }
+   public_configs = net_configs
+ 
+   if (use_gio) {
+diff --git a/third_party/ffmpeg_includes/ffmpeg.57.107.100/libavutil/mem.h b/third_party/ffmpeg_includes/ffmpeg.57.107.100/libavutil/mem.h
+--- a/third_party/ffmpeg_includes/ffmpeg.57.107.100/libavutil/mem.h
++++ b/third_party/ffmpeg_includes/ffmpeg.57.107.100/libavutil/mem.h
+@@ -338,7 +338,7 @@
+  * @warning Unlike av_malloc(), the allocated memory is not guaranteed to be
+  *          correctly aligned.
+  */
+-av_alloc_size(2, 3) int av_reallocp_array(void *ptr, size_t nmemb, size_t size);
++int av_reallocp_array(void *ptr, size_t nmemb, size_t size);
+ 
+ /**
+  * Reallocate the given buffer if it is not large enough, otherwise do nothing.
+diff --git a/third_party/ffmpeg_includes/ffmpeg.58.35.100/libavutil/mem.h b/third_party/ffmpeg_includes/ffmpeg.58.35.100/libavutil/mem.h
+--- a/third_party/ffmpeg_includes/ffmpeg.58.35.100/libavutil/mem.h
++++ b/third_party/ffmpeg_includes/ffmpeg.58.35.100/libavutil/mem.h
+@@ -339,7 +339,7 @@
+  * @warning Unlike av_malloc(), the allocated memory is not guaranteed to be
+  *          correctly aligned.
+  */
+-av_alloc_size(2, 3) int av_reallocp_array(void *ptr, size_t nmemb, size_t size);
++int av_reallocp_array(void *ptr, size_t nmemb, size_t size);
+ 
+ /**
+  * Reallocate the given buffer if it is not large enough, otherwise do nothing.
+diff --git a/third_party/ffmpeg_includes/libav.56.1.0/libavutil/mem.h b/third_party/ffmpeg_includes/libav.56.1.0/libavutil/mem.h
+--- a/third_party/ffmpeg_includes/libav.56.1.0/libavutil/mem.h
++++ b/third_party/ffmpeg_includes/libav.56.1.0/libavutil/mem.h
+@@ -171,7 +171,7 @@
+  *          The situation is undefined according to POSIX and may crash with
+  *          some libc implementations.
+  */
+-av_alloc_size(2, 3) int av_reallocp_array(void *ptr, size_t nmemb, size_t size);
++int av_reallocp_array(void *ptr, size_t nmemb, size_t size);
+ 
+ /**
+  * Free a memory block which has been allocated with av_malloc(z)() or
+diff --git a/starboard/linux/shared/netlink.cc b/starboard/linux/shared/netlink.cc
+--- a/starboard/linux/shared/netlink.cc
++++ b/starboard/linux/shared/netlink.cc
+@@ -14,6 +14,7 @@
+ 
+ #include "starboard/linux/shared/netlink.h"
+ 
++#include <limits.h>
+ #include <linux/netlink.h>
+ #include <string.h>
+ #include <sys/socket.h>
+@@ -90,11 +91,17 @@
+                       uint16_t message_flags,
+                       void* payload,
+                       int payload_length) {
+-  if (!IsOpened())
+-    return false;
+-  std::vector<char> netlink_buffer(NLMSG_LENGTH(payload_length));
+-  auto header = reinterpret_cast<struct nlmsghdr*>(netlink_buffer.data());
+-  memcpy(NLMSG_DATA(header), payload, payload_length);
++  if (!IsOpened() || payload_length < 0 ||
++      payload_length > INT_MAX - static_cast<int>(NLMSG_HDRLEN) ||
++      (payload_length > 0 && !payload)) {
++    return false;
++  }
++  const size_t payload_size = static_cast<size_t>(payload_length);
++  std::vector<char> netlink_buffer(NLMSG_LENGTH(payload_size));
++  auto header = reinterpret_cast<struct nlmsghdr*>(netlink_buffer.data());
++  if (payload_size != 0) {
++    memcpy(NLMSG_DATA(header), payload, payload_size);
++  }
+ 
+   header->nlmsg_len = netlink_buffer.size();
+   header->nlmsg_type = type;
+diff --git a/starboard/shared/starboard/player/video_dmp_common.h b/starboard/shared/starboard/player/video_dmp_common.h
+--- a/starboard/shared/starboard/player/video_dmp_common.h
++++ b/starboard/shared/starboard/player/video_dmp_common.h
+@@ -64,10 +64,11 @@
+ typedef std::function<int(void*, int size)> ReadCB;
+ 
+ enum RecordType {
+-  kRecordTypeAudioConfig = 'acfg',
+-  kRecordTypeVideoConfig = 'vcfg',
+-  kRecordTypeAudioAccessUnit = 'adat',
+-  kRecordTypeVideoAccessUnit = 'vdat',
++  // Preserve the existing FourCC values without implementation-defined literals.
++  kRecordTypeAudioConfig = 0x61636667,
++  kRecordTypeVideoConfig = 0x76636667,
++  kRecordTypeAudioAccessUnit = 0x61646174,
++  kRecordTypeVideoAccessUnit = 0x76646174,
+ };
+ 
+ struct SbDrmSampleInfoWithSubSampleMapping : public SbDrmSampleInfo {
+diff --git a/third_party/boringssl/src/crypto/cpu_arm_linux.c b/third_party/boringssl/src/crypto/cpu_arm_linux.c
+--- a/third_party/boringssl/src/crypto/cpu_arm_linux.c
++++ b/third_party/boringssl/src/crypto/cpu_arm_linux.c
+@@ -120,7 +120,12 @@
+     // this is now rare (see Chrome's Net.NeedsHWCAP2Workaround metric), but AES
+     // and PMULL extensions are very useful, so we still carry the workaround
+     // for now.
+-    unsigned long hwcap2 = getauxval(AT_HWCAP2);
++    // Older webOS libc headers omit AT_HWCAP2 (Linux auxv key 26).
++#ifndef AT_HWCAP2
++    unsigned long hwcap2 = getauxval(26);
++#else
++    unsigned long hwcap2 = getauxval(AT_HWCAP2);
++#endif
+     if (hwcap2 == 0) {
+       hwcap2 = crypto_get_arm_hwcap2_from_cpuinfo(&cpuinfo);
+       g_needs_hwcap2_workaround = hwcap2 != 0;
+diff --git a/third_party/abseil-cpp/absl/strings/cord.cc b/third_party/abseil-cpp/absl/strings/cord.cc
+--- a/third_party/abseil-cpp/absl/strings/cord.cc
++++ b/third_party/abseil-cpp/absl/strings/cord.cc
+@@ -550,7 +550,9 @@
+   CordBuffer buffer =
+       block_size ? CordBuffer::CreateWithCustomLimit(block_size, capacity)
+                  : CordBuffer::CreateWithDefaultLimit(capacity);
+-  cord_internal::SmallMemmove(buffer.data(), data.as_chars(), size);
++  // CordBuffer may use its small inline storage on 32-bit platforms.
++  // Copy exactly the valid byte count instead of the wide-copy fast path.
++  memmove(buffer.data(), data.as_chars(), size);
+   buffer.SetLength(size);
+   data = {};
+   return buffer;
+diff --git a/third_party/opus/src/silk/decode_indices.c b/third_party/opus/src/silk/decode_indices.c
+--- a/third_party/opus/src/silk/decode_indices.c
++++ b/third_party/opus/src/silk/decode_indices.c
+@@ -70,7 +70,7 @@
+     }
+ 
+     /* Remaining subframes */
+-    for( i = 1; i < psDec->nb_subfr; i++ ) {
++    for( i = 1; i < psDec->nb_subfr && i < MAX_NB_SUBFR; i++ ) {
+         psDec->indices.GainsIndices[ i ] = (opus_int8)ec_dec_icdf( psRangeDec, silk_delta_gain_iCDF, 8 );
+     }
+ 
+@@ -129,7 +129,7 @@
+         /* Decode PERIndex value */
+         psDec->indices.PERIndex = (opus_int8)ec_dec_icdf( psRangeDec, silk_LTP_per_index_iCDF, 8 );
+ 
+-        for( k = 0; k < psDec->nb_subfr; k++ ) {
++        for( k = 0; k < psDec->nb_subfr && k < MAX_NB_SUBFR; k++ ) {
+             psDec->indices.LTPIndex[ k ] = (opus_int8)ec_dec_icdf( psRangeDec, silk_LTP_gain_iCDF_ptrs[ psDec->indices.PERIndex ], 8 );
+         }
+ 
+diff --git a/third_party/opus/src/silk/fixed/encode_frame_FIX.c b/third_party/opus/src/silk/fixed/encode_frame_FIX.c
+--- a/third_party/opus/src/silk/fixed/encode_frame_FIX.c
++++ b/third_party/opus/src/silk/fixed/encode_frame_FIX.c
+@@ -197,17 +197,20 @@
+                 /*****************************************/
+                 /* Noise shaping quantization            */
+                 /*****************************************/
+-                if( psEnc->sCmn.nStatesDelayedDecision > 1 || psEnc->sCmn.warping_Q16 > 0 ) {
+-                    silk_NSQ_del_dec( &psEnc->sCmn, &psEnc->sCmn.sNSQ, &psEnc->sCmn.indices, x_frame, psEnc->sCmn.pulses,
+-                           sEncCtrl.PredCoef_Q12[ 0 ], sEncCtrl.LTPCoef_Q14, sEncCtrl.AR_Q13, sEncCtrl.HarmShapeGain_Q14,
+-                           sEncCtrl.Tilt_Q14, sEncCtrl.LF_shp_Q14, sEncCtrl.Gains_Q16, sEncCtrl.pitchL, sEncCtrl.Lambda_Q10, sEncCtrl.LTP_scale_Q14,
+-                           psEnc->sCmn.arch );
+-                } else {
+-                    silk_NSQ( &psEnc->sCmn, &psEnc->sCmn.sNSQ, &psEnc->sCmn.indices, x_frame, psEnc->sCmn.pulses,
+-                            sEncCtrl.PredCoef_Q12[ 0 ], sEncCtrl.LTPCoef_Q14, sEncCtrl.AR_Q13, sEncCtrl.HarmShapeGain_Q14,
+-                            sEncCtrl.Tilt_Q14, sEncCtrl.LF_shp_Q14, sEncCtrl.Gains_Q16, sEncCtrl.pitchL, sEncCtrl.Lambda_Q10, sEncCtrl.LTP_scale_Q14,
+-                            psEnc->sCmn.arch);
+-                }
++                /* Pass a flat array containing both prediction coefficient rows. */
++                opus_int16 pred_coef_Q12[ 2 * MAX_LPC_ORDER ];
++                silk_memcpy( pred_coef_Q12, sEncCtrl.PredCoef_Q12, sizeof( pred_coef_Q12 ) );
++                if( psEnc->sCmn.nStatesDelayedDecision > 1 || psEnc->sCmn.warping_Q16 > 0 ) {
++                    silk_NSQ_del_dec( &psEnc->sCmn, &psEnc->sCmn.sNSQ, &psEnc->sCmn.indices, x_frame, psEnc->sCmn.pulses,
++                           pred_coef_Q12, sEncCtrl.LTPCoef_Q14, sEncCtrl.AR_Q13, sEncCtrl.HarmShapeGain_Q14,
++                           sEncCtrl.Tilt_Q14, sEncCtrl.LF_shp_Q14, sEncCtrl.Gains_Q16, sEncCtrl.pitchL, sEncCtrl.Lambda_Q10, sEncCtrl.LTP_scale_Q14,
++                           psEnc->sCmn.arch );
++                } else {
++                    silk_NSQ( &psEnc->sCmn, &psEnc->sCmn.sNSQ, &psEnc->sCmn.indices, x_frame, psEnc->sCmn.pulses,
++                            pred_coef_Q12, sEncCtrl.LTPCoef_Q14, sEncCtrl.AR_Q13, sEncCtrl.HarmShapeGain_Q14,
++                            sEncCtrl.Tilt_Q14, sEncCtrl.LF_shp_Q14, sEncCtrl.Gains_Q16, sEncCtrl.pitchL, sEncCtrl.Lambda_Q10, sEncCtrl.LTP_scale_Q14,
++                            psEnc->sCmn.arch);
++                }
+ 
+                 if ( iter == maxIter && !found_lower ) {
+                     silk_memcpy( &sRangeEnc_copy2, psRangeEnc, sizeof( ec_enc ) );
+@@ -430,17 +433,20 @@
+         /*****************************************/
+         /* Noise shaping quantization            */
+         /*****************************************/
+-        if( psEnc->sCmn.nStatesDelayedDecision > 1 || psEnc->sCmn.warping_Q16 > 0 ) {
+-            silk_NSQ_del_dec( &psEnc->sCmn, &sNSQ_LBRR, psIndices_LBRR, x16,
+-                psEnc->sCmn.pulses_LBRR[ psEnc->sCmn.nFramesEncoded ], psEncCtrl->PredCoef_Q12[ 0 ], psEncCtrl->LTPCoef_Q14,
+-                psEncCtrl->AR_Q13, psEncCtrl->HarmShapeGain_Q14, psEncCtrl->Tilt_Q14, psEncCtrl->LF_shp_Q14,
+-                psEncCtrl->Gains_Q16, psEncCtrl->pitchL, psEncCtrl->Lambda_Q10, psEncCtrl->LTP_scale_Q14, psEnc->sCmn.arch );
+-        } else {
+-            silk_NSQ( &psEnc->sCmn, &sNSQ_LBRR, psIndices_LBRR, x16,
+-                psEnc->sCmn.pulses_LBRR[ psEnc->sCmn.nFramesEncoded ], psEncCtrl->PredCoef_Q12[ 0 ], psEncCtrl->LTPCoef_Q14,
+-                psEncCtrl->AR_Q13, psEncCtrl->HarmShapeGain_Q14, psEncCtrl->Tilt_Q14, psEncCtrl->LF_shp_Q14,
+-                psEncCtrl->Gains_Q16, psEncCtrl->pitchL, psEncCtrl->Lambda_Q10, psEncCtrl->LTP_scale_Q14, psEnc->sCmn.arch );
+-        }
++        /* Pass a flat array containing both prediction coefficient rows. */
++        opus_int16 pred_coef_Q12[ 2 * MAX_LPC_ORDER ];
++        silk_memcpy( pred_coef_Q12, psEncCtrl->PredCoef_Q12, sizeof( pred_coef_Q12 ) );
++        if( psEnc->sCmn.nStatesDelayedDecision > 1 || psEnc->sCmn.warping_Q16 > 0 ) {
++            silk_NSQ_del_dec( &psEnc->sCmn, &sNSQ_LBRR, psIndices_LBRR, x16,
++                psEnc->sCmn.pulses_LBRR[ psEnc->sCmn.nFramesEncoded ], pred_coef_Q12, psEncCtrl->LTPCoef_Q14,
++                psEncCtrl->AR_Q13, psEncCtrl->HarmShapeGain_Q14, psEncCtrl->Tilt_Q14, psEncCtrl->LF_shp_Q14,
++                psEncCtrl->Gains_Q16, psEncCtrl->pitchL, psEncCtrl->Lambda_Q10, psEncCtrl->LTP_scale_Q14, psEnc->sCmn.arch );
++        } else {
++            silk_NSQ( &psEnc->sCmn, &sNSQ_LBRR, psIndices_LBRR, x16,
++                psEnc->sCmn.pulses_LBRR[ psEnc->sCmn.nFramesEncoded ], pred_coef_Q12, psEncCtrl->LTPCoef_Q14,
++                psEncCtrl->AR_Q13, psEncCtrl->HarmShapeGain_Q14, psEncCtrl->Tilt_Q14, psEncCtrl->LF_shp_Q14,
++                psEncCtrl->Gains_Q16, psEncCtrl->pitchL, psEncCtrl->Lambda_Q10, psEncCtrl->LTP_scale_Q14, psEnc->sCmn.arch );
++        }
+ 
+         /* Restore original gains */
+         silk_memcpy( psEncCtrl->Gains_Q16, TempGains_Q16, psEnc->sCmn.nb_subfr * sizeof( opus_int32 ) );
+diff --git a/base/base64.cc b/base/base64.cc
+--- a/base/base64.cc
++++ b/base/base64.cc
+@@ -22,7 +22,8 @@
+     case Base64DecodePolicy::kForgiving:
+       return ModpDecodePolicy::kForgiving;
+   }
+-}
++  __builtin_trap();
++}
+ 
+ }  // namespace
+ 
+diff --git a/base/functional/callback_internal.cc b/base/functional/callback_internal.cc
+--- a/base/functional/callback_internal.cc
++++ b/base/functional/callback_internal.cc
+@@ -22,7 +22,8 @@
+       return true;
+   }
+   NOTREACHED();
+-}
++  __builtin_trap();
++}
+ 
+ }  // namespace
+ 
+diff --git a/base/message_loop/message_pump.cc b/base/message_loop/message_pump.cc
+--- a/base/message_loop/message_pump.cc
++++ b/base/message_loop/message_pump.cc
+@@ -83,6 +83,7 @@
+       return std::make_unique<MessagePumpDefault>();
+ #endif
+   }
+-}
++  __builtin_trap();
++}
+ 
+ }  // namespace base
+diff --git a/base/threading/platform_thread.cc b/base/threading/platform_thread.cc
+--- a/base/threading/platform_thread.cc
++++ b/base/threading/platform_thread.cc
+@@ -54,7 +54,8 @@
+     case  ThreadType::kRealtimeAudio:
+       return TlsValue::kRealtimeAudio;
+   }
+-}
++  __builtin_trap();
++}
+ 
+ ThreadType TlsValueToThreadType(TlsValue tls_value) {
+   if (tls_value == TlsValue::kMaxValue) {
+@@ -76,7 +77,8 @@
+     case TlsValue::kRealtimeAudio:
+       return ThreadType::kRealtimeAudio;
+   }
+-}
++  __builtin_trap();
++}
+ 
+ ABSL_CONST_INIT pthread_once_t s_once_flag = PTHREAD_ONCE_INIT;
+ ABSL_CONST_INIT pthread_key_t s_thread_local_key = 0;
+diff --git a/base/threading/hang_watcher.cc b/base/threading/hang_watcher.cc
+--- a/base/threading/hang_watcher.cc
++++ b/base/threading/hang_watcher.cc
+@@ -183,7 +183,8 @@
+       return g_threadpool_log_level.load(std::memory_order_relaxed) >=
+              logging_level;
+   }
+-}
++  __builtin_trap();
++}
+ 
+ }  // namespace
+ 
+diff --git a/base/process/current_process.cc b/base/process/current_process.cc
+--- a/base/process/current_process.cc
++++ b/base/process/current_process.cc
+@@ -97,7 +97,8 @@
+ #else
+   return "Null";
+ #endif  // BUILDFLAG(ENABLE_BASE_TRACING)
+-}
++  return "Unknown";
++}
+ 
+ }  // namespace
+ 
+@@ -165,7 +166,8 @@
+ #else
+   return ShortProcessType::kUnspecified;
+ #endif
+-}
++  return ShortProcessType::kUnspecified;
++}
+ 
+ // static
+ CurrentProcess& CurrentProcess::GetInstance() {
+diff --git a/base/strings/string_util_impl_helpers.h b/base/strings/string_util_impl_helpers.h
+--- a/base/strings/string_util_impl_helpers.h
++++ b/base/strings/string_util_impl_helpers.h
+@@ -230,7 +230,8 @@
+       return std::equal(search_for.begin(), search_for.end(), source.begin(),
+                         CaseInsensitiveCompareASCII<CharT>());
+   }
+-}
++  __builtin_trap();
++}
+ 
+ template <typename T, typename CharT = typename T::value_type>
+ bool EndsWithT(T str, T search_for, CompareCase case_sensitivity) {
+@@ -248,7 +249,8 @@
+       return std::equal(source.begin(), source.end(), search_for.begin(),
+                         CaseInsensitiveCompareASCII<CharT>());
+   }
+-}
++  __builtin_trap();
++}
+ 
+ // A Matcher for DoReplaceMatchesAfterOffset() that matches substrings.
+ template <class CharT>
+diff --git a/base/task/common/operations_controller.cc b/base/task/common/operations_controller.cc
+--- a/base/task/common/operations_controller.cc
++++ b/base/task/common/operations_controller.cc
+@@ -56,7 +56,8 @@
+       DecrementBy(1);
+       return OperationToken(nullptr);
+   }
+-}
++  __builtin_trap();
++}
+ 
+ void OperationsController::ShutdownAndWaitForZeroOperations() {
+   // Acquire semantics are required to guarantee that all memory side-effects
+diff --git a/base/task/sequence_manager/thread_controller.cc b/base/task/sequence_manager/thread_controller.cc
+--- a/base/task/sequence_manager/thread_controller.cc
++++ b/base/task/sequence_manager/thread_controller.cc
+@@ -432,7 +432,8 @@
+       return histogram_ && !last_phase_end_.is_null() &&
+              outer_->run_levels_.size() <= 2;
+   }
+-}
++  __builtin_trap();
++}
+ 
+ void ThreadController::RunLevelTracker::TimeKeeper::RecordTimeInPhase(
+     Phase phase,
+@@ -490,7 +491,8 @@
+       NOTREACHED();
+       return "";
+   }
+-}
++  __builtin_trap();
++}
+ 
+ }  // namespace internal
+ }  // namespace sequence_manager
+diff --git a/base/containers/stack_container.h b/base/containers/stack_container.h
+--- a/base/containers/stack_container.h
++++ b/base/containers/stack_container.h
+@@ -48,9 +48,13 @@
+     }
+ 
+     // Casts the buffer in its right type.
+-    NO_SANITIZE("cfi-unrelated-cast")
+-    T* stack_buffer() { return reinterpret_cast<T*>(stack_buffer_); }
+-    NO_SANITIZE("cfi-unrelated-cast")
++#if defined(__clang__)
++    NO_SANITIZE("cfi-unrelated-cast")
++#endif
++    T* stack_buffer() { return reinterpret_cast<T*>(stack_buffer_); }
++#if defined(__clang__)
++    NO_SANITIZE("cfi-unrelated-cast")
++#endif
+     const T* stack_buffer() const {
+       return reinterpret_cast<const T*>(&stack_buffer_);
+     }
+diff --git a/base/metrics/ranges_manager.cc b/base/metrics/ranges_manager.cc
+--- a/base/metrics/ranges_manager.cc
++++ b/base/metrics/ranges_manager.cc
+@@ -44,7 +44,8 @@
+ std::vector<const BucketRanges*> RangesManager::GetBucketRanges() {
+   std::vector<const BucketRanges*> out;
+   out.reserve(ranges_.size());
+-  out.assign(ranges_.begin(), ranges_.end());
++  for (const auto* range : ranges_)
++    out.push_back(range);
+   return out;
+ }
+ 
+diff --git a/base/task/thread_pool/task_tracker.cc b/base/task/thread_pool/task_tracker.cc
+--- a/base/task/thread_pool/task_tracker.cc
++++ b/base/task/thread_pool/task_tracker.cc
+@@ -76,7 +76,8 @@
+     case TaskPriority::USER_BLOCKING:
+       return ChromeThreadPoolTask::PRIORITY_USER_BLOCKING;
+   }
+-}
++  __builtin_trap();
++}
+ 
+ ChromeThreadPoolTask::ExecutionMode ExecutionModeToProto(
+     TaskSourceExecutionMode mode) {
+@@ -90,7 +91,8 @@
+     case TaskSourceExecutionMode::kJob:
+       return ChromeThreadPoolTask::EXECUTION_MODE_JOB;
+   }
+-}
++  __builtin_trap();
++}
+ 
+ ChromeThreadPoolTask::ShutdownBehavior ShutdownBehaviorToProto(
+     TaskShutdownBehavior shutdown_behavior) {
+@@ -102,7 +104,8 @@
+     case TaskShutdownBehavior::BLOCK_SHUTDOWN:
+       return ChromeThreadPoolTask::SHUTDOWN_BEHAVIOR_BLOCK_SHUTDOWN;
+   }
+-}
++  __builtin_trap();
++}
+ #endif  //  BUILDFLAG(ENABLE_BASE_TRACING)
+ 
+ auto EmitThreadPoolTraceEventMetadata(perfetto::EventContext& ctx,
+diff --git a/base/threading/platform_thread_starboard.cc b/base/threading/platform_thread_starboard.cc
+--- a/base/threading/platform_thread_starboard.cc
++++ b/base/threading/platform_thread_starboard.cc
+@@ -149,7 +149,8 @@
+       return kSbThreadPriorityRealTime;
+   };
+   NOTREACHED();
+-}
++  __builtin_trap();
++}
+ }  // namespace
+ 
+ // static
+diff --git a/base/trace_event/memory_pressure_level_proto.cc b/base/trace_event/memory_pressure_level_proto.cc
+--- a/base/trace_event/memory_pressure_level_proto.cc
++++ b/base/trace_event/memory_pressure_level_proto.cc
+@@ -25,7 +25,8 @@
+     case MemoryPressureListener::MEMORY_PRESSURE_LEVEL_CRITICAL:
+       return ProtoLevel::MEMORY_PRESSURE_LEVEL_CRITICAL;
+   }
+-}
++  __builtin_trap();
++}
+ 
+ }  // namespace trace_event
+ }  // namespace base
+diff --git a/base/tracing/perfetto_platform.cc b/base/tracing/perfetto_platform.cc
+--- a/base/tracing/perfetto_platform.cc
++++ b/base/tracing/perfetto_platform.cc
+@@ -78,7 +78,8 @@
+       // StartTaskRunner).
+       return std::make_unique<PerfettoTaskRunner>(deferred_task_runner_);
+   }
+-}
++  __builtin_trap();
++}
+ 
+ // This method is used by the SDK to determine the producer name.
+ // Note that we override the producer name for the mojo backend in ProducerHost,
+diff --git a/base/i18n/break_iterator.cc b/base/i18n/break_iterator.cc
+--- a/base/i18n/break_iterator.cc
++++ b/base/i18n/break_iterator.cc
+@@ -198,7 +198,8 @@
+       }
+       return true;
+   }
+-}
++  __builtin_trap();
++}
+ 
+ bool BreakIterator::SetText(const char16_t* text, const size_t length) {
+   UErrorCode status = U_ZERO_ERROR;
+diff --git a/base/process/process_starboard.cc b/base/process/process_starboard.cc
+--- a/base/process/process_starboard.cc
++++ b/base/process/process_starboard.cc
+@@ -14,7 +14,9 @@
+ 
+ #include <cstdlib>
+ 
+-#include "base/process/process.h"
++#include "base/process/process.h"
++
++#include <cstdlib>
+ #include "base/process/process_handle.h"
+ #include "starboard/common/process.h"
+ 
+@@ -58,7 +60,9 @@
+ Process::Process(ProcessHandle handle) {}
+ Process::~Process() {}
+ 
+-void Process::TerminateCurrentProcessImmediately(int) {}
++void Process::TerminateCurrentProcessImmediately(int exit_code) {
++  std::_Exit(exit_code);
++}
+ 
+ bool Process::IsValid() const { return false; }
+ bool Process::WaitForExitWithTimeout(TimeDelta timeout, int* exit_code) const { return false; }
+diff --git a/base/cpu.h b/base/cpu.h
+--- a/base/cpu.h
++++ b/base/cpu.h
+@@ -5,7 +5,8 @@
+ #ifndef BASE_CPU_H_
+ #define BASE_CPU_H_
+ 
+-#include <string>
++#include <cstdint>
++#include <string>
+ 
+ #include "base/base_export.h"
+ #include "build/build_config.h"
+diff --git a/base/memory/ref_counted.h b/base/memory/ref_counted.h
+--- a/base/memory/ref_counted.h
++++ b/base/memory/ref_counted.h
+@@ -81,8 +81,9 @@
+     if (ref_count_ == 0)
+       in_dtor_ = true;
+ 
+-    if (ref_count_ >= 1)
+-      DCHECK(CalledOnValidSequence());
++    if (ref_count_ >= 1) {
++      DCHECK(CalledOnValidSequence());
++    }
+     if (ref_count_ == 1)
+       sequence_checker_.DetachFromSequence();
+ #endif
+diff --git a/cobalt/base/token.h b/cobalt/base/token.h
+--- a/cobalt/base/token.h
++++ b/cobalt/base/token.h
+@@ -23,7 +23,9 @@
+ #include "base/logging.h"
+ #include "starboard/common/string.h"
+ 
+-#define BASE_HASH_USE_HASH_STRUCT
++#ifndef BASE_HASH_USE_HASH_STRUCT
++#define BASE_HASH_USE_HASH_STRUCT
++#endif
+ 
+ namespace base_token {
+ 
+diff --git a/cobalt/render_tree/color_rgba.h b/cobalt/render_tree/color_rgba.h
+--- a/cobalt/render_tree/color_rgba.h
++++ b/cobalt/render_tree/color_rgba.h
+@@ -37,7 +37,8 @@
+ // specify a color.
+ struct ColorRGBA {
+  public:
+-  ColorRGBA() : r_(0), g_(0), b_(0), a_(0) {}
++  ColorRGBA() : r_(0), g_(0), b_(0), a_(0) {}
++  ColorRGBA(const ColorRGBA&) = default;
+ 
+   ColorRGBA(float red, float green, float blue) {
+     CheckRange(red);
+diff --git a/cobalt/render_tree/rounded_corners.h b/cobalt/render_tree/rounded_corners.h
+--- a/cobalt/render_tree/rounded_corners.h
++++ b/cobalt/render_tree/rounded_corners.h
+@@ -71,7 +71,9 @@
+       : top_left(radiuses.top_left),
+         top_right(radiuses.top_right),
+         bottom_right(radiuses.bottom_right),
+-        bottom_left(radiuses.bottom_left) {}
++        bottom_left(radiuses.bottom_left) {}
++
++  RoundedCorners& operator=(const RoundedCorners&) = default;
+ 
+   RoundedCorners(const RoundedCorner& top_left, const RoundedCorner& top_right,
+                  const RoundedCorner& bottom_right,
+diff --git a/cobalt/render_tree/composition_node.h b/cobalt/render_tree/composition_node.h
+--- a/cobalt/render_tree/composition_node.h
++++ b/cobalt/render_tree/composition_node.h
+@@ -70,7 +70,8 @@
+     }
+ 
+     Builder(const Builder& other)
+-        : offset_(other.offset_), children_(other.children_) {}
++        : offset_(other.offset_), children_(other.children_) {}
++    Builder& operator=(const Builder&) = default;
+     explicit Builder(Moved moved) : offset_(moved->offset_) {
+       children_.swap(moved->children_);
+     }
+diff --git a/third_party/protobuf/src/google/protobuf/port_def.inc b/third_party/protobuf/src/google/protobuf/port_def.inc
+--- a/third_party/protobuf/src/google/protobuf/port_def.inc
++++ b/third_party/protobuf/src/google/protobuf/port_def.inc
+@@ -255,19 +255,19 @@
+ #define PROTOBUF_FALLTHROUGH_INTENDED
+ #endif
+ 
+ #if defined(__has_cpp_attribute)
+-#define HAS_ATTRIBUTE(attr) __has_cpp_attribute(attr)
++#define PROTOBUF_INTERNAL_HAS_CPP_ATTRIBUTE(attr) __has_cpp_attribute(attr)
+ #else
+-#define HAS_ATTRIBUTE(attr) 0
++#define PROTOBUF_INTERNAL_HAS_CPP_ATTRIBUTE(attr) 0
+ #endif
+ 
+-#if HAS_ATTRIBUTE(unused) || (defined(__GNUC__) && !defined(__clang__))
++#if PROTOBUF_INTERNAL_HAS_CPP_ATTRIBUTE(unused) || (defined(__GNUC__) && !defined(__clang__))
+ #define PROTOBUF_UNUSED __attribute__((__unused__))
+ #else
+ #define PROTOBUF_UNUSED
+ #endif
+ 
+-#undef HAS_ATTRIBUTE
++#undef PROTOBUF_INTERNAL_HAS_CPP_ATTRIBUTE
+ 
+ #ifdef _MSC_VER
+ #define PROTOBUF_LONGLONG(x) x##I64
+diff --git a/crypto/unexportable_key_metrics.cc b/crypto/unexportable_key_metrics.cc
+--- a/crypto/unexportable_key_metrics.cc
++++ b/crypto/unexportable_key_metrics.cc
+@@ -42,6 +42,7 @@
+     case KeyType::kVirtualizedKey:
+       return "Virtual.";
+   }
++  __builtin_trap();
+ }
+ 
+ std::string GetHistogramSuffixForOperation(TPMOperation operation) {
+diff --git a/net/base/ip_address.cc b/net/base/ip_address.cc
+--- a/net/base/ip_address.cc
++++ b/net/base/ip_address.cc
+@@ -673,6 +673,7 @@
+     case Dns64PrefixLength::kInvalid:
+       return ipv4_address;
+   }
++  return ipv4_address;
+ }
+ 
+ }  // namespace net
+diff --git a/net/cert/pki/simple_path_builder_delegate.cc b/net/cert/pki/simple_path_builder_delegate.cc
+--- a/net/cert/pki/simple_path_builder_delegate.cc
++++ b/net/cert/pki/simple_path_builder_delegate.cc
+@@ -80,6 +80,7 @@
+     case SignatureAlgorithm::kRsaPssSha512:
+       return true;
+   }
++  return false;
+ }
+ 
+ bool SimplePathBuilderDelegate::IsPublicKeyAcceptable(EVP_PKEY* public_key,
+diff --git a/net/cookies/canonical_cookie.cc b/net/cookies/canonical_cookie.cc
+--- a/net/cookies/canonical_cookie.cc
++++ b/net/cookies/canonical_cookie.cc
+@@ -1625,6 +1625,7 @@
+     case CookieSameSite::STRICT_MODE:
+       return CookieEffectiveSameSite::STRICT_MODE;
+   }
++  __builtin_trap();
+ }
+ 
+ // static
+diff --git a/net/cookies/cookie_constants.cc b/net/cookies/cookie_constants.cc
+--- a/net/cookies/cookie_constants.cc
++++ b/net/cookies/cookie_constants.cc
+@@ -67,6 +67,7 @@
+     case CookieSameSite::UNSPECIFIED:
+       return kSameSiteUnspecified;
+   }
++  __builtin_trap();
+ }
+ 
+ CookieSameSite StringToCookieSameSite(const std::string& same_site,
+diff --git a/net/cookies/cookie_util.cc b/net/cookies/cookie_util.cc
+--- a/net/cookies/cookie_util.cc
++++ b/net/cookies/cookie_util.cc
+@@ -931,6 +931,7 @@
+     case SamePartyContext::Type::kSameParty:
+       return CookieSamePartyStatus::kEnforceSamePartyInclude;
+   };
++  __builtin_trap();
+ }
+ 
+ bool IsCookieAccessResultInclude(CookieAccessResult cookie_access_result) {
+diff --git a/media/base/supported_types.cc b/media/base/supported_types.cc
+--- a/media/base/supported_types.cc
++++ b/media/base/supported_types.cc
+@@ -81,6 +81,7 @@
+     case gfx::HdrMetadataType::kSmpteSt2094_40:
+       return false;
+   }
++  return false;
+ }
+ 
+ bool IsColorSpaceSupported(const VideoColorSpace& color_space) {
+@@ -367,6 +368,7 @@
+     case VideoCodec::kDolbyVision:
+       return false;
+   }
++  return false;
+ }
+ 
+ bool IsDefaultSupportedAudioType(const AudioType& type) {
+@@ -415,6 +417,7 @@
+       return false;
+ #endif
+   }
++  return false;
+ }
+ 
+ bool IsBuiltInVideoCodec(VideoCodec codec) {
+diff --git a/media/base/video_codecs.cc b/media/base/video_codecs.cc
+--- a/media/base/video_codecs.cc
++++ b/media/base/video_codecs.cc
+@@ -1084,6 +1084,7 @@
+     case AV1PROFILE_PROFILE_PRO:
+       return VideoCodec::kAV1;
+   }
++  return VideoCodec::kUnknown;
+ }
+ 
+ std::ostream& operator<<(std::ostream& os, const VideoCodec& codec) {
+diff --git a/media/base/demuxer_stream.cc b/media/base/demuxer_stream.cc
+--- a/media/base/demuxer_stream.cc
++++ b/media/base/demuxer_stream.cc
+@@ -15,6 +15,7 @@
+     case StreamLiveness::kLive:
+       return "live";
+   }
++  return "unknown";
+ }
+ 
+ // static
+@@ -29,6 +30,7 @@
+     case DemuxerStream::UNKNOWN:
+       return "unknown";
+   }
++  return "unknown";
+ }
+ 
+ // static
+@@ -43,6 +45,7 @@
+     case DemuxerStream::kError:
+       return "error";
+   }
++  return "error";
+ }
+ 
+ DemuxerStream::~DemuxerStream() = default;
+diff --git a/media/base/audio_codecs.cc b/media/base/audio_codecs.cc
+--- a/media/base/audio_codecs.cc
++++ b/media/base/audio_codecs.cc
+@@ -58,6 +58,7 @@
+     case AudioCodec::kDTSE:
+       return "dtse";
+   }
++  return "unknown";
+ }
+ 
+ std::string GetProfileName(AudioCodecProfile profile) {
+@@ -71,6 +72,7 @@
+     case AudioCodecProfile::kIAMF_BASE:
+       return "iamf-base";
+   }
++  return "unknown";
+ }
+ 
+ AudioCodec StringToAudioCodec(const std::string& codec_id) {
+diff --git a/net/http/alternative_service.h b/net/http/alternative_service.h
+--- a/net/http/alternative_service.h
++++ b/net/http/alternative_service.h
+@@ -188,7 +188,7 @@
+   }
+ 
+ #if defined(STARBOARD)
+-  const bool protocol_filter_override() const {
++  bool protocol_filter_override() const {
+     return protocol_filter_override_;
+   }
+ #endif  // defined(STARBOARD)
+diff --git a/base/observer_list_threadsafe.h b/base/observer_list_threadsafe.h
+--- a/base/observer_list_threadsafe.h
++++ b/base/observer_list_threadsafe.h
+@@ -94,7 +94,7 @@
+ 
+ #if defined(STARBOARD)
+   static void EnsureThreadLocalKeyInited();
+-  static const pthread_key_t GetThreadLocalKey();
++  static pthread_key_t GetThreadLocalKey();
+ #endif
+ 
+   virtual ~ObserverListThreadSafeBase() = default;
+diff --git a/base/observer_list_threadsafe.cc b/base/observer_list_threadsafe.cc
+--- a/base/observer_list_threadsafe.cc
++++ b/base/observer_list_threadsafe.cc
+@@ -31,7 +31,7 @@
+   pthread_once(&s_once_flag, InitThreadLocalKey);
+ }
+ 
+-const pthread_key_t ObserverListThreadSafeBase::GetThreadLocalKey() {
++pthread_key_t ObserverListThreadSafeBase::GetThreadLocalKey() {
+   EnsureThreadLocalKeyInited();
+   return s_thread_local_key;
+ }
+diff --git a/base/threading/thread_local_internal.h b/base/threading/thread_local_internal.h
+--- a/base/threading/thread_local_internal.h
++++ b/base/threading/thread_local_internal.h
+@@ -30,7 +30,7 @@
+  public:
+   CheckedThreadLocalOwnedPointer() = default;
+ 
+-  CheckedThreadLocalOwnedPointer<T>(const CheckedThreadLocalOwnedPointer<T>&) =
++  CheckedThreadLocalOwnedPointer(const CheckedThreadLocalOwnedPointer<T>&) =
+       delete;
+   CheckedThreadLocalOwnedPointer<T>& operator=(
+       const CheckedThreadLocalOwnedPointer<T>&) = delete;
+diff --git a/net/http/http_network_session.h b/net/http/http_network_session.h
+--- a/net/http/http_network_session.h
++++ b/net/http/http_network_session.h
+@@ -86,7 +86,8 @@
+ // supported by the HttpNetworkSession.
+ struct NET_EXPORT HttpNetworkSessionParams {
+   HttpNetworkSessionParams();
+-  HttpNetworkSessionParams(const HttpNetworkSessionParams& other);
++  HttpNetworkSessionParams(const HttpNetworkSessionParams& other);
++  HttpNetworkSessionParams& operator=(const HttpNetworkSessionParams&) = default;
+   ~HttpNetworkSessionParams();
+ 
+   bool enable_server_push_cancellation = false;
+diff --git a/cobalt/network/local_network.cc b/cobalt/network/local_network.cc
+--- a/cobalt/network/local_network.cc
++++ b/cobalt/network/local_network.cc
+@@ -48,8 +48,9 @@
+     case kSbSocketAddressTypeIpv6:
+       if (SbSocketIsIpv6Supported())
+         return CompareNBytesOfAddress(ip, source_address, netmask,
+-                                      net::IPAddress::kIPv6AddressSize);
+-    default:
++                                      net::IPAddress::kIPv6AddressSize);
++      [[fallthrough]];
++    default:
+       NOTREACHED() << "Invalid IP type " << ip.type;
+   }
+   return false;
+diff --git a/cobalt/network/disk_cache/cobalt_backend_impl.cc b/cobalt/network/disk_cache/cobalt_backend_impl.cc
+--- a/cobalt/network/disk_cache/cobalt_backend_impl.cc
++++ b/cobalt/network/disk_cache/cobalt_backend_impl.cc
+@@ -64,9 +64,9 @@
+     scoped_refptr<::disk_cache::BackendCleanupTracker> cleanup_tracker,
+     int64_t max_bytes, net::NetLog* net_log,
+     cobalt::network::URLRequestContext* url_request_context)
+-    : weak_factory_(this),
+-      url_request_context_(url_request_context),
+-      Backend(net::CacheType::DISK_CACHE) {
++    : Backend(net::CacheType::DISK_CACHE),
++      weak_factory_(this),
++      url_request_context_(url_request_context) {
+   int64_t total_size = 0;
+   for (int i = 0; i < kTypeCount; i++) {
+     ResourceType resource_type = (ResourceType)i;
+diff --git a/net/cert/pki/path_builder.cc b/net/cert/pki/path_builder.cc
+--- a/net/cert/pki/path_builder.cc
++++ b/net/cert/pki/path_builder.cc
+@@ -151,6 +151,7 @@
+           return kDistrustedAndKeyIdMismatch;
+       }
+   }
++  __builtin_trap();
+ }
+ 
+ // CertIssuersIter iterates through the intermediates from |cert_issuer_sources|
+diff --git a/net/base/network_anonymization_key.cc b/net/base/network_anonymization_key.cc
+--- a/net/base/network_anonymization_key.cc
++++ b/net/base/network_anonymization_key.cc
+@@ -64,6 +64,7 @@
+           network_isolation_key.GetIsCrossSite().value(),
+           network_isolation_key.GetNonce());
+   }
++  __builtin_trap();
+ }
+ 
+ NetworkAnonymizationKey::NetworkAnonymizationKey()
+diff --git a/net/nqe/network_quality_estimator.cc b/net/nqe/network_quality_estimator.cc
+--- a/net/nqe/network_quality_estimator.cc
++++ b/net/nqe/network_quality_estimator.cc
+@@ -921,6 +921,7 @@
+       NOTREACHED();
+       return base::TimeDelta();
+   }
++  __builtin_trap();
+ }
+ 
+ int32_t NetworkQualityEstimator::GetDownlinkThroughputKbpsEstimateInternal(
+diff --git a/net/quic/crypto/proof_verifier_chromium.cc b/net/quic/crypto/proof_verifier_chromium.cc
+--- a/net/quic/crypto/proof_verifier_chromium.cc
++++ b/net/quic/crypto/proof_verifier_chromium.cc
+@@ -551,6 +551,7 @@
+     case TransportSecurityState::CT_NOT_REQUIRED:
+       return OK;
+   }
++  return ERR_CERTIFICATE_TRANSPARENCY_REQUIRED;
+ }
+ 
+ ProofVerifierChromium::ProofVerifierChromium(
+diff --git a/net/quic/web_transport_client.cc b/net/quic/web_transport_client.cc
+--- a/net/quic/web_transport_client.cc
++++ b/net/quic/web_transport_client.cc
+@@ -53,6 +53,7 @@
+     case WebTransportState::NUM_STATES:
+       return "UNKNOWN";
+   }
++  return "UNKNOWN";
+ }
+ 
+ WebTransportCloseInfo::WebTransportCloseInfo() = default;
+diff --git a/net/socket/transport_connect_job.cc b/net/socket/transport_connect_job.cc
+--- a/net/socket/transport_connect_job.cc
++++ b/net/socket/transport_connect_job.cc
+@@ -167,6 +167,7 @@
+     case STATE_NONE:
+       return LOAD_STATE_IDLE;
+   }
++  __builtin_trap();
+ }
+ 
+ bool TransportConnectJob::HasEstablishedConnection() const {
+diff --git a/net/dns/dns_query.cc b/net/dns/dns_query.cc
+--- a/net/dns/dns_query.cc
++++ b/net/dns/dns_query.cc
+@@ -57,6 +57,7 @@
+       DCHECK_EQ((unpadded_size + padding_size) % 128, 0u);
+       return padding_size;
+   }
++  __builtin_trap();
+ }
+ 
+ std::unique_ptr<OptRecordRdata> AddPaddingIfNecessary(
+diff --git a/net/dns/dns_util.cc b/net/dns/dns_util.cc
+--- a/net/dns/dns_util.cc
++++ b/net/dns/dns_util.cc
+@@ -137,6 +137,7 @@
+     case DnsQueryType::HTTPS:
+       return dns_protocol::kTypeHttps;
+   }
++  __builtin_trap();
+ }
+ 
+ DnsQueryType AddressFamilyToDnsQueryType(AddressFamily address_family) {
+@@ -207,6 +208,7 @@
+     case SecureDnsMode::kSecure:
+       return "Secure";
+   }
++  __builtin_trap();
+ }
+ 
+ }  // namespace net
+diff --git a/net/dns/host_resolver_internal_result.cc b/net/dns/host_resolver_internal_result.cc
+--- a/net/dns/host_resolver_internal_result.cc
++++ b/net/dns/host_resolver_internal_result.cc
+@@ -123,6 +123,7 @@
+     case HostResolverInternalResult::Type::kAlias:
+       return base::Value("alias");
+   }
++  __builtin_trap();
+ }
+ 
+ absl::optional<HostResolverInternalResult::Type> TypeFromValue(
+@@ -153,6 +154,7 @@
+     case HostResolverInternalResult::Source::kUnknown:
+       return base::Value("unknown");
+   }
++  __builtin_trap();
+ }
+ 
+ absl::optional<HostResolverInternalResult::Source> SourceFromValue(
+@@ -198,6 +200,7 @@
+     case Type::kAlias:
+       return HostResolverInternalAliasResult::FromValue(value);
+   }
++  return nullptr;
+ }
+ 
+ const HostResolverInternalDataResult& HostResolverInternalResult::AsData()
+diff --git a/net/dns/host_resolver_system_task.cc b/net/dns/host_resolver_system_task.cc
+--- a/net/dns/host_resolver_system_task.cc
++++ b/net/dns/host_resolver_system_task.cc
+@@ -371,6 +371,7 @@
+     case ADDRESS_FAMILY_UNSPECIFIED:
+       return AF_UNSPEC;
+   }
++  __builtin_trap();
+ }
+ 
+ }  // namespace
+diff --git a/net/dns/dns_response_result_extractor.cc b/net/dns/dns_response_result_extractor.cc
+--- a/net/dns/dns_response_result_extractor.cc
++++ b/net/dns/dns_response_result_extractor.cc
+@@ -610,6 +610,7 @@
+       return ExtractHttpsResults(*response_, original_domain_name, request_port,
+                                  out_results);
+   }
++  __builtin_trap();
+ }
+ 
+ // static
+diff --git a/net/dns/host_resolver_mdns_listener_impl.cc b/net/dns/host_resolver_mdns_listener_impl.cc
+--- a/net/dns/host_resolver_mdns_listener_impl.cc
++++ b/net/dns/host_resolver_mdns_listener_impl.cc
+@@ -25,6 +25,7 @@
+     case net::MDnsListener::RECORD_REMOVED:
+       return MdnsListenerUpdateType::kRemoved;
+   }
++  __builtin_trap();
+ }
+ 
+ }  // namespace
+diff --git a/net/dns/host_resolver_mdns_task.cc b/net/dns/host_resolver_mdns_task.cc
+--- a/net/dns/host_resolver_mdns_task.cc
++++ b/net/dns/host_resolver_mdns_task.cc
+@@ -228,6 +228,7 @@
+       return ParseHostnameResult(parsed->rdata<SrvRecordRdata>()->target(),
+                                  parsed->rdata<SrvRecordRdata>()->port());
+   }
++  __builtin_trap();
+ }
+ 
+ void HostResolverMdnsTask::CheckCompletion(bool post_needed) {
+diff --git a/net/dns/mapped_host_resolver.cc b/net/dns/mapped_host_resolver.cc
+--- a/net/dns/mapped_host_resolver.cc
++++ b/net/dns/mapped_host_resolver.cc
+@@ -57,6 +57,7 @@
+           std::move(host), std::move(network_anonymization_key),
+           std::move(source_net_log), std::move(optional_parameters));
+   }
++  return CreateFailingRequest(ERR_NAME_NOT_RESOLVED);
+ }
+ 
+ std::unique_ptr<HostResolver::ResolveHostRequest>
+diff --git a/cobalt/browser/application.cc b/cobalt/browser/application.cc
+--- a/cobalt/browser/application.cc
++++ b/cobalt/browser/application.cc
+@@ -576,12 +576,13 @@
+   if (crash_handler_extension->version == 1) {
+     CrashpadAnnotations crashpad_annotations;
+     memset(&crashpad_annotations, 0, sizeof(CrashpadAnnotations));
+-    strncpy(crashpad_annotations.user_agent_string, user_agent.c_str(),
+-            USER_AGENT_STRING_MAX_SIZE);
+-    strncpy(crashpad_annotations.product, product.c_str(),
+-            CRASHPAD_ANNOTATION_DEFAULT_LENGTH);
+-    strncpy(crashpad_annotations.version, version.c_str(),
+-            CRASHPAD_ANNOTATION_DEFAULT_LENGTH);
++    // The zero-initialized buffers must remain NUL-terminated.
++    user_agent.copy(crashpad_annotations.user_agent_string,
++                    sizeof(crashpad_annotations.user_agent_string) - 1);
++    product.copy(crashpad_annotations.product,
++                 sizeof(crashpad_annotations.product) - 1);
++    version.copy(crashpad_annotations.version,
++                 sizeof(crashpad_annotations.version) - 1);
+     result = crash_handler_extension->OverrideCrashpadAnnotations(
+         &crashpad_annotations);
+   } else if (crash_handler_extension->version > 1) {
+diff --git a/cobalt/debug/backend/agent_base.cc b/cobalt/debug/backend/agent_base.cc
+--- a/cobalt/debug/backend/agent_base.cc
++++ b/cobalt/debug/backend/agent_base.cc
+@@ -58,7 +58,7 @@
+ 
+   base::Value::Dict agent_state;
+   agent_state.Set(kEnabled, Value(enabled_));
+-  return std::move(agent_state);
++  return agent_state;
+ }
+ 
+ bool AgentBase::EnsureEnabled(Command* command) {
+diff --git a/cobalt/debug/backend/debug_module.cc b/cobalt/debug/backend/debug_module.cc
+--- a/cobalt/debug/backend/debug_module.cc
++++ b/cobalt/debug/backend/debug_module.cc
+@@ -219,7 +219,7 @@
+   // agents might send as part of being frozen.
+   debugger_state->attached_clients = debug_dispatcher_->ReleaseClients();
+ 
+-  return std::move(debugger_state);
++  return debugger_state;
+ }
+ 
+ void DebugModule::SendEvent(const std::string& method,
+diff --git a/cobalt/debug/backend/log_agent.cc b/cobalt/debug/backend/log_agent.cc
+--- a/cobalt/debug/backend/log_agent.cc
++++ b/cobalt/debug/backend/log_agent.cc
+@@ -82,7 +82,6 @@
+ 
+ bool LogAgent::OnLogMessage(int severity, const char* file, int line,
+                             size_t message_start, const std::string& str) {
+-  DCHECK(this);
+ 
+   if (enabled_) {
+     // Our custom "Log.browserEntryAdded" event is just like "Log.entryAdded"
+diff --git a/cobalt/script/script_value.h b/cobalt/script/script_value.h
+--- a/cobalt/script/script_value.h
++++ b/cobalt/script/script_value.h
+@@ -111,7 +111,7 @@
+   // underlying JavaScript value. Note that this will not prevent the value
+   // from being garbage collected, one must create a Reference to do that.
+   std::unique_ptr<ScriptValue> MakeWeakCopy() const {
+-    return std::move(MakeCopy());
++    return MakeCopy();
+   }
+ 
+   virtual ~ScriptValue() {}
+diff --git a/cobalt/h5vcc/h5vcc_storage.cc b/cobalt/h5vcc/h5vcc_storage.cc
+--- a/cobalt/h5vcc/h5vcc_storage.cc
++++ b/cobalt/h5vcc/h5vcc_storage.cc
+@@ -258,30 +258,24 @@
+         "required fields.");
+   }
+ 
+-  if (quota.other() < 0 || quota.html() < 0 || quota.css() < 0 ||
+-      quota.image() < 0 || quota.font() < 0 || quota.splash() < 0 ||
+-      quota.uncompiled_js() < 0 || quota.compiled_js() < 0 ||
+-      quota.cache_api() < 0 || quota.service_worker_js() < 0) {
+-    return SetQuotaResponse(
+-        "H5vccStorageResourceTypeQuotaBytesDictionary input parameter fields "
+-        "cannot have a negative value.");
+-  }
+-
+-  auto quota_total = quota.other() + quota.html() + quota.css() +
+-                     quota.image() + quota.font() + quota.splash() +
+-                     quota.uncompiled_js() + quota.compiled_js() +
+-                     quota.cache_api() + quota.service_worker_js();
++  // WebIDL unsigned long values cannot be negative. Widen before summing
++  // so an invalid combination of quotas cannot wrap on a 32-bit target.
++  const unsigned long long quota_total =
++      static_cast<unsigned long long>(quota.other()) + quota.html() +
++      quota.css() + quota.image() + quota.font() + quota.splash() +
++      quota.uncompiled_js() + quota.compiled_js() + quota.cache_api() +
++      quota.service_worker_js();
+ 
+   uint32_t max_quota_size = 24 * 1024 * 1024;
+   max_quota_size = kSbMaxSystemPathCacheDirectorySize;
+   // Assume the non-http-cache memory in kSbSystemPathCacheDirectory
+   // is less than 1 mb and subtract this from the max_quota_size.
+   max_quota_size -= (1 << 20);
+ 
+   if (quota_total != max_quota_size) {
+     return SetQuotaResponse(starboard::FormatString(
+         "H5vccStorageResourceTypeQuotaDictionary input parameter field values "
+-        "sum (%d) is not equal to the max cache size (%d).",
++        "sum (%llu) is not equal to the max cache size (%u).",
+         quota_total, max_quota_size));
+   }
+ 
+diff --git a/cobalt/h5vcc/h5vcc_platform_service.cc b/cobalt/h5vcc/h5vcc_platform_service.cc
+--- a/cobalt/h5vcc/h5vcc_platform_service.cc
++++ b/cobalt/h5vcc/h5vcc_platform_service.cc
+@@ -49,7 +49,7 @@
+       global_environment, platform_service_api, receive_callback);
+   char* service_name_c_str = new char[kMaxNameLength];
+   memset(service_name_c_str, 0, kMaxNameLength);
+-  strncpy(service_name_c_str, service_name.c_str(), kMaxNameLength);
++  service_name.copy(service_name_c_str, kMaxNameLength - 1);
+ 
+   ExtPlatformService platform_service = platform_service_api->Open(
+       service, service_name_c_str, &H5vccPlatformService::Receive);
+diff --git a/cobalt/loader/image/image_decoder.cc b/cobalt/loader/image/image_decoder.cc
+--- a/cobalt/loader/image/image_decoder.cc
++++ b/cobalt/loader/image/image_decoder.cc
+@@ -292,7 +292,8 @@
+ 
+ namespace {
+ 
+-const char* GetMimeTypeFromImageType(ImageDecoder::ImageType image_type) {
++[[maybe_unused]] const char* GetMimeTypeFromImageType(
++    ImageDecoder::ImageType image_type) {
+   switch (image_type) {
+     case ImageDecoder::kImageTypeJPEG:
+       return "image/jpeg";
+diff --git a/cobalt/ui_navigation/scroll_engine/scroll_engine.cc b/cobalt/ui_navigation/scroll_engine/scroll_engine.cc
+--- a/cobalt/ui_navigation/scroll_engine/scroll_engine.cc
++++ b/cobalt/ui_navigation/scroll_engine/scroll_engine.cc
+@@ -126,15 +126,15 @@
+   return new_target - current_event.position;
+ }
+ 
+-base::TimeDelta GetAnimationDurationTimeBound(
++[[maybe_unused]] base::TimeDelta GetAnimationDurationTimeBound(
+     EventPositionWithTimeStamp previous_event,
+     EventPositionWithTimeStamp current_event) {
+   const float time_bound_multiplier = 2.5f;
+   auto time_delta = current_event.time_stamp - previous_event.time_stamp;
+   return time_delta * time_bound_multiplier;
+ }
+ 
+-base::TimeDelta GetAnimationDurationEaseInOutBound(
++[[maybe_unused]] base::TimeDelta GetAnimationDurationEaseInOutBound(
+     EventPositionWithTimeStamp previous_event,
+     EventPositionWithTimeStamp current_event) {
+   auto new_delta = GetNewDelta(previous_event, current_event);
+diff --git a/cobalt/webdriver/protocol/frame_id.cc b/cobalt/webdriver/protocol/frame_id.cc
+--- a/cobalt/webdriver/protocol/frame_id.cc
++++ b/cobalt/webdriver/protocol/frame_id.cc
+@@ -45,10 +45,11 @@
+     case base::Value::Type::BOOLEAN:
+     case base::Value::Type::DOUBLE:
+     case base::Value::Type::LIST:
+-      // Malformed parameter.
+-      return base::nullopt;
+-  }
+-}
++      // Malformed parameter.
++      return base::nullopt;
++  }
++  return base::nullopt;
++}
+ 
+ }  // namespace protocol
+ }  // namespace webdriver
+diff --git a/cobalt/css_parser/parser.cc b/cobalt/css_parser/parser.cc
+--- a/cobalt/css_parser/parser.cc
++++ b/cobalt/css_parser/parser.cc
+@@ -518,18 +518,18 @@
+ #if defined(__clang__)
+ #pragma clang diagnostic push
+ #pragma clang diagnostic ignored "-Wconversion"
+ #elif defined(__GNUC__)
+-#pragma gcc diagnostic push
++#pragma GCC diagnostic push
+-#pragma gcc diagnostic ignored "-Wconversion"
++#pragma GCC diagnostic ignored "-Wconversion"
+ #endif
+ 
+ #include "base/memory/ptr_util.h"
+ // A header generated by Bison must be included inside our namespace
+ // to avoid global namespace pollution.
+ #include "cobalt/css_parser/grammar_impl_generated.h"
+ 
+ #if defined(__clang__)
+ #pragma clang diagnostic pop
+ #elif defined(__GNUC__)
+-#pragma gcc diagnostic pop
++#pragma GCC diagnostic pop
+ #endif
+diff --git a/base/allocator/partition_allocator/partition_alloc_base/check.h b/base/allocator/partition_allocator/partition_alloc_base/check.h
+--- a/base/allocator/partition_allocator/partition_alloc_base/check.h
++++ b/base/allocator/partition_allocator/partition_alloc_base/check.h
+@@ -113,10 +113,8 @@
+   PA_UNLIKELY(!(condition)) ? PA_IMMEDIATE_CRASH() \
+                             : PA_EAT_CHECK_STREAM_PARAMS()
+ 
+-// TODO(1151236): base/test/gtest_util.h uses CHECK_WILL_STREAM(). After
+-// copying (or removing) gtest_util.h and removing gtest_uti.h from partition
+-// allocator's DEPS, rename or remove CHECK_WILL_STREAM().
+-#define CHECK_WILL_STREAM() false
++// Keep PartitionAlloc's streaming policy separate from base/check.h.
++#define PA_BASE_CHECK_WILL_STREAM() false
+ 
+ #define PA_BASE_PCHECK(condition)                                        \
+   PA_LAZY_CHECK_STREAM(                                                  \
+@@ -134,7 +132,7 @@
+           .stream(),                                           \
+       !PA_ANALYZER_ASSUME_TRUE(condition))
+ 
+-#define CHECK_WILL_STREAM() true
++#define PA_BASE_CHECK_WILL_STREAM() true
+ 
+ #define PA_BASE_PCHECK(condition)                               \
+   PA_LAZY_CHECK_STREAM(                                         \
+diff --git a/base/allocator/partition_allocator/partition_alloc_check.h b/base/allocator/partition_allocator/partition_alloc_check.h
+--- a/base/allocator/partition_allocator/partition_alloc_check.h
++++ b/base/allocator/partition_allocator/partition_alloc_check.h
+@@ -30,7 +30,7 @@
+ // - Otherwise, crash immediately. This provides worse error messages though.
+ #if BUILDFLAG(USE_PARTITION_ALLOC_AS_MALLOC)
+ // For official build discard log strings to reduce binary bloat.
+-#if !CHECK_WILL_STREAM()
++#if !PA_BASE_CHECK_WILL_STREAM()
+ // See base/check.h for implementation details.
+ #define PA_CHECK(condition)                        \
+   PA_UNLIKELY(!(condition)) ? PA_IMMEDIATE_CRASH() \
+@@ -44,7 +44,7 @@
+   ? ::partition_alloc::internal::logging::RawCheck(                        \
+         __FILE__ "(" PA_STRINGIFY(__LINE__) ") Check failed: " #condition) \
+   : PA_EAT_CHECK_STREAM_PARAMS()
+-#endif  // !CHECK_WILL_STREAM()
++#endif  // !PA_BASE_CHECK_WILL_STREAM()
+ 
+ #if BUILDFLAG(PA_DCHECK_IS_ON)
+ #define PA_DCHECK(condition) PA_CHECK(condition)
+diff --git a/cobalt/loader/image/image_data_decoder.cc b/cobalt/loader/image/image_data_decoder.cc
+--- a/cobalt/loader/image/image_data_decoder.cc
++++ b/cobalt/loader/image/image_data_decoder.cc
+@@ -14,8 +14,9 @@
+ 
+ #include "cobalt/loader/image/image_data_decoder.h"
+ 
+-#include <algorithm>
+-#include <memory>
++#include <algorithm>
++#include <cstring>
++#include <memory>
+ #include <utility>
+ 
+ #include "base/trace_event/trace_event.h"
+@@ -57,13 +58,21 @@
+       input_size = size - offset;
+       offset += input_size;
+     } else {
+-      DCHECK_GE(kMaxBufferSizeBytes, data_buffer_.size());
+-      size_t fill_buffer_size =
+-          std::min(kMaxBufferSizeBytes - data_buffer_.size(), size - offset);
+-
+-      // Append new data to data_buffer
+-      data_buffer_.insert(data_buffer_.end(), data + offset,
+-                          data + offset + fill_buffer_size);
++      const size_t buffered_size = data_buffer_.size();
++      if (buffered_size > kMaxBufferSizeBytes) {
++        LOG(ERROR) << "Image data buffer exceeds maximum size.";
++        state_ = kError;
++        return;
++      }
++      const size_t fill_buffer_size =
++          std::min(kMaxBufferSizeBytes - buffered_size, size - offset);
++
++      // Grow the buffer before copying to avoid GCC's range-insert diagnostic.
++      if (fill_buffer_size != 0) {
++        data_buffer_.resize(buffered_size + fill_buffer_size);
++        std::memcpy(data_buffer_.data() + buffered_size, data + offset,
++                    fill_buffer_size);
++      }
+ 
+       input_bytes = &data_buffer_[0];
+       input_size = data_buffer_.size();

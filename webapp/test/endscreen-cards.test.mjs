@@ -1,3 +1,4 @@
+import { rememberChannel } from '../src/sponsorblock-policy.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
@@ -127,6 +128,7 @@ function createPreloadParser(configOverrides = {}) {
   const context = vm.createContext({
     ...filters,
     ...adFilters,
+    rememberChannel,
     stripSponsoredQrCodePopups,
     HIDE_ENDSCREEN_CARDS_CONFIG_KEY,
     stripEndscreenCards,
@@ -440,7 +442,7 @@ test('UI menu, entrypoint, and all language files wire hideEndscreenCards settin
   assert.match(mainSource, /userScriptStartEndscreenCards\(\)/);
   assert.match(preloadSource, /stripEndscreenCards\(/);
 
-  for (const locale of ['de', 'en', 'es', 'fr', 'it', 'nl', 'pl', 'pt']) {
+  for (const locale of ['de', 'en', 'es', 'fr', 'it', 'nl', 'pl', 'pt', 'ru']) {
     const localeSource = readFileSync(
       new URL(`../src/languages/${locale}.js`, import.meta.url),
       'utf8'

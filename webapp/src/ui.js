@@ -8,14 +8,27 @@ import './ui.css';
 import { configRead, configWrite } from './config.js';
 import { checkboxTools } from './checkboxTools.js';
 import { choiceTools } from './choiceTools.js';
+import { normalizeBlueBindings, changeBlueBinding, applyBlueBindings } from './blue-bindings.mjs';
 import { text as languageText } from './languages/index.js';
-import { sponsorBlockCategoryColors } from './sponsorblock-categories.js';
+import { ACTIONS, ACTIONS_KEY, EXCLUSIONS_KEY, categoryAction, currentChannel, normalizeExceptions, enrichExceptions, displayChannelName } from './sponsorblock-policy.mjs';
+import { resolveChannelName } from './sponsorblock-channel-name.mjs';
+import { sponsorBlockCategories, sponsorBlockCategoryConfig, sponsorBlockCategoryColors } from './sponsorblock-categories.js';
 import {
   isSubtitleShortcut,
   toggleSubtitles
 } from './subtitle-shortcut.js';
 import { createSettingsHeader } from './ui-header.mjs';
 import { readTvInformation } from './tv-information.mjs';
+import { applyNonDolbyGain, normalizeNonDolbyGain, NON_DOLBY_GAIN_KEY, stepNonDolbyGain } from './non-dolby-gain.mjs';
+import {
+  normalizeOnScreenClockMode,
+  normalizeOnScreenClockPosition,
+  normalizeOnScreenClockFormat
+} from './on-screen-clock-controller.mjs';
+import {
+  VISUALIZER_AUTO_START_KEY,
+  normalizeVisualizerAutoStartMinutes
+} from './visualizer-auto-start-controller.mjs';
 
 let lastTabIndex = 0;
 
@@ -30,11 +43,7 @@ export function userScriptStartUI() {
   window.__ytafUiInitialized = true;
   console.info('[ytaf] userScriptStartUI() called');
 
-  // Keep the original quarter speeds alongside the finer decimal steps.
-  const PLAYBACK_RATES = [
-    0.25, 0.3, 0.4, 0.5, 0.6, 0.7, 0.75, 0.8, 0.9, 1,
-    1.1, 1.2, 1.25, 1.3, 1.4, 1.5, 1.6, 1.7, 1.75, 1.8, 1.9, 2
-  ];
+  const PLAYBACK_RATES = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
   let lastGreenKeyAt = 0;
   let activePage = 'general';
   const pages = {};
@@ -49,6 +58,8 @@ export function userScriptStartUI() {
   let directionMoveFrame = null;
   let heldActivationControl = null;
   let heldBack = false;
+  let sponsorActivationHeld = false;
+  let sponsorActivationAt = 0;
 
   function getDirectionFromEvent(evt) {
     const key = (evt.key || '').toLowerCase();
@@ -226,6 +237,7 @@ export function userScriptStartUI() {
     menuContent = pages[name];
     menuOffset = 0;
     menuContent.style.top = '0';
+    if (name === 'sponsorblock' && isContainerOpen()) refreshChannelExceptions();
   }
 
   function focusCategory(name = activePage) {
@@ -255,6 +267,10 @@ export function userScriptStartUI() {
       return;
     }
     if (dir === 'left') {
+      if (activePage === 'sponsorblock' && exceptionsOpen && exceptionsPanel.contains(origin)) {
+        setExceptionsOpen(false);
+        return;
+      }
       focusCategory();
       return;
     }
@@ -419,6 +435,7 @@ export function userScriptStartUI() {
     row.setAttribute('tabindex', infoIndex++);
     row.dataset.ytafControl = 'info';
     pages[page].appendChild(row);
+    return valueElement;
   }
 
 
@@ -444,6 +461,14 @@ export function userScriptStartUI() {
       callbackConfig('startupPage')
     )
   );
+  pages.general.appendChild(
+    checkboxTools.add(
+      '__mute_startup_sound',
+      text('muteStartupSound'),
+      configRead('muteStartupSound'),
+      callbackConfig('muteStartupSound')
+    )
+  );
   pages.playback.appendChild(
     choiceTools.add(
       '__quality_preference',
@@ -459,6 +484,72 @@ export function userScriptStartUI() {
       callbackConfig('qualityPreference')
     )
   );
+  let nonDolbyGain = normalizeNonDolbyGain(configRead(NON_DOLBY_GAIN_KEY));
+  let gainEditing = false;
+  let setGainEditing = () => {};
+  let adjustGain = () => {};
+  if (applyNonDolbyGain(window, nonDolbyGain)) {
+    const row = document.createElement('div');
+    row.className = 'ytaf-range-wrapper';
+    const label = document.createElement('label');
+    label.className = 'desc';
+    label.htmlFor = '__non_dolby_gain';
+    label.textContent = text('nonDolbyGain');
+    const range = document.createElement('input');
+    range.type = 'range';
+    range.id = '__non_dolby_gain';
+    range.min = '0';
+    range.max = '100';
+    range.step = '1';
+    range.tabIndex = 190;
+    range.className = 'ytaf-volume-range';
+    range.dataset.ytafControl = 'range';
+    const output = document.createElement('output');
+    output.className = 'ytaf-range-value';
+    output.setAttribute('for', range.id);
+    const renderGain = () => {
+      range.value = String(nonDolbyGain);
+      range.style.backgroundImage = 'linear-gradient(to right, #31c56c 0%, #75ed9d ' +
+        nonDolbyGain + '%, #46514c ' + nonDolbyGain + '%, #46514c 100%)';
+      output.textContent = nonDolbyGain + '%';
+      range.setAttribute('aria-valuetext', output.textContent);
+    };
+    const updateGain = value => {
+      const next = normalizeNonDolbyGain(value);
+      if (next !== nonDolbyGain && applyNonDolbyGain(window, next)) {
+        nonDolbyGain = next;
+        configWrite(NON_DOLBY_GAIN_KEY, next);
+      }
+      // Restore the last accepted value if the native runtime rejects it.
+      renderGain();
+    };
+    setGainEditing = active => {
+      gainEditing = active;
+      row.classList.toggle('ytaf-range-editing', active);
+      heldDirection = null;
+    };
+    adjustGain = direction => updateGain(stepNonDolbyGain(nonDolbyGain, direction));
+    range.addEventListener('input', () => updateGain(Number(range.value)));
+    range.addEventListener('change', () => updateGain(Number(range.value)));
+    range.addEventListener('focus', () => row.classList.add('ytaf-focused'));
+    range.addEventListener('blur', () => {
+      row.classList.remove('ytaf-focused');
+      setGainEditing(false);
+    });
+    // The Magic Remote pointer can drag the native input directly.
+    // Suppress a delayed synthetic click from a remote OK press.
+    range.addEventListener('click', event => {
+      if (Number(row.dataset.ytafIgnoreClickUntil || 0) > Date.now()) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    });
+    row.appendChild(label);
+    row.appendChild(range);
+    row.appendChild(output);
+    renderGain();
+    pages.playback.appendChild(row);
+  }
   pages.playback.appendChild(
     checkboxTools.add(
       '__auto_subtitles',
@@ -547,6 +638,68 @@ export function userScriptStartUI() {
       callbackConfig('hideEndscreenCards')
     )
   );
+  const onScreenClockOptions = document.createElement('div');
+  onScreenClockOptions.style.paddingLeft = '2em';
+  function showOnScreenClockOptions(mode) {
+    const enabled = normalizeOnScreenClockMode(mode) !== 'off';
+    onScreenClockOptions.style.display = enabled ? 'block' : 'none';
+    onScreenClockOptions.setAttribute('aria-hidden', enabled ? 'false' : 'true');
+    Array.from(onScreenClockOptions.querySelectorAll('[tabindex]')).forEach(
+      (item) => {
+        if (!item.dataset.originalIndex)
+          item.dataset.originalIndex = String(item.tabIndex);
+        item.setAttribute(
+          'tabindex',
+          enabled ? item.dataset.originalIndex : '-1'
+        );
+      }
+    );
+  }
+  pages.appearance.appendChild(
+    choiceTools.add(
+      '__on_screen_clock_mode',
+      text('onScreenClock'),
+      normalizeOnScreenClockMode(configRead('onScreenClockMode')),
+      [
+        { value: 'off', label: text('onScreenClockOff') },
+        { value: 'always', label: text('onScreenClockAlways') },
+        { value: 'menus', label: text('onScreenClockMenus') },
+        { value: 'watch', label: text('onScreenClockWatch') }
+      ],
+      (value) => {
+        configWrite('onScreenClockMode', value);
+        showOnScreenClockOptions(value);
+      }
+    )
+  );
+  onScreenClockOptions.appendChild(
+    choiceTools.add(
+      '__on_screen_clock_position',
+      text('onScreenClockPosition'),
+      normalizeOnScreenClockPosition(configRead('onScreenClockPosition')),
+      [
+        { value: 'top-right', label: text('onScreenClockTopRight') },
+        { value: 'top-left', label: text('onScreenClockTopLeft') },
+        { value: 'bottom-left', label: text('onScreenClockBottomLeft') },
+        { value: 'bottom-right', label: text('onScreenClockBottomRight') }
+      ],
+      callbackConfig('onScreenClockPosition')
+    )
+  );
+  onScreenClockOptions.appendChild(
+    choiceTools.add(
+      '__on_screen_clock_format',
+      text('onScreenClockFormat'),
+      normalizeOnScreenClockFormat(configRead('onScreenClockFormat')),
+      [
+        { value: '24h', label: text('onScreenClockFormat24h') },
+        { value: '12h', label: text('onScreenClockFormat12h') }
+      ],
+      callbackConfig('onScreenClockFormat')
+    )
+  );
+  pages.appearance.appendChild(onScreenClockOptions);
+  showOnScreenClockOptions(configRead('onScreenClockMode'));
   pages.sponsorblock.appendChild(
     checkboxTools.add(
       '__sponsorblock',
@@ -556,102 +709,259 @@ export function userScriptStartUI() {
     )
   );
 
+  // Action rows use the same keyboard and pointer routing as existing choices.
+  let actionIndex = 1400;
+  let displayedChannel = null;
+  const exceptionRows = new Map();
+  const nameLookups = new Map();
+  let resolvingName = false;
+  function channelAction(id, label, callback, parent = pages.sponsorblock, description = null) {
+    const row = document.createElement('div');
+    row.classList.add('choice-wrapper');
+    row.classList.add('ytaf-channel-action');
+    const control = document.createElement('div');
+    control.id = id;
+    control.classList.add('choice-value');
+    control.tabIndex = actionIndex++;
+    control.dataset.ytafControl = 'action';
+    control.setAttribute('role', 'button');
+    control.__ytafActivate = callback;
+    control.textContent = label;
+    if (description) {
+      row.classList.add('ytaf-channel-list-row');
+      row.appendChild(description);
+    }
+    row.appendChild(control);
+    row.addEventListener('click', event => {
+      if (Number(row.dataset.ytafIgnoreClickUntil || 0) > Date.now()) {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
+      if (control.getAttribute('aria-disabled') === 'true') return;
+      control.focus();
+      callback();
+    });
+    control.addEventListener('focus', () => row.classList.add('ytaf-focused'));
+    control.addEventListener('blur', () => row.classList.remove('ytaf-focused'));
+    parent.appendChild(row);
+    return control;
+  }
+  // Keep the current channel action separate from the saved list.
+  const channelTitle = document.createElement('div');
+  channelTitle.classList.add('ytaf-channel-title');
+  pages.sponsorblock.appendChild(channelTitle);
+  const toggleException = channelAction('__sb_channel_toggle', '', () => {
+    const channel = currentChannel(window, document);
+    if (!channel || channel.id !== displayedChannel?.id) {
+      refreshChannelExceptions();
+      return;
+    }
+    const saved = normalizeExceptions(configRead(EXCLUSIONS_KEY));
+    if (saved.some(item => item.id === channel.id)) {
+      configWrite(EXCLUSIONS_KEY, saved.filter(item => item.id !== channel.id));
+    } else if (saved.length < 200) {
+      const known = displayChannelName(channel, '');
+      configWrite(EXCLUSIONS_KEY, [...saved, {id: channel.id, name: known || channel.id}]);
+    } else showNotification(text('sbExceptionFull'), 2000, 'yellow');
+    refreshChannelExceptions();
+  });
+  const exceptionsPanel = document.createElement('div');
+  exceptionsPanel.id = '__sb_channel_panel';
+  exceptionsPanel.classList.add('ytaf-channel-panel');
+  let exceptionsOpen = false;
+  const exceptionsMenu = channelAction('__sb_channel_menu', text('sbChannelExceptions'), () => {
+    setExceptionsOpen(!exceptionsOpen);
+  });
+  exceptionsMenu.setAttribute('aria-controls', exceptionsPanel.id);
+  pages.sponsorblock.appendChild(exceptionsPanel);
+  const emptyList = document.createElement('div');
+  emptyList.classList.add('ytaf-channel-title');
+  emptyList.textContent = text('sbNoExceptions');
+  exceptionsPanel.appendChild(emptyList);
+
+  function renderExceptionRows(saved) {
+    const ids = new Set(saved.map(item => item.id));
+    let restoreFocus = false;
+    for (const [id, entry] of exceptionRows) {
+      if (!ids.has(id)) {
+        if (document.activeElement === entry.control) restoreFocus = true;
+        exceptionsPanel.removeChild(entry.control.parentElement);
+        exceptionRows.delete(id);
+      }
+    }
+    for (const [index, item] of saved.entries()) {
+      let entry = exceptionRows.get(item.id);
+      if (!entry) {
+        const label = document.createElement('div');
+        label.classList.add('desc');
+        const control = channelAction('__sb_exception_' + item.id, text('sbRemoveException'), () => {
+          const previous = normalizeExceptions(configRead(EXCLUSIONS_KEY));
+          const oldIndex = previous.findIndex(channel => channel.id === item.id);
+          const remaining = previous.filter(channel => channel.id !== item.id);
+          if (previous.length === remaining.length) return;
+          configWrite(EXCLUSIONS_KEY, remaining);
+          refreshChannelExceptions();
+          const next = remaining[Math.min(oldIndex, remaining.length - 1)];
+          if (next && exceptionsOpen) focusItem(exceptionRows.get(next.id)?.control);
+          else focusItem(exceptionsMenu);
+        }, exceptionsPanel, label);
+        entry = {label, control};
+        exceptionRows.set(item.id, entry);
+      }
+      entry.label.textContent = displayChannelName(item, text('sbChannelNameUnknown') + ' ' + (index + 1));
+      entry.control.setAttribute('aria-label', text('sbRemoveException') + ': ' + entry.label.textContent);
+      entry.control.setAttribute('tabindex', exceptionsOpen ? String(1402 + index) : '-1');
+    }
+    emptyList.style.display = saved.length ? 'none' : 'block';
+    if (restoreFocus && isContainerOpen() && activePage === 'sponsorblock') focusItem(exceptionsMenu);
+  }
+
+  function lookupMissingChannelNames(saved) {
+    if (resolvingName || !isContainerOpen() || activePage !== 'sponsorblock' ||
+        typeof window.XMLHttpRequest !== 'function') return;
+    const candidates = [
+      ...(displayedChannel ? [displayedChannel] : []),
+      ...(exceptionsOpen ? saved : [])
+    ];
+    const candidate = candidates.find(item => !displayChannelName(item, '') &&
+      Date.now() - (nameLookups.get(item.id) || 0) > 60000);
+    if (!candidate) return;
+    resolvingName = true;
+    nameLookups.set(candidate.id, Date.now());
+    resolveChannelName(window, candidate.id, candidate.videoId).then(name => {
+      if (name) {
+        if (!window.__ytafResolvedChannelNames) window.__ytafResolvedChannelNames = Object.create(null);
+        window.__ytafResolvedChannelNames[candidate.id] = name;
+      }
+    }).catch(() => undefined).then(() => {
+      resolvingName = false;
+      if (isContainerOpen() && activePage === 'sponsorblock') refreshChannelExceptions();
+    });
+  }
+
+  function refreshChannelExceptions() {
+    displayedChannel = currentChannel(window, document);
+    const original = normalizeExceptions(configRead(EXCLUSIONS_KEY));
+    const saved = enrichExceptions(original, window, displayedChannel);
+    if (saved.some((item, index) => item.name !== original[index].name)) {
+      configWrite(EXCLUSIONS_KEY, saved);
+    }
+    exceptionsMenu.textContent = text('sbChannelExceptions') + ' (' + saved.length + ') ' + (exceptionsOpen ? '▾' : '›');
+    const excluded = saved.some(item => item.id === displayedChannel?.id);
+    channelTitle.textContent = displayedChannel ? displayChannelName(displayedChannel, text('sbChannelNameUnknown')) : text('sbChannelUnavailable');
+    toggleException.textContent = text(excluded ? 'sbEnableChannel' : 'sbExcludeChannel');
+    toggleException.setAttribute('aria-disabled', String(!displayedChannel));
+    renderExceptionRows(saved);
+    lookupMissingChannelNames(saved);
+  }
+  function setExceptionsOpen(open) {
+    exceptionsOpen = open;
+    exceptionsPanel.style.display = open ? 'block' : 'none';
+    exceptionsPanel.setAttribute('aria-hidden', String(!open));
+    exceptionsMenu.setAttribute('aria-expanded', String(open));
+    refreshChannelExceptions();
+    if (!open && isContainerOpen() && exceptionsPanel.contains(document.activeElement)) focusItem(exceptionsMenu);
+  }
+  document.addEventListener('ytaf-ui-visibility-changed', event => {
+    if (event.detail?.open) refreshChannelExceptions();
+    else setExceptionsOpen(false);
+  });
+  document.addEventListener('yt-navigate-finish', () => {
+    if (isContainerOpen() && activePage === 'sponsorblock') refreshChannelExceptions();
+  });
+  setExceptionsOpen(false);
+
   const sponsorBlock = document.createElement('div');
   sponsorBlock.classList.add('blockquote');
-  sponsorBlock.appendChild(
-    checkboxTools.add(
-      '__sponsorblock_sponsor',
-      text('sponsor'),
-      configRead('enableSponsorBlockSponsor'),
-      callbackConfig('enableSponsorBlockSponsor'),
-      { color: sponsorBlockCategoryColors.sponsor }
-    )
-  );
-  sponsorBlock.appendChild(
-    checkboxTools.add(
-      '__sponsorblock_intro',
-      text('intro'),
-      configRead('enableSponsorBlockIntro'),
-      callbackConfig('enableSponsorBlockIntro'),
-      { color: sponsorBlockCategoryColors.intro }
-    )
-  );
-  sponsorBlock.appendChild(
-    checkboxTools.add(
-      '__sponsorblock_outro',
-      text('outro'),
-      configRead('enableSponsorBlockOutro'),
-      callbackConfig('enableSponsorBlockOutro'),
-      { color: sponsorBlockCategoryColors.outro }
-    )
-  );
-  sponsorBlock.appendChild(
-    checkboxTools.add(
-      '__sponsorblock_interaction',
-      text('interaction'),
-      configRead('enableSponsorBlockInteraction'),
-      callbackConfig('enableSponsorBlockInteraction'),
-      { color: sponsorBlockCategoryColors.interaction }
-    )
-  );
-  sponsorBlock.appendChild(
-    checkboxTools.add(
-      '__sponsorblock_selfpromo',
-      text('selfpromo'),
-      configRead('enableSponsorBlockSelfPromo'),
-      callbackConfig('enableSponsorBlockSelfPromo'),
-      { color: sponsorBlockCategoryColors.selfpromo }
-    )
-  );
-  sponsorBlock.appendChild(
-    checkboxTools.add(
-      '__sponsorblock_music_offtopic',
-      text('musicOfftopic'),
-      configRead('enableSponsorBlockMusicOfftopic'),
-      callbackConfig('enableSponsorBlockMusicOfftopic'),
-      { color: sponsorBlockCategoryColors.music_offtopic }
-    )
-  );
-  sponsorBlock.appendChild(
-    checkboxTools.add(
-      '__sponsorblock_preview',
-      text('preview'),
-      configRead('enableSponsorBlockPreview'),
-      callbackConfig('enableSponsorBlockPreview'),
-      { color: sponsorBlockCategoryColors.preview }
-    )
-  );
-  sponsorBlock.appendChild(
-    checkboxTools.add(
-      '__sponsorblock_filler',
-      text('filler'),
-      configRead('enableSponsorBlockFiller'),
-      callbackConfig('enableSponsorBlockFiller'),
-      { color: sponsorBlockCategoryColors.filler }
-    )
-  );
-  sponsorBlock.appendChild(
-    checkboxTools.add(
-      '__sponsorblock_hook',
-      text('hook'),
-      configRead('enableSponsorBlockHook'),
-      callbackConfig('enableSponsorBlockHook'),
-      { color: sponsorBlockCategoryColors.hook }
-    )
-  );
+  const actionOptions = ACTIONS.map(value => ({
+    value, label: text('sbMode_' + value)
+  }));
+  sponsorBlockCategories.forEach(category => {
+    const row = choiceTools.add(
+      '__sponsorblock_' + category,
+      languageText('sponsorBlock', category),
+      categoryAction(configRead(ACTIONS_KEY), category, configRead(sponsorBlockCategoryConfig[category])),
+      actionOptions,
+      value => configWrite(ACTIONS_KEY, {...configRead(ACTIONS_KEY), [category]: value})
+    );
+    row.style.borderLeft = '4px solid ' + sponsorBlockCategoryColors[category];
+    sponsorBlock.appendChild(row);
+  });
   pages.sponsorblock.appendChild(sponsorBlock);
 
-  addInfo('playback', text('menuScreenOff'), text('menuBlueShort'));
-  addInfo('playback', text('menuVisualizer'), text('menuBlueLong'));
+  let blueBindings = normalizeBlueBindings({
+    visualizer: configRead('blueVisualizerGesture'),
+    screenOff: configRead('blueScreenOffGesture')
+  });
+  const blueOptions = [
+    { value: 0, label: text('menuBlueDisabled') },
+    { value: 1, label: text('menuBlueSingleClick') },
+    { value: 2, label: text('menuBlueDoubleClick') },
+    { value: 3, label: text('menuBlueLong') }
+  ];
+  const blueLabel = value => blueOptions.find(option => option.value === value).label;
+  const configurableBlue = applyBlueBindings(window, blueBindings);
+  let visualizerInfo, screenOffInfo;
+  if (configurableBlue) {
+    const changeBlue = (action, gesture) => {
+      const next = changeBlueBinding(blueBindings, action, gesture);
+      if (applyBlueBindings(window, next)) {
+        blueBindings = next;
+        configWrite('blueVisualizerGesture', next.visualizer);
+        configWrite('blueScreenOffGesture', next.screenOff);
+      }
+      // A duplicate selection swaps assignments. Restore both controls
+      // if the runtime rejects a setting.
+      choiceTools.set('__blue_screen_off', blueBindings.screenOff);
+      choiceTools.set('__blue_visualizer', blueBindings.visualizer);
+      screenOffInfo.textContent = blueLabel(blueBindings.screenOff);
+      visualizerInfo.textContent = blueLabel(blueBindings.visualizer);
+    };
+    pages.playback.appendChild(choiceTools.add(
+      '__blue_screen_off', text('menuScreenOff'), blueBindings.screenOff,
+      blueOptions, value => changeBlue('screenOff', value)
+    ));
+    pages.playback.appendChild(choiceTools.add(
+      '__blue_visualizer', text('menuBlueVisualizer'), blueBindings.visualizer,
+      blueOptions, value => changeBlue('visualizer', value)
+    ));
+  } else {
+    // Older runtimes retain their original short/long press behavior.
+    addInfo('playback', text('menuScreenOff'), text('menuBlueShort'));
+    addInfo('playback', text('menuVisualizer'), text('menuBlueLong'));
+  }
+  const visualizerAutoStartOptions = [0, 15, 30, 45, 60].map((minutes) => ({
+    value: minutes,
+    label:
+      minutes === 0
+        ? text('visualizerAutoStartOff')
+        : text('visualizerAutoStartMinutes').replace('{minutes}', String(minutes))
+  }));
+  pages.playback.appendChild(
+    choiceTools.add(
+      '__visualizer_auto_start',
+      text('visualizerAutoStart'),
+      normalizeVisualizerAutoStartMinutes(configRead(VISUALIZER_AUTO_START_KEY)),
+      visualizerAutoStartOptions,
+      callbackConfig(VISUALIZER_AUTO_START_KEY)
+    )
+  );
   addInfo('remote', text('menuGreen'), text('menuToggleSettings'));
-  addInfo('remote', text('menuBlueShort'), text('menuScreenOff'));
-  addInfo('remote', text('menuBlueLong'), text('menuVisualizer'));
+  if (configurableBlue) {
+    screenOffInfo = addInfo('remote', text('menuScreenOff'), blueLabel(blueBindings.screenOff));
+    visualizerInfo = addInfo('remote', text('menuBlueVisualizer'), blueLabel(blueBindings.visualizer));
+  } else {
+    addInfo('remote', text('menuBlueShort'), text('menuScreenOff'));
+    addInfo('remote', text('menuBlueLong'), text('menuVisualizer'));
+  }
   addInfo('remote', '← / →', text('menuVisualizerStyles'));
   addInfo('remote', '1 / 3', text('menuSpeedShortcut'));
   addInfo('remote', '0', text('menuSubtitleShortcut'));
   const tvInfo = readTvInformation(
     window.navigator && window.navigator.userAgent,
-    window.screen
+    window.screen,
+    window.h5vcc
   );
   const unknown = text('menuUnknown');
   addInfo('information', text('menuVersion'), appVersion || unknown);
@@ -785,6 +1095,23 @@ export function userScriptStartUI() {
     return focusItem(focusableItems.find((item) => item.tabIndex === preferredTabIndex) || categoryControls[activePage]);
   }
 
+  function dispatchUiVisibilityChanged(open) {
+    if (typeof document.dispatchEvent !== 'function') return;
+    try {
+      document.dispatchEvent(
+        new CustomEvent('ytaf-ui-visibility-changed', {
+          detail: { open: Boolean(open) }
+        })
+      );
+    } catch (err) {
+      if (typeof document.createEvent !== 'function') return;
+      const event = document.createEvent('Event');
+      event.initEvent('ytaf-ui-visibility-changed', true, true);
+      event.detail = { open: Boolean(open) };
+      document.dispatchEvent(event);
+    }
+  }
+
   function openContainer() {
     console.info('Container: Showing & Focusing!');
     latestFocus =
@@ -793,6 +1120,7 @@ export function userScriptStartUI() {
         : null;
     suspendSpatialNavigation();
     applyVisibleContainerStyles();
+    dispatchUiVisibilityChanged(true);
     menuOffset = 0;
     menuContent.style.top = '0';
     uiContainer.scrollTop = 0;
@@ -851,6 +1179,8 @@ export function userScriptStartUI() {
     uiContainer.style.display = 'none';
     uiContainer.style.visibility = 'hidden';
     uiContainer.style.pointerEvents = 'none';
+    dispatchUiVisibilityChanged(false);
+    setGainEditing(false);
     heldDirection = null;
     const menuFocus = document.activeElement;
     if (menuFocus && uiContainer.contains(menuFocus) && typeof menuFocus.blur === 'function') {
@@ -887,6 +1217,25 @@ export function userScriptStartUI() {
       evt.which === 13 ||
       evt.which === 32;
 
+    // Only claim OK while a valid, visible SponsorBlock hint accepts it.
+    if (isActivationKey && sponsorActivationHeld) {
+      if (evt.type === 'keyup') sponsorActivationHeld = false;
+      if (evt.type !== 'keydown' || evt.repeat || Date.now() - sponsorActivationAt < 1200) {
+        evt.preventDefault();
+        evt.stopPropagation();
+        return false;
+      }
+      sponsorActivationHeld = false;
+    }
+    if (!menuOpen && isActivationKey && evt.type === 'keydown' && !evt.repeat &&
+        !isNumericInputContext(evt) && window.sponsorblock?.confirmPrompt()) {
+      sponsorActivationHeld = true;
+      sponsorActivationAt = Date.now();
+      evt.preventDefault();
+      evt.stopPropagation();
+      return false;
+    }
+
     const isBackKey = evt.key === 'Escape' || evt.keyCode === 27 || evt.keyCode === 461 || evt.keyCode === 8;
     if (isBackKey && (menuOpen || heldBack)) {
       evt.preventDefault();
@@ -894,7 +1243,10 @@ export function userScriptStartUI() {
       if (evt.type === 'keyup') heldBack = false;
       if (evt.type === 'keydown' && !heldBack && !evt.repeat && menuOpen) {
         heldBack = true;
-        if (menuContent.contains(document.activeElement)) focusCategory();
+        if (gainEditing) setGainEditing(false);
+        else if (activePage === 'sponsorblock' && exceptionsOpen &&
+          (exceptionsPanel.contains(document.activeElement) || document.activeElement === exceptionsMenu)) setExceptionsOpen(false);
+        else if (menuContent.contains(document.activeElement)) focusCategory();
         else closeContainer();
       }
       return false;
@@ -940,6 +1292,18 @@ export function userScriptStartUI() {
         evt.preventDefault();
         evt.stopPropagation();
         const now = Date.now();
+        const focused = document.activeElement;
+        if (gainEditing && focused && focused.id === '__non_dolby_gain') {
+          if (direction === 'left' || direction === 'right') {
+            if (heldDirection !== direction || now - heldDirectionAt >= 90) {
+              heldDirection = direction;
+              heldDirectionAt = now;
+              adjustGain(direction === 'right' ? 1 : -1);
+            }
+          }
+          // Keep the focus on the slider until OK or Back exits editing.
+          return false;
+        }
         if (
           evt.repeat ||
           (heldDirection === direction && now - heldDirectionAt < 400)
@@ -971,6 +1335,10 @@ export function userScriptStartUI() {
             enterPage();
           } else if (kind === 'choice') {
             choiceTools.cycle(focusedElement.id);
+          } else if (kind === 'action') {
+            focusedElement.__ytafActivate?.();
+          } else if (kind === 'range') {
+            setGainEditing(!gainEditing);
           } else if (kind !== 'info') {
             checkboxTools.toggleCheck(focusedElement.id);
           }

@@ -81,7 +81,12 @@ bool CopyWebOsSystemProperty(const WebOsSystemIdentity& identity,
 bool SbSystemGetProperty(SbSystemPropertyId property_id,
                          char* out_value,
                          int value_length) {
+  // Keep the v2.0.3 client profile for Cobalt's externally visible metadata.
+  // The actual LG/NYX identity remains available separately for local diagnostics.
+  // Pin the historical model year even on SB14 so this is an isolated A/B test.
+  static const starboard::shared::webos::WebOsSystemIdentity legacy_identity = {
+      "BrandName", "SystemIntegratorName", "X11; Linux x86_64", "ModelName",
+      "ChipsetModelNumber", "FirmwareVersion", "Linux Desktop", "2022"};
   return starboard::shared::webos::CopyWebOsSystemProperty(
-      starboard::shared::webos::GetWebOsSystemIdentity(), property_id,
-      out_value, value_length);
+      legacy_identity, property_id, out_value, value_length);
 }

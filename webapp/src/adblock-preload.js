@@ -1,10 +1,17 @@
+import { rememberChannel } from './sponsorblock-policy.mjs';
 import { installDeArrowPreload } from './dearrow-preload.js';
 import { configRead } from './config.js';
+import { applyNonDolbyGain, NON_DOLBY_GAIN_KEY } from './non-dolby-gain.mjs';
 import { installPlaybackSpeedCapabilities } from './playback-speed-capabilities.mjs';
 import {
   DISABLE_AV1_CONFIG_KEY,
   installAv1Capabilities
 } from './av1-capabilities.mjs';
+import {
+  MUTE_STARTUP_SOUND_CONFIG_KEY,
+  installStartupSoundBlocker,
+  readStoredMuteStartupSound
+} from './startup-sound-blocker.mjs';
 import { installDeepLinkHook } from './deep-link-hook.mjs';
 import { stripYouTubeAds, stripAdditionalYouTubeAds } from './ad-response-filter.mjs';
 import { stripSponsoredQrCodePopups } from './sponsored-qr-code-block.mjs';
@@ -18,10 +25,18 @@ import {
   stripShortsFromBrowseResponse
 } from './shorts-response-filter.mjs';
 
+applyNonDolbyGain(window, configRead(NON_DOLBY_GAIN_KEY));
 installPlaybackSpeedCapabilities(window);
 installAv1Capabilities(window, () =>
   Boolean(configRead(DISABLE_AV1_CONFIG_KEY))
 );
+installStartupSoundBlocker(window, () => {
+  const stored = readStoredMuteStartupSound(window);
+  if (typeof stored === 'boolean') {
+    return stored;
+  }
+  return Boolean(configRead(MUTE_STARTUP_SOUND_CONFIG_KEY));
+});
 installDeepLinkHook(window);
 installDeArrowPreload();
 
@@ -233,6 +248,8 @@ if (!window.__ytafPreloadExecuted) {
       try {
         const value = downstreamParse.apply(this, arguments);
         const guideResponse = isGuideResponse(value);
+
+        rememberChannel(window, value);
 
         if (guideResponse) {
           captureGuideResponse(value);

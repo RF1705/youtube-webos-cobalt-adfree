@@ -1,3 +1,4 @@
+import { rememberChannel } from '../src/sponsorblock-policy.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
@@ -17,6 +18,7 @@ test('class constructor call site discovers J without invoking the constructor',
   const context = vm.createContext({
     ...filters,
     ...adFilters,
+    rememberChannel,
     stripSponsoredQrCodePopups,
     HIDE_ENDSCREEN_CARDS_CONFIG_KEY,
     stripEndscreenCards,
@@ -57,6 +59,7 @@ for (const failInCaller of [true, false]) {
     const context = vm.createContext({
       ...filters,
       ...adFilters,
+    rememberChannel,
       stripSponsoredQrCodePopups,
       HIDE_ENDSCREEN_CARDS_CONFIG_KEY,
       stripEndscreenCards,

@@ -75,6 +75,129 @@ export function syncOledPreviewState(enabled, doc) {
   return previewPlaying;
 }
 
+
+export const OLED_WATCH_PANEL_CLASS = 'ytaf-oled-watch-panel';
+
+function isWatchPage(doc) {
+  return Boolean(doc.body && doc.body.classList.contains('WEB_PAGE_TYPE_WATCH') &&
+    !doc.body.classList.contains('WEB_PAGE_TYPE_SHORTS'));
+}
+
+// Only a visible, narrow right-hand panel may be painted. The fullscreen
+// overlay/player container must never be painted, even with a sidesheet open.
+export function isOledWatchPanel(panel, view) {
+  if (!panel || !view || !view.innerWidth || !view.innerHeight ||
+      typeof panel.getBoundingClientRect !== 'function' ||
+      typeof view.getComputedStyle !== 'function' ||
+      (panel.querySelector && panel.querySelector('video'))) return false;
+  const rect = panel.getBoundingClientRect();
+  const width = view.innerWidth;
+  const height = view.innerHeight;
+  if (rect.width < width * 0.15 || rect.width > width * 0.5 ||
+      rect.left < width * 0.5 || rect.right < width * 0.9 ||
+      rect.right > width * 1.02 || rect.height < height * 0.65 ||
+      rect.top > height * 0.15 || rect.bottom < height * 0.8) return false;
+  const style = view.getComputedStyle(panel);
+  if (style.display === 'none' || style.visibility === 'hidden' ||
+      style.visibility === 'collapse' || Number(style.opacity) === 0) return false;
+  return style.backgroundColor === 'rgb(15, 15, 15)' ||
+    (panel.classList.contains(OLED_WATCH_PANEL_CLASS) &&
+      style.backgroundColor === 'rgb(0, 0, 0)');
+}
+
+function installWatchPanelTracking(doc) {
+  const view = doc.defaultView;
+  const marked = new Set();
+  let observer = null;
+  let frame = null;
+  let enabled = false;
+
+  function clear() {
+    for (const panel of marked) panel.classList.remove(OLED_WATCH_PANEL_CLASS);
+    marked.clear();
+  }
+
+  function scan() {
+    if (!enabled || !isWatchPage(doc) || !view) {
+      clear();
+      return;
+    }
+    const next = new Set();
+    for (const panel of doc.querySelectorAll('ytlr-animated-overlay > div')) {
+      if (isOledWatchPanel(panel, view)) next.add(panel);
+    }
+    for (const panel of marked) {
+      if (!next.has(panel)) panel.classList.remove(OLED_WATCH_PANEL_CLASS);
+    }
+    for (const panel of next) {
+      if (!marked.has(panel)) panel.classList.add(OLED_WATCH_PANEL_CLASS);
+    }
+    marked.clear();
+    for (const panel of next) marked.add(panel);
+  }
+
+  function schedule() {
+    if (!enabled || (!isWatchPage(doc) && !marked.size) || frame !== null) return;
+    if (!view || typeof view.requestAnimationFrame !== 'function') {
+      scan();
+      return;
+    }
+    frame = view.requestAnimationFrame(() => {
+      frame = null;
+      scan();
+    });
+  }
+
+  function relevantMutation(record) {
+    if (record.target === doc.body) return true;
+    const target = record.target;
+    if (target.closest && target.closest('ytlr-animated-overlay')) return true;
+    if (record.type !== 'childList') return false;
+    for (const nodes of [record.addedNodes, record.removedNodes]) {
+      for (const node of nodes) {
+        if (node.nodeType === 1 &&
+            (node.localName === 'ytlr-animated-overlay' ||
+              (node.querySelector && node.querySelector('ytlr-animated-overlay')))) return true;
+      }
+    }
+    return false;
+  }
+
+  function setEnabled(value) {
+    if (enabled === value) return;
+    enabled = value;
+    if (!enabled) {
+      if (observer) observer.disconnect();
+      observer = null;
+      if (frame !== null && view) view.cancelAnimationFrame(frame);
+      frame = null;
+      if (view) view.removeEventListener('resize', schedule);
+      if (view) {
+        doc.removeEventListener('transitionend', schedule, true);
+        doc.removeEventListener('animationend', schedule, true);
+      }
+      clear();
+      return;
+    }
+    if (!view || !doc.documentElement) return;
+    if (typeof view.MutationObserver === 'function') {
+      observer = new view.MutationObserver((records) => {
+        if ((!isWatchPage(doc) && !marked.size) || !records.some(relevantMutation)) return;
+        schedule();
+      });
+      observer.observe(doc.documentElement, {
+        subtree: true, childList: true, attributes: true,
+        attributeFilter: ['class', 'style', 'hidden', 'aria-hidden']
+      });
+    }
+    view.addEventListener('resize', schedule);
+    doc.addEventListener('transitionend', schedule, true);
+    doc.addEventListener('animationend', schedule, true);
+    scan();
+  }
+  return { setEnabled };
+}
+
 export function installOledBlackTheme(options) {
   const opts = options || {};
   const readConfig = opts.readConfig;
@@ -87,9 +210,11 @@ export function installOledBlackTheme(options) {
 
   const isThemeEnabled = () => Boolean(readConfig(OLED_BLACK_THEME_CONFIG_KEY));
 
+  const watchPanels = installWatchPanelTracking(targetDoc);
   const sync = () => {
     const enabled = applyOledBlackTheme(isThemeEnabled(), targetDoc);
     syncOledPreviewState(enabled, targetDoc);
+    watchPanels.setEnabled(enabled);
   };
 
   sync();
@@ -133,6 +258,7 @@ export function installOledBlackTheme(options) {
           targetDoc.removeEventListener(eventName, onVideoEvent, true);
         }
       }
+      watchPanels.setEnabled(false);
       applyOledBlackTheme(false, targetDoc);
     }
   };

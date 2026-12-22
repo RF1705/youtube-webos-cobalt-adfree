@@ -1,0 +1,37 @@
+name: Cobalt 25 Compatibility Audit
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, experimental/cobalt25]
+    paths:
+      - '.github/workflows/cobalt25-audit.yml'
+      - 'scripts/audit-cobalt25-patches.py'
+      - 'scripts/test-cobalt25-sources.sh'
+      - 'scripts/install-webos-starboard-platform.sh'
+      - 'scripts/patch-webos-*.py'
+      - 'cobalt-platform/**'
+      - 'cobalt-patches/**'
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install host timezone test dependency
+        run: sudo apt-get update && sudo apt-get install -y libjson-c-dev
+      - name: Fetch pinned Cobalt 25 LTS
+        run: git clone --depth 1 --branch 25.lts.60 https://github.com/youtube/cobalt.git "$RUNNER_TEMP/cobalt25"
+      - name: Install and syntax-check the webOS port
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/audit-cobalt25-patches.py "$RUNNER_TEMP/cobalt25" --install 2>&1 | tee cobalt25-audit.log
+          bash scripts/test-cobalt25-sources.sh "$RUNNER_TEMP/cobalt25" 2>&1 | tee -a cobalt25-audit.log
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cobalt25-audit
+          path: cobalt25-audit.log

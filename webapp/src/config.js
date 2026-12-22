@@ -2,8 +2,11 @@ const CONFIG_KEY = 'ytaf-configuration-cobalt-adfree-v2';
 const defaultConfig = {
   enableAdBlock: true,
   startupPage: 'home',
+  muteStartupSound: false,
   enableSponsoredQrCodeBlock: true,
   enableSponsorBlock: true,
+  sponsorBlockActions: {},
+  sponsorBlockExcludedChannels: [],
   enableSponsorBlockSponsor: true,
   enableSponsorBlockIntro: true,
   enableSponsorBlockOutro: true,
@@ -18,14 +21,30 @@ const defaultConfig = {
   enableShorts: true,
   enableAutoSubtitles: false,
   qualityPreference: 'auto',
+  nonDolbyGainPercent: 70,
+  blueVisualizerGesture: 1,
+  blueScreenOffGesture: 2,
+  visualizerAutoStartMinutes: 0,
   disableAv1: false,
   oledBlackTheme: false,
   hideEndscreenCards: false,
   enableDeArrow: false,
   enableDeArrowTitles: true,
   enableDeArrowThumbnails: true,
-  hideYouTubeLogo: false
+  hideYouTubeLogo: false,
+  onScreenClockMode: 'off',
+  onScreenClockPosition: 'top-right',
+  onScreenClockFormat: '24h'
 };
+
+const VISUALIZER_AUTO_START_VALID_MINUTES = [0, 15, 30, 45, 60];
+
+function normalizeConfigValue(key, value) {
+  if (key === 'visualizerAutoStartMinutes') {
+    return VISUALIZER_AUTO_START_VALID_MINUTES.includes(value) ? value : 0;
+  }
+  return value;
+}
 
 let localConfig = window.__ytafConfigState;
 
@@ -37,6 +56,17 @@ if (!localConfig || typeof localConfig !== 'object') {
   } catch (err) {
     console.warn('Config read failed:', err);
     localConfig = { ...defaultConfig };
+  }
+
+  if (
+    localConfig &&
+    typeof localConfig === 'object' &&
+    localConfig.visualizerAutoStartMinutes !== undefined
+  ) {
+    localConfig.visualizerAutoStartMinutes = normalizeConfigValue(
+      'visualizerAutoStartMinutes',
+      localConfig.visualizerAutoStartMinutes
+    );
   }
 
   window.__ytafConfigState = localConfig;
@@ -51,6 +81,11 @@ export function configRead(key) {
       defaultConfig[key]
     );
     localConfig[key] = defaultConfig[key];
+  } else {
+    const normalized = normalizeConfigValue(key, localConfig[key]);
+    if (normalized !== localConfig[key]) {
+      localConfig[key] = normalized;
+    }
   }
 
   return localConfig[key];
@@ -72,8 +107,9 @@ function dispatchConfigChanged(target, key, value) {
 }
 
 export function configWrite(key, value) {
-  console.info('Setting key', key, 'to', value);
-  localConfig[key] = value;
+  const normalizedValue = normalizeConfigValue(key, value);
+  console.info('Setting key', key, 'to', key === 'sponsorBlockExcludedChannels' ? '[channel exceptions]' : normalizedValue);
+  localConfig[key] = normalizedValue;
   window.__ytafConfigState = localConfig;
   window.localStorage[CONFIG_KEY] = JSON.stringify(localConfig);
 
@@ -89,8 +125,8 @@ export function configWrite(key, value) {
     }
   }
 
-  dispatchConfigChanged(document, key, value);
-  dispatchConfigChanged(window, key, value);
+  dispatchConfigChanged(document, key, normalizedValue);
+  dispatchConfigChanged(window, key, normalizedValue);
 
   return applyResult;
 }

@@ -52,7 +52,7 @@ function setup() {
   const start = uiSource.indexOf('  const eventHandler = (evt) => {');
   const end = uiSource.indexOf('\n  // Red, Green, Yellow, Blue', start);
   assert.ok(start >= 0 && end > start);
-  vm.runInContext('let heldActivationControl = null;\n' + uiSource.slice(start, end), context);
+  vm.runInContext('let heldActivationControl = null; let sponsorActivationHeld = false; let sponsorActivationAt = 0;\n' + uiSource.slice(start, end), context);
   function event(type, extra = {}) {
     return { type, key: 'Enter', keyCode: 13, repeat: false,
       preventDefault() {}, stopPropagation() {}, ...extra };

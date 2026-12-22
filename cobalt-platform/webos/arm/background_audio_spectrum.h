@@ -55,6 +55,7 @@ class BackgroundAudioSpectrum {
     const float low = 40.0f;
     const float high = std::min(16000.0f, sample_rate * 0.5f);
     const float range = std::log(high / low);
+    std::array<bool, kBands> populated{};
     for (std::size_t i = 1; i < kSamples / 2; ++i) {
       const float hz = static_cast<float>(i) * sample_rate / kSamples;
       if (hz < low || hz >= high) continue;
@@ -62,6 +63,23 @@ class BackgroundAudioSpectrum {
           static_cast<std::size_t>(kBands * std::log(hz / low) / range));
       const float magnitude = 2.0f * std::abs(data[i]) / window_sum;
       levels[band] = std::max(levels[band], magnitude);
+      populated[band] = true;
+    }
+    // Narrow low-frequency log bands can fall strictly between integer FFT
+    // bins (e.g. band 1 at 48 kHz, band 2 at 44.1 kHz). Interpolate those
+    // bands from the nearest non-DC bins so no bar stays permanently dead.
+    const float max_bin = static_cast<float>(kSamples / 2 - 1);
+    for (std::size_t b = 0; b < kBands; ++b) {
+      if (populated[b]) continue;
+      const float center_hz = low * std::exp(range * (b + 0.5f) / kBands);
+      const float bin = std::max(
+          1.0f, std::min(max_bin, center_hz * kSamples / sample_rate));
+      const std::size_t i0 = static_cast<std::size_t>(bin);
+      const std::size_t i1 = std::min<std::size_t>(i0 + 1, kSamples / 2 - 1);
+      const float frac = bin - static_cast<float>(i0);
+      const float m0 = 2.0f * std::abs(data[i0]) / window_sum;
+      const float m1 = 2.0f * std::abs(data[i1]) / window_sum;
+      levels[b] = m0 + (m1 - m0) * frac;
     }
     // Map -60..0 dBFS to 0..1. Silence produces exactly zero.
     for (float& level : levels) {

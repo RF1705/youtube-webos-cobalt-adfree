@@ -1,11 +1,23 @@
+import * as sponsorPolicy from '../src/sponsorblock-policy.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
 import { createSettingsHeader } from '../src/ui-header.mjs';
 import { readTvInformation } from '../src/tv-information.mjs';
+import { applyNonDolbyGain, normalizeNonDolbyGain, NON_DOLBY_GAIN_KEY, stepNonDolbyGain } from '../src/non-dolby-gain.mjs';
+import { normalizeBlueBindings, changeBlueBinding, applyBlueBindings } from '../src/blue-bindings.mjs';
+import {
+  normalizeOnScreenClockMode,
+  normalizeOnScreenClockPosition,
+  normalizeOnScreenClockFormat
+} from '../src/on-screen-clock-controller.mjs';
+import {
+  VISUALIZER_AUTO_START_KEY,
+  normalizeVisualizerAutoStartMinutes
+} from '../src/visualizer-auto-start-controller.mjs';
 
-const LOCALES = ['de', 'en', 'es', 'fr', 'it', 'nl', 'pl', 'pt'];
+const LOCALES = ['de', 'en', 'es', 'fr', 'it', 'nl', 'pl', 'pt', 'ru'];
 const QUALITY_KEYS = ['qualityPreference', 'qualityAuto', 'qualityMax'];
 
 function loadLocale(code) {
@@ -27,7 +39,7 @@ function loadLanguageHelpers(navigatorLanguages) {
   const stripped = indexSource
     .replace(/^import\s+\w+\s+from\s+['"]\.\/\w+\.js['"];\s*$/gm, '')
     .replace(
-      'const languages = { de, en, es, fr, it, nl, pl, pt };',
+      'const languages = { de, en, es, fr, it, nl, pl, pt, ru };',
       ''
     )
     .replace(/export\s+function\s+/g, 'function ');
@@ -43,7 +55,9 @@ function loadLanguageHelpers(navigatorLanguages) {
   return context;
 }
 
-function renderUiForLocale(navigatorLanguages, initialQualityPreference = 'auto') {
+function renderUiForLocale(navigatorLanguages, initialQualityPreference = 'auto', nativeGain = false, nativeInfo = undefined, sponsorFixture = {}) {
+  const gainCalls = [];
+  const blueCalls = [];
   const elementsById = new Map();
   const appendedToBody = [];
   const listeners = {};
@@ -72,6 +86,12 @@ function renderUiForLocale(navigatorLanguages, initialQualityPreference = 'auto'
         },
         contains(token) {
           return classes.has(token);
+        },
+        toggle(token, force) {
+          const enabled = force === undefined ? !classes.has(token) : Boolean(force);
+          if (enabled) classes.add(token);
+          else classes.delete(token);
+          return enabled;
         }
       },
       appendChild(child) {
@@ -140,6 +160,7 @@ function renderUiForLocale(navigatorLanguages, initialQualityPreference = 'auto'
   const configValues = {
     enableAdBlock: true,
     startupPage: 'home',
+    muteStartupSound: false,
     qualityPreference: initialQualityPreference,
     disableAv1: false,
     enableAutoLogin: false,
@@ -151,6 +172,11 @@ function renderUiForLocale(navigatorLanguages, initialQualityPreference = 'auto'
     enableReturnYouTubeDislike: true,
     enableShorts: true,
     oledBlackTheme: false,
+    onScreenClockMode: 'off',
+    onScreenClockPosition: 'top-right',
+    onScreenClockFormat: '24h',
+    visualizerAutoStartMinutes: 0,
+    sponsorBlockExcludedChannels: sponsorFixture.saved || [],
     enableSponsorBlock: true,
     enableSponsorBlockSponsor: true,
     enableSponsorBlockIntro: true,
@@ -203,7 +229,15 @@ function renderUiForLocale(navigatorLanguages, initialQualityPreference = 'auto'
   const context = vm.createContext({
     window: {
       __ytafUiInitialized: false,
-      navigator: { userAgent: 'Mozilla/5.0 (webOS.TV 6.5.0) Cobalt/23.lts.6.123-gold (unlike Gecko) Starboard/13, LG_TV_LM21A_ATSC_0/03.51.17 (LG, 55NANO80SPA)' },
+      h5vcc: nativeGain ? { system: nativeInfo === undefined ? undefined : { ytafDeviceInformation: nativeInfo }, settings: { set(key, value) {
+        if (key === 'Ytaf.NonDolbyGainPercent') gainCalls.push([key, value]);
+        else if (key === 'Ytaf.BlueBindings') blueCalls.push([key, value]);
+        else return false;
+        return true;
+      } } } : undefined,
+      navigator: { userAgent: nativeInfo === undefined
+        ? 'Mozilla/5.0 (webOS.TV 6.5.0) Cobalt/23.lts.6.123-gold (unlike Gecko) Starboard/13, LG_TV_LM21A_ATSC_0/03.51.17 (LG, 55NANO80SPA)'
+        : 'Mozilla/5.0 (X11; Linux x86_64) Cobalt/25.lts.60-gold (unlike Gecko) Starboard/14, SystemIntegratorName_PC_ChipsetModelNumber_2022/FirmwareVersion (BrandName, ModelName)' },
       screen: { width: 1920, height: 1080 },
       cancelAnimationFrame(id) { frames.delete(id); },
       requestAnimationFrame(callback) {
@@ -213,6 +247,13 @@ function renderUiForLocale(navigatorLanguages, initialQualityPreference = 'auto'
     },
     document: documentMock,
     readTvInformation,
+    applyNonDolbyGain, normalizeNonDolbyGain, NON_DOLBY_GAIN_KEY, stepNonDolbyGain,
+    normalizeBlueBindings, changeBlueBinding, applyBlueBindings,
+    normalizeOnScreenClockMode,
+    normalizeOnScreenClockPosition,
+    normalizeOnScreenClockFormat,
+    VISUALIZER_AUTO_START_KEY,
+    normalizeVisualizerAutoStartMinutes,
     createSettingsHeader,
     console: { info() {}, warn() {}, error() {} },
     setTimeout(callback, delay) {
@@ -225,6 +266,10 @@ function renderUiForLocale(navigatorLanguages, initialQualityPreference = 'auto'
     configWrite: (key, value) => {
       configValues[key] = value;
     },
+    ...sponsorPolicy,
+    ...(sponsorFixture.channel ? {currentChannel: () => sponsorFixture.channel} : {}),
+    sponsorBlockCategories: ['sponsor','intro','outro','interaction','selfpromo','music_offtopic','preview','filler','hook'],
+    sponsorBlockCategoryConfig: {sponsor:'enableSponsorBlockSponsor',intro:'enableSponsorBlockIntro',outro:'enableSponsorBlockOutro',interaction:'enableSponsorBlockInteraction',selfpromo:'enableSponsorBlockSelfPromo',music_offtopic:'enableSponsorBlockMusicOfftopic',preview:'enableSponsorBlockPreview',filler:'enableSponsorBlockFiller',hook:'enableSponsorBlockHook'},
     sponsorBlockCategoryColors: {
       sponsor: '#00d400',
       intro: '#00ffff',
@@ -259,6 +304,9 @@ function renderUiForLocale(navigatorLanguages, initialQualityPreference = 'auto'
     qualityLabel: qualityControl.parentElement.children[0].textContent,
     cycleQuality: () => vm.runInContext("choiceTools.cycle('__quality_preference');", context),
     getWrittenQuality: () => configValues.qualityPreference,
+    gainCalls,
+    blueCalls,
+    cycleBlue: (id) => vm.runInContext("choiceTools.cycle(" + JSON.stringify(id) + ");", context),
     getConfig: (key) => configValues[key],
     getElement: (id) => elementsById.get('#' + id),
     active: () => documentMock.activeElement,
@@ -517,6 +565,8 @@ test('General skips collapsed DeArrow options and preserves individual choices',
   ui.key('ArrowRight', 39);
   down();
   down();
+  assert.equal(ui.active().id, '__mute_startup_sound');
+  down();
   down();
   assert.equal(ui.active().id, '__dearrow');
   down();
@@ -542,4 +592,250 @@ test('General skips collapsed DeArrow options and preserves individual choices',
   assert.equal(ui.getConfig('enableDeArrowTitles'), false);
   assert.equal(ui.getConfig('enableDeArrowThumbnails'), true);
   assert.equal(ui.getConfig('hideYouTubeLogo'), true);
+});
+
+ test('Dolby gain range supports OK edit mode, pointer changes and persistence', () => {
+  const legacy = renderUiForLocale(['de'], 'auto');
+  assert.equal(legacy.getElement('__non_dolby_gain'), undefined);
+  const ui = renderUiForLocale(['de'], 'auto', true);
+  const control = ui.getElement('__non_dolby_gain');
+  const row = control.parentElement;
+  const output = row.children[2];
+  assert.equal(control.type, 'range');
+  assert.equal(control.min, '0');
+  assert.equal(control.max, '100');
+  assert.equal(control.step, '1');
+  assert.equal(control.value, '70');
+  assert.equal(output.textContent, '70%');
+  assert.equal(row.children[0].textContent, 'Lautstärke AAC / Opus (Dolby-Ausgleich)');
+  ui.key('Green', 404);
+  ui.key('ArrowDown', 40);
+  ui.key('ArrowRight', 39);
+  ui.key('ArrowDown', 40);
+  assert.equal(ui.active(), control);
+  ui.key('ArrowRight', 39);
+  assert.equal(control.value, '70');
+  ui.key('Enter', 13);
+  assert.ok(row.classList.contains('ytaf-range-editing'));
+  ui.key('ArrowLeft', 37);
+  assert.equal(control.value, '69');
+  assert.equal(output.textContent, '69%');
+  ui.key('ArrowRight', 39);
+  assert.equal(control.value, '70');
+  ui.key('ArrowDown', 40);
+  assert.equal(ui.active(), control);
+  ui.key('Escape', 27);
+  assert.equal(ui.active(), control);
+  assert.ok(!row.classList.contains('ytaf-range-editing'));
+  ui.key('Enter', 13);
+  assert.ok(row.classList.contains('ytaf-range-editing'));
+  ui.key('Enter', 13);
+  assert.ok(!row.classList.contains('ytaf-range-editing'));
+  ui.key('ArrowDown', 40);
+  assert.equal(ui.active().id, '__auto_subtitles');
+  control.value = '0';
+  control.listeners.input();
+  assert.equal(ui.getConfig('nonDolbyGainPercent'), 0);
+  assert.equal(output.textContent, '0%');
+  control.value = '100';
+  control.listeners.input();
+  assert.equal(ui.getConfig('nonDolbyGainPercent'), 100);
+  assert.equal(output.textContent, '100%');
+  assert.deepEqual(ui.gainCalls.map(call => call[1]), [70, 69, 70, 0, 100]);
+});
+
+test('native Blue bindings use existing playback rows and swap conflicts', () => {
+  const ui = renderUiForLocale(['en'], 'auto', true);
+  assert.deepEqual(ui.blueCalls, [['Ytaf.BlueBindings', 9]]);
+  const off = ui.getElement('__blue_screen_off');
+  const visual = ui.getElement('__blue_visualizer');
+  assert.ok(off && visual);
+  ui.cycleBlue('__blue_visualizer');
+  assert.equal(ui.getConfig('blueVisualizerGesture'), 2);
+  assert.equal(ui.getConfig('blueScreenOffGesture'), 1);
+  assert.equal(ui.blueCalls.at(-1)[1], 6);
+  ui.cycleBlue('__blue_visualizer');
+  assert.equal(ui.getConfig('blueVisualizerGesture'), 3);
+  assert.equal(ui.getConfig('blueScreenOffGesture'), 1);
+  assert.equal(ui.blueCalls.at(-1)[1], 7);
+});
+
+
+test('Russian is selected for ru-RU and renders localized settings', () => {
+  const lang = loadLanguageHelpers(['ru-RU', 'en-US']);
+  assert.equal(lang.getLanguage(), 'ru');
+  assert.equal(lang.text('sponsorBlock', 'skipping'), 'Пропуск');
+  const ui = renderUiForLocale(['ru-RU', 'en-US']);
+  assert.equal(ui.qualityLabel, 'Предпочитаемое качество');
+});
+
+test('information page shows native TV diagnostics with the Cobalt 25 generic client identity', () => {
+  const ui = renderUiForLocale(['de'], 'auto', true, JSON.stringify({
+    brand: 'LG', model: 'OLED55C24LA', webos: '8.3.0', firmware: '13.30.85', chipset: 'O22_DVB'
+  }));
+  const rows = ui.getElement('__ytaf_page_information').children.filter(row => row.classList.contains('ytaf-info-row'));
+  const values = rows.map(row => row.children[1].textContent);
+  for (const value of ['OLED55C24LA', '8.3.0', '13.30.85', 'O22_DVB', '25.lts.60-gold', '14']) {
+    assert.ok(values.includes(value), value);
+  }
+  for (const placeholder of ['ModelName', 'FirmwareVersion', 'ChipsetModelNumber']) assert.ok(!values.includes(placeholder));
+});
+
+test('Appearance skips collapsed on-screen clock sub-options when off and persists choices', () => {
+  const ui = renderUiForLocale(['en']);
+  const down = () => ui.key('ArrowDown', 40);
+  const enter = () => ui.key('Enter', 13);
+  const appearance = ui.getElement('__ytaf_page_appearance');
+  const modeControl = ui.getElement('__on_screen_clock_mode');
+  const positionControl = ui.getElement('__on_screen_clock_position');
+  const formatControl = ui.getElement('__on_screen_clock_format');
+
+  assert.ok(appearance.contains(modeControl));
+  assert.ok(appearance.contains(positionControl));
+  assert.ok(appearance.contains(formatControl));
+  assert.equal(positionControl.parentElement.parentElement.style.display, 'none');
+  assert.equal(positionControl.parentElement.parentElement.getAttribute('aria-hidden'), 'true');
+  assert.equal(positionControl.tabIndex, -1);
+  assert.equal(formatControl.tabIndex, -1);
+
+  ui.key('Green', 404);
+  ui.click('__ytaf_category_appearance');
+  ui.key('ArrowRight', 39);
+  for (let i = 0; i < 4; i += 1) down();
+  assert.equal(ui.active(), modeControl);
+  assert.equal(modeControl.textContent, 'Off');
+
+  // Cannot move past mode when sub-options are collapsed.
+  down();
+  assert.equal(ui.active(), modeControl);
+
+  // Cycle off -> always: sub-options expand and become focusable.
+  enter();
+  assert.equal(ui.getConfig('onScreenClockMode'), 'always');
+  assert.equal(modeControl.textContent, 'Always');
+  assert.equal(positionControl.parentElement.parentElement.style.display, 'block');
+  assert.equal(positionControl.parentElement.parentElement.getAttribute('aria-hidden'), 'false');
+  assert.ok(positionControl.tabIndex > 0);
+  assert.ok(formatControl.tabIndex > 0);
+
+  down();
+  assert.equal(ui.active(), positionControl);
+  enter();
+  assert.equal(ui.getConfig('onScreenClockPosition'), 'top-left');
+  assert.equal(positionControl.textContent, 'Top left');
+
+  down();
+  assert.equal(ui.active(), formatControl);
+  enter();
+  assert.equal(ui.getConfig('onScreenClockFormat'), '12h');
+  assert.equal(formatControl.textContent, '12-hour');
+
+  // Cycle mode always -> menus -> watch -> off and verify collapse + preserved sub-options.
+  ui.key('ArrowUp', 38);
+  ui.key('ArrowUp', 38);
+  assert.equal(ui.active(), modeControl);
+  enter();
+  assert.equal(ui.getConfig('onScreenClockMode'), 'menus');
+  enter();
+  assert.equal(ui.getConfig('onScreenClockMode'), 'watch');
+  enter();
+  assert.equal(ui.getConfig('onScreenClockMode'), 'off');
+  assert.equal(positionControl.parentElement.parentElement.style.display, 'none');
+  assert.equal(positionControl.tabIndex, -1);
+  assert.equal(formatControl.tabIndex, -1);
+  assert.equal(ui.getConfig('onScreenClockPosition'), 'top-left');
+  assert.equal(ui.getConfig('onScreenClockFormat'), '12h');
+});
+
+test('Playback mounts localized visualizer auto-start selector and cycles across Off/15/30/45/60', () => {
+  const ui = renderUiForLocale(['en'], 'auto', true);
+  const playback = ui.getElement('__ytaf_page_playback');
+  const control = ui.getElement('__visualizer_auto_start');
+  assert.ok(control, 'expected #__visualizer_auto_start control');
+  assert.ok(playback.contains(control));
+  assert.equal(control.parentElement.children[0].textContent, 'Auto-enable audio visualizer');
+  assert.equal(control.textContent, 'Off');
+
+  // Navigate via D-pad to the selector on the Playback page.
+  ui.key('Green', 404);
+  ui.key('ArrowDown', 40);
+  ui.key('ArrowRight', 39);
+  for (let i = 0; i < 6; i += 1) {
+    ui.key('ArrowDown', 40);
+  }
+  assert.equal(ui.active(), control);
+
+  const expected = [
+    [15, '15 min'],
+    [30, '30 min'],
+    [45, '45 min'],
+    [60, '60 min'],
+    [0, 'Off']
+  ];
+  for (const [minutes, label] of expected) {
+    ui.key('Enter', 13);
+    assert.equal(ui.getConfig('visualizerAutoStartMinutes'), minutes);
+    assert.equal(control.textContent, label);
+  }
+
+  // Pointer click also cycles the selector (after OK synthetic-click guard expires).
+  control.parentElement.dataset.ytafIgnoreClickUntil = '0';
+  ui.click('__visualizer_auto_start');
+  assert.equal(ui.getConfig('visualizerAutoStartMinutes'), 15);
+  assert.equal(control.textContent, '15 min');
+
+  // German localization renders properly.
+  const de = renderUiForLocale(['de'], 'auto', false);
+  const deControl = de.getElement('__visualizer_auto_start');
+  assert.equal(deControl.parentElement.children[0].textContent, 'Audio-Visualisierung automatisch starten');
+  assert.equal(deControl.textContent, 'Aus');
+  de.click('__visualizer_auto_start');
+  assert.equal(de.getConfig('visualizerAutoStartMinutes'), 15);
+  assert.equal(deControl.textContent, '15 Min.');
+});
+
+test('channel exceptions show a real list above category modes and support direct removal', () => {
+  const first = {id:'UC'+'a'.repeat(22),name:'Example One'};
+  const second = {id:'UC'+'b'.repeat(22),name:'Example Two'};
+  const current = {id:'UC'+'c'.repeat(22),name:'Current',videoId:'abcdefghijk'};
+  const ui = renderUiForLocale(['de'], 'auto', false, undefined, {saved:[first,second],channel:current});
+  const page = ui.getElement('__ytaf_page_sponsorblock');
+  const menu = ui.getElement('__sb_channel_menu');
+  const panel = ui.getElement('__sb_channel_panel');
+  const toggle = ui.getElement('__sb_channel_toggle');
+  const categories = ui.getElement('__sponsorblock_sponsor').parentElement.parentElement;
+  const firstControl = ui.getElement('__sb_exception_'+first.id);
+  const secondControl = ui.getElement('__sb_exception_'+second.id);
+  assert.ok(page.children.indexOf(menu.parentElement) < page.children.indexOf(categories));
+  assert.equal(panel.style.display,'none');
+  assert.equal(toggle.textContent,'Aktuellen Kanal hinzufügen');
+  assert.equal(firstControl.tabIndex,-1);
+  ui.key('Green',404);
+  ui.click('__ytaf_category_sponsorblock');
+  ui.click('__sb_channel_menu');
+  assert.equal(menu.getAttribute('aria-expanded'),'true');
+  assert.equal(panel.style.display,'block');
+  assert.equal(firstControl.parentElement.children[0].textContent,'Example One');
+  assert.equal(secondControl.parentElement.children[0].textContent,'Example Two');
+  assert.equal(firstControl.tabIndex,1402);
+  ui.key('ArrowDown',40);
+  assert.equal(ui.active(),firstControl);
+  ui.key('Enter',13);
+  assert.deepEqual(Array.from(ui.getConfig('sponsorBlockExcludedChannels'), channel=>channel.id),[second.id]);
+  assert.equal(ui.active(),secondControl);
+  ui.key('Escape',27);
+  assert.equal(panel.style.display,'none');
+  assert.equal(secondControl.tabIndex,-1);
+  assert.equal(ui.active(),menu);
+  ui.click('__sb_channel_toggle');
+  assert.equal(toggle.textContent,'Aktuellen Kanal entfernen');
+  assert.equal(ui.getConfig('sponsorBlockExcludedChannels').length,2);
+  ui.click('__sb_channel_menu');
+  assert.ok(panel.contains(ui.getElement('__sb_exception_'+current.id)));
+  ui.click('__sb_exception_'+second.id);
+  assert.equal(ui.getConfig('sponsorBlockExcludedChannels').length,1);
+  ui.click('__sb_channel_toggle');
+  assert.equal(toggle.textContent,'Aktuellen Kanal hinzufügen');
+  assert.equal(ui.getConfig('sponsorBlockExcludedChannels').length,0);
+  assert.equal(menu.textContent,'Kanalausnahmen (0) ▾');
 });

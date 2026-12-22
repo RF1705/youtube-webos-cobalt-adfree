@@ -1,0 +1,256 @@
+diff --git a/starboard/webos/arm/BUILD.gn b/starboard/webos/arm/BUILD.gn
+--- a/starboard/webos/arm/BUILD.gn
++++ b/starboard/webos/arm/BUILD.gn
+@@ -58,7 +58,7 @@ static_library("starboard_platform") {
+     "//starboard/shared/starboard/player:video_dmp",
+   ]
+   deps = [
+-    "//third_party/libjpeg-turbo:libjpeg",
++    "//third_party/libjpeg_turbo:libjpeg",
+     "//third_party/opus",
+   ]
+   configs += [ "//starboard/build/config:starboard_implementation" ]
+diff --git a/starboard/webos/arm/application_sdl.h b/starboard/webos/arm/application_sdl.h
+index 47b8628..81076fb 100644
+--- a/starboard/webos/arm/application_sdl.h
++++ b/starboard/webos/arm/application_sdl.h
+@@ -7,6 +7,7 @@
+ #include <string>
+ 
+ #include "starboard/common/mutex.h"
++#include "starboard/time.h"
+ #include "starboard/shared/starboard/queue_application.h"
+ 
+ namespace starboard {
+diff --git a/starboard/webos/arm/args.gn b/starboard/webos/arm/args.gn
+index ddf3fc8..606578c 100644
+--- a/starboard/webos/arm/args.gn
++++ b/starboard/webos/arm/args.gn
+@@ -2,4 +2,4 @@ target_platform = "webos-arm"
+ target_os = "linux"
+ target_cpu = "arm"
+ is_clang = false
+-sb_api_version = 13
++sb_api_version = 14
+diff --git a/starboard/webos/arm/platform_configuration/BUILD.gn b/starboard/webos/arm/platform_configuration/BUILD.gn
+--- a/starboard/webos/arm/platform_configuration/BUILD.gn
++++ b/starboard/webos/arm/platform_configuration/BUILD.gn
+@@ -35,7 +35,16 @@ config("compiler_flags") {
+     "-Wno-unused-variable",
++    # Starboard 14 uses defined() through SB_IS and related macros.
++    "-Wno-expansion-to-defined",
++    # Keep GCC compatibility diagnostics visible without aborting the port.
++    "-Wno-error=ignored-qualifiers",
++    "-Wno-error=deprecated-copy",
++    "-Wno-error=unused-value",
++    "-Wno-error=template-id-cdtor",
++    "-Wno-error=implicit-fallthrough",
++    "-Wno-error=reorder",
+   ]
+   cflags_c = [ "-std=c11" ]
+-  cflags_cc = [ "-std=gnu++14" ]
++  cflags_cc = [ "-std=gnu++17" ]
+   ldflags = [
+     "--sysroot=$webos_sdk_root/arm-webos-linux-gnueabi/sysroot",
+     "-no-pie",
+diff --git a/starboard/webos/arm/starfish_av_components.cc b/starboard/webos/arm/starfish_av_components.cc
+index 485746b..0ffb4ad 100644
+--- a/starboard/webos/arm/starfish_av_components.cc
++++ b/starboard/webos/arm/starfish_av_components.cc
+@@ -418,7 +418,8 @@ class Owner : public player::JobQueue::JobOwner {
+         FailLocked("unsupported raw packet timestamp"); return;
+       }
+       if (stream == Stream::kAudio) {
+-        const auto& info = buffer->audio_sample_info();
++        SbMediaAudioSampleInfo info{};
++        buffer->audio_sample_info().ConvertTo(&info);
+         if (audio_.is_opus) {
+           StarfishOpusConfig config;
+           StarfishAudioTiming timing;
+@@ -461,7 +462,8 @@ class Owner : public player::JobQueue::JobOwner {
+           // Raw AAC frames carry no container delay: PTS is presentation time.
+         }
+       } else {
+-        const auto& info = buffer->video_sample_info();
++        SbMediaVideoSampleInfo info{};
++        buffer->video_sample_info().ConvertTo(&info);
+         if (info.codec != video_codec_ ||
+             !IsVideoConfigurationSupported(video_codec_, info, mode_)) {
+           FailLocked("unsupported shared A/V video configuration"); return;
+@@ -506,12 +508,12 @@ class Owner : public player::JobQueue::JobOwner {
+     }
+     if (stream == Stream::kVideo && !first_video_) {
+       first_video_ = true; first_video_pts_ = packets.front().pts_us;
+-      width_ = packets.front().buffer->video_sample_info().frame_width;
+-      height_ = packets.front().buffer->video_sample_info().frame_height;
++      width_ = packets.front().buffer->video_stream_info().frame_width;
++      height_ = packets.front().buffer->video_stream_info().frame_height;
+       video_hdr_ = IsHdrTransfer(
+-          packets.front().buffer->video_sample_info().color_metadata.transfer);
++          packets.front().buffer->video_stream_info().color_metadata.transfer);
+       video_bits_ =
+-          packets.front().buffer->video_sample_info().color_metadata.bits_per_channel;
++          packets.front().buffer->video_stream_info().color_metadata.bits_per_channel;
+       Trace("first-input generation=%llu stream=video pts_us=%lld wait_us=%lld packets=%zu",
+             static_cast<unsigned long long>(state_.generation()),
+             static_cast<long long>(first_video_pts_),
+@@ -1038,7 +1040,8 @@ class Owner : public player::JobQueue::JobOwner {
+       }
+       if (ticket.generation != session.generation) return;
+       if (stream == Stream::kVideo) {
+-        const auto& info = ticket.packet.buffer->video_sample_info();
++        SbMediaVideoSampleInfo info{};
++        ticket.packet.buffer->video_sample_info().ConvertTo(&info);
+         const int old_width = session.video_configuration.width();
+         const int old_height = session.video_configuration.height();
+         const auto configuration_result = session.video_configuration.Update(
+@@ -1736,7 +1739,7 @@ class Components : public filter::PlayerComponents {
+ 
+ bool TryCreateStarfishAvComponents(
+     const filter::PlayerComponents::Factory::CreationParameters& parameters,
+-    scoped_ptr<filter::PlayerComponents>* components, std::string* error_message) {
++    std::unique_ptr<filter::PlayerComponents>* components, std::string* error_message) {
+   const int mode = SharedAvBackendMode();
+   if (mode == 0) return false;
+   // A still-owned or quarantined native session can retain both the exported
+@@ -1764,8 +1767,10 @@ bool TryCreateStarfishAvComponents(
+           parameters.audio_codec(), parameters.video_codec());
+     return false;
+   }
+-  const auto& audio = parameters.audio_sample_info();
+-  const auto& video = parameters.video_sample_info();
++  SbMediaAudioStreamInfo audio{};
++  parameters.audio_stream_info().ConvertTo(&audio);
++  SbMediaVideoStreamInfo video{};
++  parameters.video_stream_info().ConvertTo(&video);
+   SharedAudioSelection selection;
+   if (dolby_audio) {
+     // Conservative initial scope: YouTube MP4, 48 kHz stereo or 5.1.
+diff --git a/starboard/webos/arm/starfish_av_components.h b/starboard/webos/arm/starfish_av_components.h
+index 88d1d26..6141763 100644
+--- a/starboard/webos/arm/starfish_av_components.h
++++ b/starboard/webos/arm/starfish_av_components.h
+@@ -1,6 +1,7 @@
+ #ifndef STARBOARD_WEBOS_ARM_STARFISH_AV_COMPONENTS_H_
+ #define STARBOARD_WEBOS_ARM_STARFISH_AV_COMPONENTS_H_
+ 
++#include <memory>
+ #include "starboard/shared/starboard/player/filter/player_components.h"
+ 
+ namespace starboard {
+@@ -18,7 +19,7 @@ namespace webos {
+ bool TryCreateStarfishAvComponents(
+     const ::starboard::shared::starboard::player::filter::PlayerComponents::
+         Factory::CreationParameters& parameters,
+-    scoped_ptr<::starboard::shared::starboard::player::filter::PlayerComponents>*
++    std::unique_ptr<::starboard::shared::starboard::player::filter::PlayerComponents>*
+         components,
+     std::string* error_message);
+ 
+diff --git a/starboard/webos/arm/starfish_video_decoder.cc b/starboard/webos/arm/starfish_video_decoder.cc
+index 1a7eee5..6f8f5d4 100644
+--- a/starboard/webos/arm/starfish_video_decoder.cc
++++ b/starboard/webos/arm/starfish_video_decoder.cc
+@@ -371,7 +371,9 @@ void StarfishVideoDecoder::WriteInputBuffers(
+ void StarfishVideoDecoder::FeedBuffer(
+     const scoped_refptr<InputBuffer>& input_buffer) {
+   SB_DCHECK(decoder_thread_->BelongsToCurrentThread());
+-  InitializePipeline(input_buffer->video_sample_info());
++  SbMediaVideoSampleInfo sample{};
++  input_buffer->video_sample_info().ConvertTo(&sample);
++  InitializePipeline(sample);
+   if (!pipeline_loaded_) {
+     return;
+   }
+diff --git a/starboard/webos/arm/starfish_video_decoder.h b/starboard/webos/arm/starfish_video_decoder.h
+--- a/starboard/webos/arm/starfish_video_decoder.h
++++ b/starboard/webos/arm/starfish_video_decoder.h
+@@ -8,7 +8,8 @@
+ 
+ #include "starboard/common/condition_variable.h"
+ #include "starboard/common/mutex.h"
+-#include "starboard/common/scoped_ptr.h"
++#include "starboard/time.h"
++#include <memory>
+ #include "starboard/media.h"
+ #include "starboard/shared/starboard/player/filter/video_decoder_internal.h"
+ #include "starboard/shared/starboard/player/job_queue.h"
+@@ -62,8 +63,8 @@ class StarfishVideoDecoder
+                              void* context);
+ 
+   SbMediaVideoCodec codec_;
+-  scoped_ptr<StarfishMediaAPIs> media_api_;
+-  scoped_ptr<starboard::player::JobThread> decoder_thread_;
++  std::unique_ptr<StarfishMediaAPIs> media_api_;
++  starboard::player::ScopedJobThreadPtr decoder_thread_;
+   DecoderStatusCB decoder_status_cb_;
+   ErrorCB error_cb_;
+   scoped_refptr<InputBuffer> pending_buffer_;
+diff --git a/starboard/webos/arm/configuration_public.h b/starboard/webos/arm/configuration_public.h
+--- a/starboard/webos/arm/configuration_public.h
++++ b/starboard/webos/arm/configuration_public.h
+@@ -6,6 +6,10 @@
+ #include "starboard/raspi/shared/configuration_public.h"
+ 
+ #undef SB_HAS_NV12_TEXTURE_SUPPORT
+-#define SB_HAS_NV12_TEXTURE_SUPPORT 0
++#define SB_HAS_NV12_TEXTURE_SUPPORT 0
++
++// Starboard 14 Linux player sources enable video dumping in debug/devel.
++#define SB_PLAYER_DMP_WRITER_INCLUDE_PATH \
++  "starboard/shared/starboard/player/video_dmp_writer.h"
+ 
+ #endif  // STARBOARD_WEBOS_ARM_CONFIGURATION_PUBLIC_H_
+diff --git a/starboard/webos/arm/background_audio_visualizer.cc b/starboard/webos/arm/background_audio_visualizer.cc
+--- a/starboard/webos/arm/background_audio_visualizer.cc
++++ b/starboard/webos/arm/background_audio_visualizer.cc
+@@ -2,7 +2,7 @@
+ 
+ #include <GLES2/gl2.h>
+ #include <dlfcn.h>
+-#include "third_party/opus/include/opus.h"
++#include "third_party/opus/src/include/opus.h"
+ 
+ #include <algorithm>
+ #include <array>
+diff --git a/starboard/webos/arm/get_home_directory.cc b/starboard/webos/arm/get_home_directory.cc
+--- a/starboard/webos/arm/get_home_directory.cc
++++ b/starboard/webos/arm/get_home_directory.cc
+@@ -21,11 +21,11 @@
+ #include "starboard/common/log.h"
+ #include "starboard/common/string.h"
+ #include "starboard/configuration_constants.h"
+-#include "starboard/shared/nouser/user_internal.h"
++#include "starboard/shared/starboard/get_home_directory.h"
+ 
+ namespace starboard {
+ namespace shared {
+-namespace nouser {
++namespace starboard {
+ namespace {
+ 
+ std::string ResolveHomeDirectory() {
+@@ -57,18 +57,18 @@
+ 
+ }  // namespace
+ 
+-bool GetHomeDirectory(SbUser user, char* out_path, int path_size) {
+-  if (user != SbUserGetCurrent()) {
++bool GetHomeDirectory(char* out_path, int path_size) {
++  if (!out_path || path_size <= 0) {
+     return false;
+   }
+   static const std::string home_directory = ResolveHomeDirectory();
+   if (home_directory.empty()) {
+     return false;
+   }
+-  starboard::strlcpy(out_path, home_directory.c_str(), path_size);
+-  return true;
++  return ::starboard::strlcpy(out_path, home_directory.c_str(), path_size) <
++         static_cast<size_t>(path_size);
+ }
+ 
+-}  // namespace nouser
++}  // namespace starboard
+ }  // namespace shared
+ }  // namespace starboard

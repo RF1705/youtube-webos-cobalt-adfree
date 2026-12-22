@@ -6,8 +6,9 @@ import it from './it.js';
 import nl from './nl.js';
 import pl from './pl.js';
 import pt from './pt.js';
+import ru from './ru.js';
 
-const languages = { de, en, es, fr, it, nl, pl, pt };
+const languages = { de, en, es, fr, it, nl, pl, pt, ru };
 const fallbackLanguage = 'en';
 
 export function getLanguage() {

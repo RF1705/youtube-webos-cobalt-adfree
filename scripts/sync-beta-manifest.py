@@ -31,8 +31,20 @@ def update(repo_json, release):
     if not isinstance(asset.get("size"), int) or asset["size"] <= 0:
         raise ValueError("Invalid release asset size")
     entries = [p for p in repo_json["packages"] if p["id"] == BETA_ID]
-    if len(entries) != 1:
-        raise ValueError("Expected exactly one beta catalog entry")
+    if len(entries) > 1:
+        raise ValueError("Expected at most one beta catalog entry")
+    if not entries:
+        stable = next((p for p in repo_json["packages"] if p["id"] == PACKAGE), None)
+        if stable is None:
+            raise ValueError("Missing stable catalog entry")
+        entry = json.loads(json.dumps(stable))
+        entry["id"] = BETA_ID
+        entry["title"] = "YouTube Cobalt AdFree (Beta)"
+        entry["shortDescription"] = "Beta build of YouTube TV with ad blocking and SponsorBlock support."
+        entry["manifest"]["id"] = BETA_ID
+        entry["manifest"]["title"] = entry["title"]
+        repo_json["packages"].append(entry)
+        entries = [entry]
     manifest = entries[0]["manifest"]
     current = TAG_RE.fullmatch("v" + manifest["version"])
     if current and tuple(map(int, current.groups())) > tuple(map(int, match.groups())):
