@@ -419,9 +419,28 @@ export function userScriptStartUI() {
     menuViewport.appendChild(page);
   });
 
-  // Mount existing controls once; preserve their IDs and configuration callbacks.
+  // The layout is the single source of truth for category and D-pad row order.
+  // Optional native controls and their legacy alternatives share the same slot.
+  const menuLayout = {
+    general: ['adblock', 'startupPage', 'autoLogin', 'muteStartupSound'],
+    playback: ['quality', 'disableAv1', 'nonDolbyGain', 'autoSubtitles', 'visualizerAutoStart'],
+    appearance: ['oledTheme', 'hideLogo', 'shorts', 'hideEndscreenCards', 'dislikes',
+      'dearrow', 'dearrowOptions', 'clock', 'clockOptions'],
+    sponsorblock: ['sponsorBlock', 'channelTitle', 'channelToggle', 'channelMenu',
+      'channelExceptions', 'sponsorBlockCategories'],
+    remote: ['green', 'blueVisualizer', 'blueScreenOff', 'visualizerStyles', 'speedShortcut',
+      'subtitleShortcut'],
+    information: ['version', 'platform', 'tvModel', 'webos', 'firmware', 'chipset',
+      'cobalt', 'starboard', 'screenSize']
+  };
+  const settings = {};
+  function registerSetting(key, row) {
+    settings[key] = row;
+  }
+
+  // Create controls once; preserve their IDs, configuration callbacks and focus indices.
   let infoIndex = 2000;
-  function addInfo(page, label, value) {
+  function addInfo(key, label, value) {
     const row = document.createElement('div');
     row.classList.add('ytaf-info-row');
     const labelElement = document.createElement('span');
@@ -434,12 +453,11 @@ export function userScriptStartUI() {
     row.setAttribute('id', '__ytaf_info_' + infoIndex);
     row.setAttribute('tabindex', infoIndex++);
     row.dataset.ytafControl = 'info';
-    pages[page].appendChild(row);
-    return valueElement;
+    registerSetting(key, row);
   }
 
 
-  pages.general.appendChild(
+  registerSetting('adblock',
     checkboxTools.add(
       '__adblock',
       text('adblock'),
@@ -447,7 +465,7 @@ export function userScriptStartUI() {
       callbackConfig('enableAdBlock')
     )
   );
-  pages.general.appendChild(
+  registerSetting('startupPage',
     choiceTools.add(
       '__startup_page',
       text('startupPage'),
@@ -461,7 +479,7 @@ export function userScriptStartUI() {
       callbackConfig('startupPage')
     )
   );
-  pages.general.appendChild(
+  registerSetting('muteStartupSound',
     checkboxTools.add(
       '__mute_startup_sound',
       text('muteStartupSound'),
@@ -469,7 +487,7 @@ export function userScriptStartUI() {
       callbackConfig('muteStartupSound')
     )
   );
-  pages.playback.appendChild(
+  registerSetting('quality',
     choiceTools.add(
       '__quality_preference',
       text('qualityPreference'),
@@ -548,9 +566,9 @@ export function userScriptStartUI() {
     row.appendChild(range);
     row.appendChild(output);
     renderGain();
-    pages.playback.appendChild(row);
+    registerSetting('nonDolbyGain', row);
   }
-  pages.playback.appendChild(
+  registerSetting('autoSubtitles',
     checkboxTools.add(
       '__auto_subtitles',
       text('autoSubtitles'),
@@ -558,7 +576,7 @@ export function userScriptStartUI() {
       callbackConfig('enableAutoSubtitles')
     )
   );
-  pages.playback.appendChild(
+  registerSetting('disableAv1',
     checkboxTools.add(
       '__disable_av1',
       text('disableAv1'),
@@ -567,7 +585,7 @@ export function userScriptStartUI() {
       { hint: text('disableAv1Hint') }
     )
   );
-  pages.general.appendChild(
+  registerSetting('autoLogin',
     checkboxTools.add(
       '__auto_login',
       text('autoLogin'),
@@ -586,7 +604,7 @@ export function userScriptStartUI() {
       item.setAttribute('tabindex', enabled ? item.dataset.originalIndex : '-1');
     });
   }
-  pages.general.appendChild(
+  registerSetting('dearrow',
     checkboxTools.add('__dearrow', text('dearrow'), configRead('enableDeArrow'), (enabled) => {
       configWrite('enableDeArrow', enabled);
       showDeArrowOptions(enabled);
@@ -600,13 +618,13 @@ export function userScriptStartUI() {
       checkboxTools.add('__' + key, text(label), configRead(key), callbackConfig(key))
     );
   });
-  pages.general.appendChild(deArrowOptions);
+  registerSetting('dearrowOptions', deArrowOptions);
   showDeArrowOptions(configRead('enableDeArrow'));
-  pages.general.appendChild(
+  registerSetting('hideLogo',
     checkboxTools.add('__hide_youtube_logo', text('hideYouTubeLogo'),
       configRead('hideYouTubeLogo'), callbackConfig('hideYouTubeLogo'))
   );
-  pages.appearance.appendChild(
+  registerSetting('dislikes',
     checkboxTools.add(
       '__return_youtube_dislike',
       text('ryd'),
@@ -614,7 +632,7 @@ export function userScriptStartUI() {
       callbackConfig('enableReturnYouTubeDislike')
     )
   );
-  pages.appearance.appendChild(
+  registerSetting('shorts',
     checkboxTools.add(
       '__shorts',
       text('shorts'),
@@ -622,7 +640,7 @@ export function userScriptStartUI() {
       callbackConfig('enableShorts')
     )
   );
-  pages.appearance.appendChild(
+  registerSetting('oledTheme',
     checkboxTools.add(
       '__oled_black_theme',
       text('oledBlackTheme'),
@@ -630,7 +648,7 @@ export function userScriptStartUI() {
       callbackConfig('oledBlackTheme')
     )
   );
-  pages.appearance.appendChild(
+  registerSetting('hideEndscreenCards',
     checkboxTools.add(
       '__hide_endscreen_cards',
       text('hideEndscreenCards'),
@@ -655,7 +673,7 @@ export function userScriptStartUI() {
       }
     );
   }
-  pages.appearance.appendChild(
+  registerSetting('clock',
     choiceTools.add(
       '__on_screen_clock_mode',
       text('onScreenClock'),
@@ -698,9 +716,9 @@ export function userScriptStartUI() {
       callbackConfig('onScreenClockFormat')
     )
   );
-  pages.appearance.appendChild(onScreenClockOptions);
+  registerSetting('clockOptions', onScreenClockOptions);
   showOnScreenClockOptions(configRead('onScreenClockMode'));
-  pages.sponsorblock.appendChild(
+  registerSetting('sponsorBlock',
     checkboxTools.add(
       '__sponsorblock',
       text('sponsorblock'),
@@ -715,7 +733,7 @@ export function userScriptStartUI() {
   const exceptionRows = new Map();
   const nameLookups = new Map();
   let resolvingName = false;
-  function channelAction(id, label, callback, parent = pages.sponsorblock, description = null) {
+  function channelAction(id, label, callback, parent = null, description = null) {
     const row = document.createElement('div');
     row.classList.add('choice-wrapper');
     row.classList.add('ytaf-channel-action');
@@ -744,13 +762,13 @@ export function userScriptStartUI() {
     });
     control.addEventListener('focus', () => row.classList.add('ytaf-focused'));
     control.addEventListener('blur', () => row.classList.remove('ytaf-focused'));
-    parent.appendChild(row);
+    if (parent) parent.appendChild(row);
     return control;
   }
   // Keep the current channel action separate from the saved list.
   const channelTitle = document.createElement('div');
   channelTitle.classList.add('ytaf-channel-title');
-  pages.sponsorblock.appendChild(channelTitle);
+  registerSetting('channelTitle', channelTitle);
   const toggleException = channelAction('__sb_channel_toggle', '', () => {
     const channel = currentChannel(window, document);
     if (!channel || channel.id !== displayedChannel?.id) {
@@ -766,6 +784,7 @@ export function userScriptStartUI() {
     } else showNotification(text('sbExceptionFull'), 2000, 'yellow');
     refreshChannelExceptions();
   });
+  registerSetting('channelToggle', toggleException.parentElement);
   const exceptionsPanel = document.createElement('div');
   exceptionsPanel.id = '__sb_channel_panel';
   exceptionsPanel.classList.add('ytaf-channel-panel');
@@ -774,7 +793,8 @@ export function userScriptStartUI() {
     setExceptionsOpen(!exceptionsOpen);
   });
   exceptionsMenu.setAttribute('aria-controls', exceptionsPanel.id);
-  pages.sponsorblock.appendChild(exceptionsPanel);
+  registerSetting('channelMenu', exceptionsMenu.parentElement);
+  registerSetting('channelExceptions', exceptionsPanel);
   const emptyList = document.createElement('div');
   emptyList.classList.add('ytaf-channel-title');
   emptyList.textContent = text('sbNoExceptions');
@@ -888,7 +908,7 @@ export function userScriptStartUI() {
     row.style.borderLeft = '4px solid ' + sponsorBlockCategoryColors[category];
     sponsorBlock.appendChild(row);
   });
-  pages.sponsorblock.appendChild(sponsorBlock);
+  registerSetting('sponsorBlockCategories', sponsorBlock);
 
   let blueBindings = normalizeBlueBindings({
     visualizer: configRead('blueVisualizerGesture'),
@@ -900,9 +920,7 @@ export function userScriptStartUI() {
     { value: 2, label: text('menuBlueDoubleClick') },
     { value: 3, label: text('menuBlueLong') }
   ];
-  const blueLabel = value => blueOptions.find(option => option.value === value).label;
   const configurableBlue = applyBlueBindings(window, blueBindings);
-  let visualizerInfo, screenOffInfo;
   if (configurableBlue) {
     const changeBlue = (action, gesture) => {
       const next = changeBlueBinding(blueBindings, action, gesture);
@@ -915,21 +933,19 @@ export function userScriptStartUI() {
       // if the runtime rejects a setting.
       choiceTools.set('__blue_screen_off', blueBindings.screenOff);
       choiceTools.set('__blue_visualizer', blueBindings.visualizer);
-      screenOffInfo.textContent = blueLabel(blueBindings.screenOff);
-      visualizerInfo.textContent = blueLabel(blueBindings.visualizer);
     };
-    pages.playback.appendChild(choiceTools.add(
+    registerSetting('blueScreenOff', choiceTools.add(
       '__blue_screen_off', text('menuScreenOff'), blueBindings.screenOff,
       blueOptions, value => changeBlue('screenOff', value)
     ));
-    pages.playback.appendChild(choiceTools.add(
+    registerSetting('blueVisualizer', choiceTools.add(
       '__blue_visualizer', text('menuBlueVisualizer'), blueBindings.visualizer,
       blueOptions, value => changeBlue('visualizer', value)
     ));
   } else {
     // Older runtimes retain their original short/long press behavior.
-    addInfo('playback', text('menuScreenOff'), text('menuBlueShort'));
-    addInfo('playback', text('menuVisualizer'), text('menuBlueLong'));
+    addInfo('blueVisualizer', text('menuVisualizer'), text('menuBlueLong'));
+    addInfo('blueScreenOff', text('menuScreenOff'), text('menuBlueShort'));
   }
   const visualizerAutoStartOptions = [0, 15, 30, 45, 60].map((minutes) => ({
     value: minutes,
@@ -938,7 +954,7 @@ export function userScriptStartUI() {
         ? text('visualizerAutoStartOff')
         : text('visualizerAutoStartMinutes').replace('{minutes}', String(minutes))
   }));
-  pages.playback.appendChild(
+  registerSetting('visualizerAutoStart',
     choiceTools.add(
       '__visualizer_auto_start',
       text('visualizerAutoStart'),
@@ -947,32 +963,32 @@ export function userScriptStartUI() {
       callbackConfig(VISUALIZER_AUTO_START_KEY)
     )
   );
-  addInfo('remote', text('menuGreen'), text('menuToggleSettings'));
-  if (configurableBlue) {
-    screenOffInfo = addInfo('remote', text('menuScreenOff'), blueLabel(blueBindings.screenOff));
-    visualizerInfo = addInfo('remote', text('menuBlueVisualizer'), blueLabel(blueBindings.visualizer));
-  } else {
-    addInfo('remote', text('menuBlueShort'), text('menuScreenOff'));
-    addInfo('remote', text('menuBlueLong'), text('menuVisualizer'));
-  }
-  addInfo('remote', '← / →', text('menuVisualizerStyles'));
-  addInfo('remote', '1 / 3', text('menuSpeedShortcut'));
-  addInfo('remote', '0', text('menuSubtitleShortcut'));
+  addInfo('green', text('menuToggleSettings'), text('menuGreen'));
+  addInfo('visualizerStyles', text('menuVisualizerStyles'), '← / →');
+  addInfo('speedShortcut', text('menuSpeedShortcut'), '1 / 3');
+  addInfo('subtitleShortcut', text('menuSubtitleShortcut'), '0');
   const tvInfo = readTvInformation(
     window.navigator && window.navigator.userAgent,
     window.screen,
     window.h5vcc
   );
   const unknown = text('menuUnknown');
-  addInfo('information', text('menuVersion'), appVersion || unknown);
-  addInfo('information', text('menuPlatform'), 'LG webOS');
-  addInfo('information', text('menuTvModel'), tvInfo.model || unknown);
-  addInfo('information', text('menuWebosVersion'), tvInfo.webos || unknown);
-  addInfo('information', text('menuFirmware'), tvInfo.firmware || unknown);
-  addInfo('information', text('menuChipset'), tvInfo.chipset || unknown);
-  addInfo('information', 'Cobalt', tvInfo.cobalt || unknown);
-  addInfo('information', 'Starboard', tvInfo.starboard || unknown);
-  addInfo('information', text('menuScreenSize'), tvInfo.screen || unknown);
+  addInfo('version', text('menuVersion'), appVersion || unknown);
+  addInfo('platform', text('menuPlatform'), 'LG webOS');
+  addInfo('tvModel', text('menuTvModel'), tvInfo.model || unknown);
+  addInfo('webos', text('menuWebosVersion'), tvInfo.webos || unknown);
+  addInfo('firmware', text('menuFirmware'), tvInfo.firmware || unknown);
+  addInfo('chipset', text('menuChipset'), tvInfo.chipset || unknown);
+  addInfo('cobalt', 'Cobalt', tvInfo.cobalt || unknown);
+  addInfo('starboard', 'Starboard', tvInfo.starboard || unknown);
+  addInfo('screenSize', text('menuScreenSize'), tvInfo.screen || unknown);
+
+  // The renderer and pageItems() both follow DOM order, including nested options.
+  Object.keys(menuLayout).forEach(page => {
+    menuLayout[page].forEach(key => {
+      if (settings[key]) pages[page].appendChild(settings[key]);
+    });
+  });
 
   layout.appendChild(sidebar);
   layout.appendChild(menuViewport);
