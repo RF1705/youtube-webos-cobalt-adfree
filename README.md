@@ -67,7 +67,7 @@ While a video is playing, press **1** to decrease playback speed or **3** to inc
 | Other navigation or pointer input (in visualizer) | Exit the visualizer without triggering the underlying YouTube action |
 | **Volume / Mute / Power** | Remain native system controls |
 
-In the **GREEN** settings menu under **Playback**, configure **Screen Off** and **Audio Visualizer** independently. Choose single click, double click, long press or disabled. Assigning an occupied gesture swaps the two assignments. The settings are saved automatically.
+In the **GREEN** settings menu under **Key bindings** (from v3.1.0; **Playback** in v3.0.1), configure **Screen Off** and **Audio Visualizer** independently. Choose single click, double click, long press or disabled. Assigning an occupied gesture swaps the two assignments. The settings are saved automatically.
 
 The five styles use a smooth OpenGL ES renderer with rounded bars, continuous waves and circular radial dots, local glow and automatic fallback to the original renderer if necessary. Sustained silence fades smoothly to a black screen, and paused playback clears the visualizer. The selected style is saved across app restarts; OLED pixel shifting is retained.
 
@@ -97,7 +97,7 @@ While watching a video, select **Add current channel** at the top of SponsorBloc
 
 ### DeArrow settings
 
-In **General**, enable DeArrow to show separate switches for community titles and thumbnails. Both start enabled and keep their settings when DeArrow is switched off. You can hide the YouTube logo independently.
+Under **Appearance** (from v3.1.0; **General** in v3.0.1), enable DeArrow to show separate switches for community titles and thumbnails. Both start enabled and keep their settings when DeArrow is switched off. You can hide the YouTube logo independently.
 
 DeArrow uses the [SponsorBlock/DeArrow API](https://wiki.sponsor.ajay.app/w/API_Docs/DeArrow) and its thumbnail service. When enabled, video IDs are sent to these services; original branding is kept when no replacement is available. Community branding is provided by DeArrow contributors. See [DeArrow](https://dearrow.ajay.app/) for attribution and service information.
 

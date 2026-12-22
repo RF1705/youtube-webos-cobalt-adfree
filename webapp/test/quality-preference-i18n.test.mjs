@@ -426,21 +426,19 @@ test('remote navigation switches pages, enters controls, remembers focus and res
   ui.key('Enter', 13);
   assert.equal(ui.getWrittenQuality(), 'max');
   ui.key('ArrowDown', 40);
+  assert.equal(ui.active().id, '__disable_av1');
+  ui.key('ArrowDown', 40);
   assert.equal(ui.active().id, '__auto_subtitles');
   assert.equal(ui.getConfig('enableAutoSubtitles'), false);
   ui.key('Enter', 13);
   assert.equal(ui.getConfig('enableAutoSubtitles'), true);
   ui.key('ArrowDown', 40);
-  assert.equal(ui.active().id, '__disable_av1');
-  ui.key('ArrowDown', 40);
-  const info = ui.active();
-  assert.equal(info.dataset.ytafControl, 'info');
-  ui.key('Enter', 13);
-  assert.equal(ui.getWrittenQuality(), 'max');
+  const last = ui.active();
+  assert.equal(last.id, '__visualizer_auto_start');
   ui.key('ArrowLeft', 37);
   assert.equal(ui.active().id, '__ytaf_category_playback');
   ui.key('ArrowRight', 39);
-  assert.equal(ui.active(), info);
+  assert.equal(ui.active(), last);
   ui.key('Escape', 27);
   assert.equal(ui.active().id, '__ytaf_category_playback');
   ui.key('Escape', 27);
@@ -556,23 +554,23 @@ test('all settings pages leave a right gutter inside the clipping viewport', () 
   assert.match(css, /\.ytaf-ui-container \.ytaf-ui-content\s*\{[^}]*width:\s*96%/);
 });
 
-test('General skips collapsed DeArrow options and preserves individual choices', () => {
+test('Appearance skips collapsed DeArrow options and preserves individual choices', () => {
   const ui = renderUiForLocale(['de']);
   const down = () => ui.key('ArrowDown', 40);
   const up = () => ui.key('ArrowUp', 38);
   const enter = () => ui.key('Enter', 13);
   ui.key('Green', 404);
+  ui.click('__ytaf_category_appearance');
   ui.key('ArrowRight', 39);
-  down();
-  down();
-  assert.equal(ui.active().id, '__mute_startup_sound');
-  down();
-  down();
-  assert.equal(ui.active().id, '__dearrow');
+  assert.equal(ui.active().id, '__oled_black_theme');
   down();
   assert.equal(ui.active().id, '__hide_youtube_logo');
   enter();
   assert.equal(ui.getConfig('hideYouTubeLogo'), true);
+  for (let i = 0; i < 4; i++) down();
+  assert.equal(ui.active().id, '__dearrow');
+  down();
+  assert.equal(ui.active().id, '__on_screen_clock_mode');
   up();
   enter();
   down();
@@ -584,7 +582,7 @@ test('General skips collapsed DeArrow options and preserves individual choices',
   up();
   enter();
   down();
-  assert.equal(ui.active().id, '__hide_youtube_logo');
+  assert.equal(ui.active().id, '__on_screen_clock_mode');
   up();
   enter();
   down();
@@ -611,6 +609,8 @@ test('General skips collapsed DeArrow options and preserves individual choices',
   ui.key('Green', 404);
   ui.key('ArrowDown', 40);
   ui.key('ArrowRight', 39);
+  ui.key('ArrowDown', 40);
+  assert.equal(ui.active().id, '__disable_av1');
   ui.key('ArrowDown', 40);
   assert.equal(ui.active(), control);
   ui.key('ArrowRight', 39);
@@ -644,13 +644,24 @@ test('General skips collapsed DeArrow options and preserves individual choices',
   assert.deepEqual(ui.gainCalls.map(call => call[1]), [70, 69, 70, 0, 100]);
 });
 
-test('native Blue bindings use existing playback rows and swap conflicts', () => {
+test('native Blue bindings use Tastenbelegung rows and swap conflicts', () => {
   const ui = renderUiForLocale(['en'], 'auto', true);
   assert.deepEqual(ui.blueCalls, [['Ytaf.BlueBindings', 9]]);
   const off = ui.getElement('__blue_screen_off');
   const visual = ui.getElement('__blue_visualizer');
   assert.ok(off && visual);
-  ui.cycleBlue('__blue_visualizer');
+  const remote = ui.getElement('__ytaf_page_remote');
+  const playback = ui.getElement('__ytaf_page_playback');
+  assert.ok(remote.contains(visual) && remote.contains(off));
+  assert.ok(!playback.contains(visual) && !playback.contains(off));
+  assert.equal(remote.children.filter(row => row.classList.contains('ytaf-info-row')).length, 4);
+  ui.key('Green', 404);
+  ui.click('__ytaf_category_remote');
+  ui.key('ArrowRight', 39);
+  assert.equal(ui.active().dataset.ytafControl, 'info');
+  ui.key('ArrowDown', 40);
+  assert.equal(ui.active(), visual);
+  ui.key('Enter', 13);
   assert.equal(ui.getConfig('blueVisualizerGesture'), 2);
   assert.equal(ui.getConfig('blueScreenOffGesture'), 1);
   assert.equal(ui.blueCalls.at(-1)[1], 6);
@@ -701,7 +712,7 @@ test('Appearance skips collapsed on-screen clock sub-options when off and persis
   ui.key('Green', 404);
   ui.click('__ytaf_category_appearance');
   ui.key('ArrowRight', 39);
-  for (let i = 0; i < 4; i += 1) down();
+  for (let i = 0; i < 6; i += 1) down();
   assert.equal(ui.active(), modeControl);
   assert.equal(modeControl.textContent, 'Off');
 
@@ -760,7 +771,7 @@ test('Playback mounts localized visualizer auto-start selector and cycles across
   ui.key('Green', 404);
   ui.key('ArrowDown', 40);
   ui.key('ArrowRight', 39);
-  for (let i = 0; i < 6; i += 1) {
+  for (let i = 0; i < 4; i += 1) {
     ui.key('ArrowDown', 40);
   }
   assert.equal(ui.active(), control);
@@ -838,4 +849,32 @@ test('channel exceptions show a real list above category modes and support direc
   assert.equal(toggle.textContent,'Aktuellen Kanal hinzufügen');
   assert.equal(ui.getConfig('sponsorBlockExcludedChannels').length,0);
   assert.equal(menu.textContent,'Kanalausnahmen (0) ▾');
+});
+
+test('green menu groups all settings in the intended DOM and D-pad order', () => {
+  for (const native of [true, false]) {
+    const ui = renderUiForLocale(['de'], 'auto', native);
+    const focusIds = page => ui.getElement('__ytaf_page_' + page)
+      .querySelectorAll('[tabindex]').filter(row => row.tabIndex > 0).map(row => row.id);
+    assert.deepEqual(focusIds('general'), [
+      '__adblock', '__startup_page', '__auto_login', '__mute_startup_sound'
+    ]);
+    assert.deepEqual(focusIds('playback'), [
+      '__quality_preference', '__disable_av1', ...(native ? ['__non_dolby_gain'] : []),
+      '__auto_subtitles', '__visualizer_auto_start'
+    ]);
+    assert.deepEqual(focusIds('appearance'), [
+      '__oled_black_theme', '__hide_youtube_logo', '__shorts', '__hide_endscreen_cards',
+      '__return_youtube_dislike', '__dearrow', '__on_screen_clock_mode'
+    ]);
+    const remote = ui.getElement('__ytaf_page_remote');
+    assert.equal(ui.getElement('__ytaf_category_remote').children[1].textContent, 'Tastenbelegung');
+    const remoteRows = remote.children.slice(2);
+    assert.deepEqual(remoteRows.map(row => row.classList.contains('ytaf-info-row')
+      ? row.children[1].textContent : row.children[1].id),
+    ['GRÜN', ...(native ? ['__blue_visualizer', '__blue_screen_off']
+      : ['BLAU (≥700 ms halten, loslassen)', 'BLAU (kurz drücken)']), '← / →', '1 / 3', '0']);
+    assert.equal(remoteRows.length, 6);
+    assert.equal(focusIds('information').length, 9);
+  }
 });
