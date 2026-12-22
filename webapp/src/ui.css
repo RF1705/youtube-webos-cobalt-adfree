@@ -345,3 +345,19 @@
   color: #a4ffbf;
   font-weight: bold;
 }
+
+.ytaf-sponsorblock-prompt {
+  position: fixed;
+  right: 4%;
+  top: 8%;
+  z-index: 2147483645;
+  color: #fff;
+  background: rgba(15, 17, 20, 0.94);
+  border: 1px solid rgba(255,255,255,0.28);
+  border-left: 5px solid #00d400;
+  border-radius: 7px;
+  padding: 14px 20px;
+  font: inherit;
+  font-size: 0.9rem;
+  cursor: pointer;
+}

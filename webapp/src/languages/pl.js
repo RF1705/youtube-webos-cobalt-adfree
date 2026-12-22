@@ -1,5 +1,17 @@
 export default {
   ui: {
+    sbMode_auto: "Pomijaj automatycznie",
+    sbMode_ask: "Zapytaj",
+    sbMode_markers: "Tylko oznaczenia",
+    sbMode_off: "Wyłączone",
+    sbChannelExceptions: "Wyjątki kanałów",
+    sbChannelUnavailable: "Odtwórz film, aby wybrać kanał",
+    sbEnableChannel: "Włącz pomijanie na tym kanale",
+    sbExcludeChannel: "Nigdy nie pomijaj na tym kanale",
+    sbRemoveException: "Usuń wybrany wyjątek",
+    sbNoExceptions: "Brak zapisanych wyjątków",
+    sbExceptionFull: "Lista wyjątków jest pełna",
+
     autoSubtitles: "Automatycznie włączaj napisy",
     menuUnknown: "Nieznane",
     menuTvModel: "Model telewizora",
@@ -74,6 +86,7 @@ export default {
     playbackSpeed: 'Prędkość odtwarzania: {rate}x'
   },
   sponsorBlock: {
+    askSkip: "OK · Pomiń {category}",
     sponsor: 'sponsor', intro: 'intro', outro: 'zakończenie', interaction: 'interakcja',
     selfpromo: 'autopromocja', music_offtopic: 'nie na temat', preview: 'zapowiedź', filler: 'wypełniacz',
     hook: 'powitanie', skipping: 'Pomijanie'

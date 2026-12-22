@@ -1,5 +1,17 @@
 export default {
   ui: {
+    sbMode_auto: "Automatisch",
+    sbMode_ask: "Nachfragen",
+    sbMode_markers: "Nur markieren",
+    sbMode_off: "Aus",
+    sbChannelExceptions: "Kanalausnahmen",
+    sbChannelUnavailable: "Video starten, um den Kanal auszuwählen",
+    sbEnableChannel: "Überspringen für diesen Kanal aktivieren",
+    sbExcludeChannel: "Auf diesem Kanal nie überspringen",
+    sbRemoveException: "Ausgewählte Ausnahme entfernen",
+    sbNoExceptions: "Keine gespeicherten Ausnahmen",
+    sbExceptionFull: "Ausnahmeliste ist voll",
+
     autoSubtitles: "Untertitel automatisch aktivieren",
     menuUnknown: "Unbekannt",
     menuTvModel: "TV-Modell",
@@ -93,6 +105,7 @@ export default {
     playbackSpeed: 'Wiedergabegeschwindigkeit: {rate}x'
   },
   sponsorBlock: {
+    askSkip: "OK · {category} überspringen",
     sponsor: 'Sponsor',
     intro: 'Intro',
     outro: 'Outro',

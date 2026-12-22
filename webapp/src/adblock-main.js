@@ -138,7 +138,7 @@ export async function startUserScript() {
 
   try {
     startOptionalHook('enableAdBlock', userScriptStartAdBlock);
-    startOptionalHook('enableSponsorBlock', userScriptStartSponsorBlock);
+    userScriptStartSponsorBlock();
     startOptionalHook('enableReturnYouTubeDislike', userScriptStartReturnYouTubeDislike);
     console.info('[ytaf] All hooks loaded successfully');
   } catch (err) {

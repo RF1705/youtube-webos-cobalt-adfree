@@ -1,6 +1,18 @@
 // Russian localization adapted from vlad-sumkin/youtube-webos-cobalt-vot.
 export default {
   ui: {
+    sbMode_auto: "Пропускать автоматически",
+    sbMode_ask: "Спрашивать",
+    sbMode_markers: "Только метки",
+    sbMode_off: "Выкл.",
+    sbChannelExceptions: "Исключения каналов",
+    sbChannelUnavailable: "Запустите видео для выбора канала",
+    sbEnableChannel: "Включить пропуск на этом канале",
+    sbExcludeChannel: "Не пропускать на этом канале",
+    sbRemoveException: "Удалить выбранное исключение",
+    sbNoExceptions: "Нет сохранённых исключений",
+    sbExceptionFull: "Список исключений заполнен",
+
     autoSubtitles: 'Автоматически включать субтитры',
     menuUnknown: 'Неизвестно',
     menuTvModel: 'Модель ТВ',
@@ -94,6 +106,7 @@ export default {
     playbackSpeed: 'Скорость воспроизведения: {rate}x'
   },
   sponsorBlock: {
+    askSkip: "OK · Пропустить {category}",
     sponsor: 'спонсорская вставка',
     intro: 'интро',
     outro: 'концовка',

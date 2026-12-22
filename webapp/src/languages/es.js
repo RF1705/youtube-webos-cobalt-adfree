@@ -1,5 +1,17 @@
 export default {
   ui: {
+    sbMode_auto: "Saltar automáticamente",
+    sbMode_ask: "Preguntar",
+    sbMode_markers: "Solo marcar",
+    sbMode_off: "Desactivado",
+    sbChannelExceptions: "Excepciones de canales",
+    sbChannelUnavailable: "Reproduce un vídeo para elegir el canal",
+    sbEnableChannel: "Activar saltos en este canal",
+    sbExcludeChannel: "Nunca saltar en este canal",
+    sbRemoveException: "Eliminar excepción seleccionada",
+    sbNoExceptions: "Sin excepciones guardadas",
+    sbExceptionFull: "Lista de excepciones llena",
+
     autoSubtitles: "Activar subtítulos automáticamente",
     menuUnknown: "Desconocido",
     menuTvModel: "Modelo de TV",
@@ -74,6 +86,7 @@ export default {
     playbackSpeed: 'Velocidad de reproducción: {rate}x'
   },
   sponsorBlock: {
+    askSkip: "OK · Saltar {category}",
     sponsor: 'patrocinador', intro: 'introducción', outro: 'final', interaction: 'interacción',
     selfpromo: 'autopromoción', music_offtopic: 'fuera de tema', preview: 'avance', filler: 'relleno',
     hook: 'saludo', skipping: 'Saltando'

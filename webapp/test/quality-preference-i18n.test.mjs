@@ -1,3 +1,4 @@
+import * as sponsorPolicy from '../src/sponsorblock-policy.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
@@ -264,6 +265,9 @@ function renderUiForLocale(navigatorLanguages, initialQualityPreference = 'auto'
     configWrite: (key, value) => {
       configValues[key] = value;
     },
+    ...sponsorPolicy,
+    sponsorBlockCategories: ['sponsor','intro','outro','interaction','selfpromo','music_offtopic','preview','filler','hook'],
+    sponsorBlockCategoryConfig: {sponsor:'enableSponsorBlockSponsor',intro:'enableSponsorBlockIntro',outro:'enableSponsorBlockOutro',interaction:'enableSponsorBlockInteraction',selfpromo:'enableSponsorBlockSelfPromo',music_offtopic:'enableSponsorBlockMusicOfftopic',preview:'enableSponsorBlockPreview',filler:'enableSponsorBlockFiller',hook:'enableSponsorBlockHook'},
     sponsorBlockCategoryColors: {
       sponsor: '#00d400',
       intro: '#00ffff',

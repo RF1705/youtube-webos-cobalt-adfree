@@ -5,6 +5,8 @@ const defaultConfig = {
   muteStartupSound: false,
   enableSponsoredQrCodeBlock: true,
   enableSponsorBlock: true,
+  sponsorBlockActions: {},
+  sponsorBlockExcludedChannels: [],
   enableSponsorBlockSponsor: true,
   enableSponsorBlockIntro: true,
   enableSponsorBlockOutro: true,
@@ -106,7 +108,7 @@ function dispatchConfigChanged(target, key, value) {
 
 export function configWrite(key, value) {
   const normalizedValue = normalizeConfigValue(key, value);
-  console.info('Setting key', key, 'to', normalizedValue);
+  console.info('Setting key', key, 'to', key === 'sponsorBlockExcludedChannels' ? '[channel exceptions]' : normalizedValue);
   localConfig[key] = normalizedValue;
   window.__ytafConfigState = localConfig;
   window.localStorage[CONFIG_KEY] = JSON.stringify(localConfig);

@@ -89,6 +89,12 @@ To reduce volume differences between Dolby and non-Dolby playback, open **GREEN 
 
 You can also drag the slider using the Magic Remote pointer. Changes take effect immediately and are saved automatically. The default is 70%; 0% mutes the supported AAC/Opus playback path, while 100% applies no additional attenuation. Dolby passthrough and the TV's native volume controls are unaffected.
 
+### SponsorBlock settings
+
+Under **GREEN → SponsorBlock**, choose a mode for each segment category: **Auto skip**, **Ask first**, **Markers only**, or **Off**. Existing enabled categories keep auto-skipping; disabled categories stay off. With Ask first, press **OK** (or click the hint with the Magic Remote) while the unobtrusive skip hint is visible. Doing nothing keeps the video playing.
+
+While watching a video, use the channel exceptions section to disable skipping for that channel. Timeline markers remain visible for enabled categories. Saved exceptions can be cycled through and removed directly from the settings menu. Exceptions are identified by channel ID and stored locally; skipping waits for matching channel metadata whenever exceptions exist.
+
 ### DeArrow settings
 
 In **General**, enable DeArrow to show separate switches for community titles and thumbnails. Both start enabled and keep their settings when DeArrow is switched off. You can hide the YouTube logo independently.

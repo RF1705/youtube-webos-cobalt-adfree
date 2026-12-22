@@ -1,5 +1,17 @@
 export default {
   ui: {
+    sbMode_auto: "Salta automaticamente",
+    sbMode_ask: "Chiedi prima",
+    sbMode_markers: "Solo indicatori",
+    sbMode_off: "Disattivato",
+    sbChannelExceptions: "Eccezioni canali",
+    sbChannelUnavailable: "Riproduci un video per scegliere il canale",
+    sbEnableChannel: "Abilita i salti per questo canale",
+    sbExcludeChannel: "Non saltare mai su questo canale",
+    sbRemoveException: "Rimuovi eccezione selezionata",
+    sbNoExceptions: "Nessuna eccezione salvata",
+    sbExceptionFull: "Elenco eccezioni pieno",
+
     autoSubtitles: "Attiva automaticamente i sottotitoli",
     menuUnknown: "Sconosciuto",
     menuTvModel: "Modello TV",
@@ -93,6 +105,7 @@ export default {
     playbackSpeed: 'Velocità di riproduzione: {rate}x'
   },
   sponsorBlock: {
+    askSkip: "OK · Salta {category}",
     sponsor: 'sponsor',
     intro: 'intro',
     outro: 'outro',
