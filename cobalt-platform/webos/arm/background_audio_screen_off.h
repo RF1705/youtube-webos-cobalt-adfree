@@ -13,7 +13,7 @@ namespace webos {
 // SDL-thread only; unsigned tick subtraction handles SDL_GetTicks() wrap.
 class BackgroundAudioPointerGuard {
  public:
-  static constexpr uint32_t kGraceMs = 400;
+  static constexpr uint32_t kGraceMs = 4000;
   static constexpr uint32_t kIdleResetMs = 600;
   static constexpr uint32_t kWindowMs = 1000;
   static constexpr int64_t kThresholdPx = 48;
@@ -36,17 +36,23 @@ class BackgroundAudioPointerGuard {
     acc_y_ = 0;
   }
 
+  bool active() const { return active_; }
+
+  bool InGraceWindow(uint32_t now_ms) const {
+    return active_ && ElapsedSince(now_ms, activated_at_) < kGraceMs;
+  }
+
   bool ShouldExit(uint32_t now_ms, int xrel, int yrel) {
     if (xrel == 0 && yrel == 0) return false;
     if (!active_) return true;
-    if (now_ms - activated_at_ < kGraceMs) {
+    if (ElapsedSince(now_ms, activated_at_) < kGraceMs) {
       has_motion_ = false;
       acc_x_ = 0;
       acc_y_ = 0;
       return false;
     }
-    if (!has_motion_ || now_ms - last_motion_at_ >= kIdleResetMs ||
-        now_ms - window_start_ >= kWindowMs) {
+    if (!has_motion_ || ElapsedSince(now_ms, last_motion_at_) >= kIdleResetMs ||
+        ElapsedSince(now_ms, window_start_) >= kWindowMs) {
       acc_x_ = 0;
       acc_y_ = 0;
       window_start_ = now_ms;
@@ -60,6 +66,13 @@ class BackgroundAudioPointerGuard {
 
  private:
   static constexpr int64_t kMaxAccumulated = 1000000;
+
+  static uint32_t ElapsedSince(uint32_t now_ms, uint32_t start_ms) {
+    const uint32_t diff = now_ms - start_ms;
+    // Treat differences >= 2^31 ms as `now_ms` preceding `start_ms` rather
+    // than an expired window due to unsigned underflow.
+    return diff < 0x80000000u ? diff : 0u;
+  }
 
   static int64_t ClampCoord(int64_t value) {
     if (value < -kMaxAccumulated) return -kMaxAccumulated;
@@ -75,6 +88,116 @@ class BackgroundAudioPointerGuard {
   int64_t acc_x_ = 0;
   int64_t acc_y_ = 0;
 };
+
+enum class BackgroundOverlayMode {
+  kNone,
+  kVisualizer,
+  kBlackScreen,
+  kNativeScreenOffPending,
+  kNativeScreenOff,
+};
+
+enum class BackgroundOverlayKey {
+  kOther,
+  kLeft,
+  kRight,
+  kPassthrough,
+};
+
+enum class BackgroundOverlayKeyResult {
+  kForward,
+  kConsume,
+  kCycleLeft,
+  kCycleRight,
+  kExit,
+};
+
+enum class BackgroundOverlayPointerResult {
+  kForward,
+  kConsume,
+  kExit,
+};
+
+inline BackgroundOverlayKeyResult EvaluateBackgroundOverlayKeyDown(
+    BackgroundOverlayMode mode, BackgroundOverlayKey key, bool repeat) {
+  if (key == BackgroundOverlayKey::kPassthrough) {
+    return BackgroundOverlayKeyResult::kForward;
+  }
+  switch (mode) {
+    case BackgroundOverlayMode::kVisualizer:
+      if (repeat) return BackgroundOverlayKeyResult::kConsume;
+      if (key == BackgroundOverlayKey::kLeft) {
+        return BackgroundOverlayKeyResult::kCycleLeft;
+      }
+      if (key == BackgroundOverlayKey::kRight) {
+        return BackgroundOverlayKeyResult::kCycleRight;
+      }
+      return BackgroundOverlayKeyResult::kExit;
+    case BackgroundOverlayMode::kBlackScreen:
+      return repeat ? BackgroundOverlayKeyResult::kConsume
+                    : BackgroundOverlayKeyResult::kExit;
+    case BackgroundOverlayMode::kNone:
+    case BackgroundOverlayMode::kNativeScreenOffPending:
+    case BackgroundOverlayMode::kNativeScreenOff:
+      return BackgroundOverlayKeyResult::kForward;
+  }
+  return BackgroundOverlayKeyResult::kForward;
+}
+
+inline BackgroundOverlayPointerResult EvaluateBackgroundOverlayPointerMotion(
+    BackgroundOverlayMode mode, BackgroundAudioPointerGuard* guard,
+    uint32_t now_ms, int xrel, int yrel) {
+  switch (mode) {
+    case BackgroundOverlayMode::kVisualizer:
+    case BackgroundOverlayMode::kBlackScreen:
+      return (guard && guard->ShouldExit(now_ms, xrel, yrel))
+                 ? BackgroundOverlayPointerResult::kExit
+                 : BackgroundOverlayPointerResult::kConsume;
+    case BackgroundOverlayMode::kNativeScreenOffPending:
+    case BackgroundOverlayMode::kNativeScreenOff:
+      return (guard && guard->InGraceWindow(now_ms))
+                 ? BackgroundOverlayPointerResult::kConsume
+                 : BackgroundOverlayPointerResult::kForward;
+    case BackgroundOverlayMode::kNone:
+      return BackgroundOverlayPointerResult::kForward;
+  }
+  return BackgroundOverlayPointerResult::kForward;
+}
+
+inline BackgroundOverlayPointerResult
+EvaluateBackgroundOverlayPointerButtonOrWheel(BackgroundOverlayMode mode) {
+  switch (mode) {
+    case BackgroundOverlayMode::kVisualizer:
+    case BackgroundOverlayMode::kBlackScreen:
+      return BackgroundOverlayPointerResult::kExit;
+    case BackgroundOverlayMode::kNone:
+    case BackgroundOverlayMode::kNativeScreenOffPending:
+    case BackgroundOverlayMode::kNativeScreenOff:
+      return BackgroundOverlayPointerResult::kForward;
+  }
+  return BackgroundOverlayPointerResult::kForward;
+}
+
+inline bool IsBackgroundOverlayOrScreenOffActive(bool visualizer_active,
+                                                 bool black_screen_active,
+                                                 bool panel_off,
+                                                 bool screen_off_pending) {
+  return visualizer_active || black_screen_active || panel_off ||
+         screen_off_pending;
+}
+
+inline bool CanAutoStartBackgroundVisualizer(bool source_available,
+                                             bool visualizer_active,
+                                             bool black_screen_active,
+                                             bool panel_off,
+                                             bool screen_off_pending,
+                                             bool gesture_in_progress) {
+  return source_available &&
+         !IsBackgroundOverlayOrScreenOffActive(
+             visualizer_active, black_screen_active, panel_off,
+             screen_off_pending) &&
+         !gesture_in_progress;
+}
 
 // Tracks whether a native tvpower Screen Off request succeeded or should fall
 // back to a pure-black #000000 overlay. SDL-thread only.

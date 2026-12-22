@@ -57,12 +57,31 @@ BackgroundScreenOffFallback background_screen_off;
 uint32_t background_screen_off_seq = 0;
 std::atomic<uint32_t> background_screen_off_active_id{0};
 std::atomic<uint32_t> background_screen_off_failed_id{0};
+std::atomic<bool> background_screen_off_pending{false};
+std::atomic<bool> background_auto_visualizer_requested{false};
 // Consume a whole gesture, including autorepeat and keyup after exiting.
 std::set<std::pair<int, int>> visualizer_keys;
 std::set<Uint8> visualizer_mouse_buttons;
 
 void SyncActiveScreenOffId() {
   background_screen_off_active_id.store(background_screen_off.request_id());
+  background_screen_off_pending.store(background_screen_off.pending());
+}
+
+BackgroundOverlayMode CurrentBackgroundOverlayMode() {
+  if (BackgroundAudioBlackScreenActive()) {
+    return BackgroundOverlayMode::kBlackScreen;
+  }
+  if (BackgroundAudioActive()) {
+    return BackgroundOverlayMode::kVisualizer;
+  }
+  if (background_panel.load() == PanelState::kOff) {
+    return BackgroundOverlayMode::kNativeScreenOff;
+  }
+  if (background_screen_off.pending()) {
+    return BackgroundOverlayMode::kNativeScreenOffPending;
+  }
+  return BackgroundOverlayMode::kNone;
 }
 
 void WakeSdlForBackgroundState() {
@@ -177,6 +196,7 @@ void CancelBackgroundGesture() {
 }
 
 void StopBackgroundOverlays() {
+  background_auto_visualizer_requested.store(false);
   background_screen_off.Reset();
   SyncActiveScreenOffId();
   StopBackgroundAudioVisualizer();
@@ -223,6 +243,7 @@ void ExecuteBackgroundAction(BackgroundAudioGesture::Action action) {
   if (background_panel.load() == PanelState::kOff) return;
   switch (GetYtafBlueAction(gesture)) {
     case BlueAction::kVisualizer:
+      background_auto_visualizer_requested.store(false);
       background_screen_off.Reset();
       SyncActiveScreenOffId();
       StopBackgroundAudioBlackScreen();
@@ -242,9 +263,9 @@ void ExecuteBackgroundAction(BackgroundAudioGesture::Action action) {
       const auto event =
           background_screen_off.BeginRequest(now, request_id, dispatched);
       SyncActiveScreenOffId();
+      background_pointer.Activate(now);
       if (event == BackgroundScreenOffFallback::Event::kEnterFallback) {
         StartBackgroundAudioBlackScreen();
-        background_pointer.Activate(now);
         SB_LOG(INFO) << "[background-audio] native Screen Off failed; "
                         "using pure-black fallback";
       }
@@ -260,6 +281,7 @@ void ProcessBackgroundDeadline() {
   // Refresh after ExecuteBackgroundAction(): it may have started a new
   // Screen Off request with a newer SDL_GetTicks() timestamp.
   const uint32_t now = SDL_GetTicks();
+  const auto prev_state = background_screen_off.state();
   const auto event = background_screen_off.Poll(
       now, background_panel.load() == PanelState::kOff,
       background_screen_off_failed_id.load());
@@ -273,13 +295,39 @@ void ProcessBackgroundDeadline() {
       break;
     case BackgroundScreenOffFallback::Event::kExitFallback:
       StopBackgroundAudioBlackScreen();
-      background_pointer.Reset();
+      if (background_screen_off.state() ==
+          BackgroundScreenOffFallback::State::kNativeOff) {
+        background_pointer.Activate(now);
+      } else {
+        background_pointer.Reset();
+      }
       SB_LOG(INFO) << "[background-audio] native panel turned off; "
                       "exiting pure-black fallback";
       break;
     case BackgroundScreenOffFallback::Event::kNativeConfirmed:
-    case BackgroundScreenOffFallback::Event::kNone:
+      background_pointer.Activate(now);
       break;
+    case BackgroundScreenOffFallback::Event::kNone:
+      if (prev_state == BackgroundScreenOffFallback::State::kNativeOff &&
+          background_screen_off.state() ==
+              BackgroundScreenOffFallback::State::kIdle &&
+          !BackgroundAudioOverlayActive()) {
+        background_pointer.Reset();
+      }
+      break;
+  }
+  if (background_auto_visualizer_requested.exchange(false)) {
+    if (CanAutoStartBackgroundVisualizer(
+            BackgroundAudioSourceAvailable(), BackgroundAudioActive(),
+            BackgroundAudioBlackScreenActive(),
+            background_panel.load() == PanelState::kOff,
+            background_screen_off.pending(),
+            background_gesture.in_progress())) {
+      if (StartBackgroundAudioVisualizer()) {
+        background_pointer.Activate(SDL_GetTicks());
+        SB_LOG(INFO) << "[background-audio] visualizer auto-started";
+      }
+    }
   }
 }
 
@@ -925,21 +973,34 @@ ApplicationSdl::Event* ApplicationSdl::TranslateEvent(const SDL_Event& event) {
       if (!passthrough_key && background_screen_off.pending()) {
         background_screen_off.Reset();
         SyncActiveScreenOffId();
+        if (!BackgroundAudioOverlayActive()) background_pointer.Reset();
       }
-      if (BackgroundAudioOverlayActive() && !passthrough_key) {
-        visualizer_keys.insert(key);
-        if (!event.key.repeat) {
-          if (BackgroundAudioBlackScreenActive()) {
-            StopBackgroundOverlays();
-          } else {
-            const auto mapped = SdlKeyToSbKey(event.key.keysym);
-            if (mapped == kSbKeyLeft || mapped == kSbKeyRight)
-              CycleBackgroundAudioVisualizer(mapped == kSbKeyRight ? 1 : -1);
-            else
-              StopBackgroundOverlays();
-          }
-        }
-        return nullptr;
+      const auto mapped = SdlKeyToSbKey(event.key.keysym);
+      const BackgroundOverlayKey overlay_key =
+          passthrough_key ? BackgroundOverlayKey::kPassthrough
+          : mapped == kSbKeyLeft ? BackgroundOverlayKey::kLeft
+          : mapped == kSbKeyRight ? BackgroundOverlayKey::kRight
+                                  : BackgroundOverlayKey::kOther;
+      switch (EvaluateBackgroundOverlayKeyDown(CurrentBackgroundOverlayMode(),
+                                               overlay_key,
+                                               event.key.repeat != 0)) {
+        case BackgroundOverlayKeyResult::kConsume:
+          visualizer_keys.insert(key);
+          return nullptr;
+        case BackgroundOverlayKeyResult::kCycleLeft:
+          visualizer_keys.insert(key);
+          CycleBackgroundAudioVisualizer(-1);
+          return nullptr;
+        case BackgroundOverlayKeyResult::kCycleRight:
+          visualizer_keys.insert(key);
+          CycleBackgroundAudioVisualizer(1);
+          return nullptr;
+        case BackgroundOverlayKeyResult::kExit:
+          visualizer_keys.insert(key);
+          StopBackgroundOverlays();
+          return nullptr;
+        case BackgroundOverlayKeyResult::kForward:
+          break;
       }
     }
     // Native webOS wakes the panel for non-volume/power input. Always forward
@@ -970,12 +1031,16 @@ ApplicationSdl::Event* ApplicationSdl::TranslateEvent(const SDL_Event& event) {
     if (event.type == SDL_MOUSEBUTTONUP &&
         visualizer_mouse_buttons.erase(event.button.button)) return nullptr;
     if (event.type == SDL_MOUSEMOTION) {
-      if (BackgroundAudioOverlayActive()) {
-        if (background_pointer.ShouldExit(SDL_GetTicks(), event.motion.xrel,
-                                          event.motion.yrel)) {
+      switch (EvaluateBackgroundOverlayPointerMotion(
+          CurrentBackgroundOverlayMode(), &background_pointer, SDL_GetTicks(),
+          event.motion.xrel, event.motion.yrel)) {
+        case BackgroundOverlayPointerResult::kExit:
           StopBackgroundOverlays();
-        }
-        return nullptr;
+          return nullptr;
+        case BackgroundOverlayPointerResult::kConsume:
+          return nullptr;
+        case BackgroundOverlayPointerResult::kForward:
+          break;
       }
       if (event.motion.xrel || event.motion.yrel) CancelBackgroundGesture();
     } else if (event.type == SDL_MOUSEBUTTONDOWN ||
@@ -984,10 +1049,13 @@ ApplicationSdl::Event* ApplicationSdl::TranslateEvent(const SDL_Event& event) {
       if (background_screen_off.pending()) {
         background_screen_off.Reset();
         SyncActiveScreenOffId();
+        if (!BackgroundAudioOverlayActive()) background_pointer.Reset();
       }
       if (event.type == SDL_MOUSEBUTTONDOWN)
         visualizer_mouse_buttons.erase(event.button.button);
-      if (BackgroundAudioOverlayActive()) {
+      if (EvaluateBackgroundOverlayPointerButtonOrWheel(
+              CurrentBackgroundOverlayMode()) ==
+          BackgroundOverlayPointerResult::kExit) {
         if (event.type == SDL_MOUSEBUTTONDOWN)
           visualizer_mouse_buttons.insert(event.button.button);
         StopBackgroundOverlays();
@@ -1029,6 +1097,30 @@ ApplicationSdl::Event* ApplicationSdl::TranslateEvent(const SDL_Event& event) {
     return new Event(kSbEventTypeInput, data, &DeleteDestructor<SbInputData>);
   }
   return nullptr;
+}
+
+bool QueryYtafBackgroundOverlayActive(int query) {
+  if (query != 0) return false;
+  return IsBackgroundOverlayOrScreenOffActive(
+      BackgroundAudioActive(), BackgroundAudioBlackScreenActive(),
+      background_panel.load() == PanelState::kOff,
+      background_screen_off_pending.load());
+}
+
+bool RequestYtafStartVisualizer(int action) {
+  if (action != 1) return false;
+  auto* app = ApplicationSdl::Get();
+  if (!app) return false;
+  if (!CanAutoStartBackgroundVisualizer(
+          BackgroundAudioSourceAvailable(), BackgroundAudioActive(),
+          BackgroundAudioBlackScreenActive(),
+          background_panel.load() == PanelState::kOff,
+          background_screen_off_pending.load(), false)) {
+    return false;
+  }
+  background_auto_visualizer_requested.store(true);
+  app->WakeBackgroundAudio();
+  return true;
 }
 
 }  // namespace webos

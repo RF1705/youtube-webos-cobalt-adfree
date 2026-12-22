@@ -1,16 +1,17 @@
 diff --git a/cobalt/h5vcc/h5vcc_settings.cc b/cobalt/h5vcc/h5vcc_settings.cc
 --- a/cobalt/h5vcc/h5vcc_settings.cc
 +++ b/cobalt/h5vcc/h5vcc_settings.cc
-@@ -25,6 +25,8 @@
+@@ -25,6 +25,9 @@
  #include "cobalt/configuration/configuration.h"
  #include "cobalt/network/network_module.h"
  #include "third_party/abseil-cpp/absl/types/optional.h"
 +#include "starboard/webos/arm/ytaf_audio_gain.h"
 +#include "starboard/webos/arm/background_audio_gesture.h"
++#include "starboard/webos/arm/background_audio_visualizer.h"
  
  namespace cobalt {
  namespace h5vcc {
-@@ -53,6 +55,15 @@
+@@ -53,6 +56,23 @@
  }
  
  bool H5vccSettings::Set(const std::string& name, SetValueType value) const {
@@ -21,6 +22,14 @@ diff --git a/cobalt/h5vcc/h5vcc_settings.cc b/cobalt/h5vcc/h5vcc_settings.cc
 +  if (name == "Ytaf.BlueBindings") {
 +    return value.IsType<int32>() &&
 +           starboard::shared::webos::SetYtafBlueBindings(value.AsType<int32>());
++  }
++  if (name == "Ytaf.StartVisualizer") {
++    return value.IsType<int32>() &&
++           starboard::shared::webos::RequestYtafStartVisualizer(value.AsType<int32>());
++  }
++  if (name == "Ytaf.BackgroundOverlayActive") {
++    return value.IsType<int32>() &&
++           starboard::shared::webos::QueryYtafBackgroundOverlayActive(value.AsType<int32>());
 +  }
 +
    const char kMediaPrefix[] = "Media.";
