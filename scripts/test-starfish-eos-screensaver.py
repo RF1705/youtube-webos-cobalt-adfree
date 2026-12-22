@@ -517,6 +517,7 @@ struct Owner {
   int window_width_ = 0, window_height_ = 0;
   unsigned video_bits_ = 8;
   double rate_ = 1, applied_rate_ = 1, volume_ = 1;
+  uint64_t volume_revision_ = 0;
   std::string error_;
   std::string hdr_payload_;
 
