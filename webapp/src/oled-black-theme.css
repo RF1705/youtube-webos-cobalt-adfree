@@ -80,8 +80,8 @@ html.ytaf-oled-black:not(.ytaf-oled-preview-playing) body.WEB_PAGE_TYPE_BROWSE .
 html.ytaf-oled-black:not(.ytaf-oled-preview-playing) body.WEB_PAGE_TYPE_BROWSE .ytLrTvSurfaceContentRendererContentHasOffsetInlineSearchBar,
 html.ytaf-oled-black:not(.ytaf-oled-preview-playing) body.WEB_PAGE_TYPE_BROWSE ytlr-surface-page [class="ytVirtualListContainer"],
 html.ytaf-oled-black:not(.ytaf-oled-preview-playing) body.WEB_PAGE_TYPE_BROWSE ytlr-tv-browse-renderer [class="ytVirtualListContainer"],
-/* Production TVHTML5 subscription column observed on Cobalt 25; narrow fallback. */
-html.ytaf-oled-black:not(.ytaf-oled-preview-playing) body.WEB_PAGE_TYPE_BROWSE .QnUWQc .TYE3Ed {
+/* Subscription channel column: stable custom-element hierarchy verified on-device. */
+html.ytaf-oled-black:not(.ytaf-oled-preview-playing) body.WEB_PAGE_TYPE_BROWSE ytlr-tv-browse-renderer ytlr-tv-secondary-nav-renderer > div > div {
   background-color: #000000 !important;
 }
 

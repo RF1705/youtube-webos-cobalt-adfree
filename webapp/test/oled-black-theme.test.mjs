@@ -352,6 +352,7 @@ test('OLED additions cover the account picker, subscription lists and watch side
   const watch = 'html.ytaf-oled-black body.WEB_PAGE_TYPE_WATCH ytlr-animated-overlay > div.ytaf-oled-watch-panel';
   const backdrop = 'html.ytaf-oled-black body.WEB_PAGE_TYPE_WATCH ytlr-app > ytlr-player-container.ytaf-oled-watch-backdrop';
   const accounts = 'html.ytaf-oled-black body.WEB_PAGE_TYPE_ACCOUNTS';
+  assert.doesNotMatch(css, /\.(?:QnUWQc|TYE3Ed)\b/, 'avoid obfuscated subscription selectors');
   for (const selector of [
     accounts,
     accounts + ' #container',
@@ -363,7 +364,7 @@ test('OLED additions cover the account picker, subscription lists and watch side
     browse + ' .ytLrTvSurfaceContentRendererContentHasOffsetInlineSearchBar',
     browse + ' ytlr-surface-page [class="ytVirtualListContainer"]',
     browse + ' ytlr-tv-browse-renderer [class="ytVirtualListContainer"]',
-    browse + ' .QnUWQc .TYE3Ed',
+    browse + ' ytlr-tv-browse-renderer ytlr-tv-secondary-nav-renderer > div > div',
     watch,
     backdrop
   ]) {
@@ -371,7 +372,7 @@ test('OLED additions cover the account picker, subscription lists and watch side
   }
 
   for (const selector of declarations.keys()) {
-    if (selector.includes('.TYE3Ed') || selector.includes('ytVirtualListContainer') || selector.includes('ytLrTvBrowseRendererHost') ||
+    if (selector.includes('ytlr-tv-secondary-nav-renderer') || selector.includes('ytVirtualListContainer') || selector.includes('ytLrTvBrowseRendererHost') ||
         selector.includes('ytLrTvSurfaceContentRendererContentHasOffsetInlineSearchBar')) {
       assert.ok(selector.startsWith(browse + ' '), selector);
     }
