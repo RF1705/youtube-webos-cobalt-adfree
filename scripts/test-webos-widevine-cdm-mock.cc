@@ -19,7 +19,7 @@ class Mock final : public cdm::ContentDecryptionModule_10 {
  public:
   explicit Mock(cdm::Host_10* host) : host_(host) { ++instances; }
   void Initialize(bool distinctive, bool persistent, bool secure) override {
-    assert(!distinctive && !persistent && secure);
+    assert(!distinctive && !persistent && secure == !Is("cdm-only"));
     assert(host_->GetCurrentWallTime() > 0);
     assert(host_->CreateFileIO(nullptr) == nullptr);
     auto* buffer = host_->Allocate(16);
@@ -30,6 +30,13 @@ class Mock final : public cdm::ContentDecryptionModule_10 {
     if (Is("rejected")) host_->OnInitialized(false);
     else if (Is("timeout")) return;
     else if (Is("unexpected")) host_->OnResolvePromise(1);
+    else if (Is("immediate-output-reject")) {
+      host_->QueryOutputProtectionStatus();
+      host_->OnInitialized(false);
+    }
+    else if (Is("unexpected-rejection"))
+      host_->OnRejectPromise(1, cdm::kExceptionTypeError, 42,
+                             "private-test-value", 18);
     else if (Is("output")) host_->QueryOutputProtectionStatus();
     else if (Is("challenge")) host_->SendPlatformChallenge(nullptr, 0, nullptr, 0);
     else if (Is("storage")) host_->RequestStorageId(1);
@@ -79,7 +86,7 @@ void DeinitializeCdmModule() {
   assert(module_initialized && instances == 0);
   module_initialized = false;
 }
-const char* GetCdmVersion() { return "16.3.0.0"; }
+const char* GetCdmVersion() { return "v16.3.0.0-LGE"; }
 #if !defined(MOCK_INCOMPLETE)
 void* CreateCdmInstance(int version, const char* key_system, uint32_t size,
                         GetCdmHostFunc get_host, void* context) {

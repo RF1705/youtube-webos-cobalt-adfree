@@ -7,8 +7,10 @@
 #undef USE_NEVA_MEDIA
 
 #include <dlfcn.h>
+#include <unistd.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstring>
@@ -78,9 +80,15 @@ class Module {
     // Only print a conventional version string, never arbitrary vendor data.
     const char* v = version();
     if (v) {
-      size_t n = strnlen(v, 64);
-      if (n && n < 64 && strspn(v, "0123456789.") == n)
+      size_t n = strnlen(v, 128);
+      if (n && n < 128 &&
+          strspn(v, "0123456789.ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_-") == n) {
         std::fprintf(log, "[YTAF media] widevine-init version=%s\n", v);
+      } else {
+        Report(log, "version-unavailable-or-nonstandard");
+      }
+    } else {
+      Report(log, "version-unavailable");
     }
     std::fflush(log);
     return true;
@@ -136,9 +144,17 @@ class HostBuffer final : public cdm::Buffer {
 // enqueue work instead of calling back into a CDM while it is on the stack.
 class InitHost final : public cdm::Host_10 {
  public:
+  explicit InitHost(FILE* log) : log_(log) {}
   static void* GetHost(int version, void* context) {
+    auto* host = static_cast<InitHost*>(context);
+    if (!host) return nullptr;
+    if (host->ShouldTrace()) {
+      std::fprintf(host->log_, "[YTAF media] widevine-init callback=GetHost version=%d\n",
+                   version);
+      std::fflush(host->log_);
+    }
     return version == cdm::Host_10::kVersion
-               ? static_cast<cdm::Host_10*>(static_cast<InitHost*>(context))
+               ? static_cast<cdm::Host_10*>(host)
                : nullptr;
   }
 
@@ -147,8 +163,12 @@ class InitHost final : public cdm::Host_10 {
                           std::chrono::milliseconds(std::max(0, timeout_ms));
     std::unique_lock<std::mutex> lock(mutex_);
     for (;;) {
-      if (failed_ || initialized_ < 0) {
-        Report(log, "initialization-rejected");
+      if (failed_) {
+        Report(log, "initialization-rejected (unexpected host callback or queue overflow)");
+        return false;
+      }
+      if (initialized_ < 0) {
+        Report(log, "initialization-rejected (CDM OnInitialized=false)");
         return false;
       }
       auto now = Clock::now();
@@ -194,6 +214,7 @@ class InitHost final : public cdm::Host_10 {
           void* context = timer->context;
           timers_.erase(timer);
           lock.unlock();
+          Trace("TimerExpired");
           instance->TimerExpired(context);
           lock.lock();
           continue;
@@ -204,8 +225,14 @@ class InitHost final : public cdm::Host_10 {
     }
   }
 
-  cdm::Buffer* Allocate(uint32_t capacity) override { return HostBuffer::Create(capacity); }
+  cdm::Buffer* Allocate(uint32_t capacity) override {
+    Trace("Allocate");
+    auto* buffer = HostBuffer::Create(capacity);
+    if (!buffer) Report(log_, "host-allocation-failed");
+    return buffer;
+  }
   void SetTimer(int64_t delay_ms, void* context) override {
+    Trace("SetTimer");
     std::lock_guard<std::mutex> lock(mutex_);
     // The test will exit after a few seconds. Bound outstanding work.
     if (timers_.size() >= 256) failed_ = true;
@@ -215,41 +242,59 @@ class InitHost final : public cdm::Host_10 {
     changed_.notify_all();
   }
   cdm::Time GetCurrentWallTime() override {
+    Trace("GetCurrentWallTime");
     return std::chrono::duration<double>(
         std::chrono::system_clock::now().time_since_epoch()).count();
   }
   void OnInitialized(bool success) override {
+    Report(log_, success ? "callback=OnInitialized success=true"
+                         : "callback=OnInitialized success=false");
     std::lock_guard<std::mutex> lock(mutex_);
     initialized_ = success ? 1 : -1;
     changed_.notify_all();
   }
   // No session/promise operations are issued in this test. Any unexpected
   // callback fails the test instead of silently consuming messages or keys.
-  void OnResolveKeyStatusPromise(uint32_t, cdm::KeyStatus) override { Fail(); }
-  void OnResolveNewSessionPromise(uint32_t, const char*, uint32_t) override { Fail(); }
-  void OnResolvePromise(uint32_t) override { Fail(); }
-  void OnRejectPromise(uint32_t, cdm::Exception, uint32_t, const char*, uint32_t) override { Fail(); }
-  void OnSessionMessage(const char*, uint32_t, cdm::MessageType, const char*, uint32_t) override { Fail(); }
-  void OnSessionKeysChange(const char*, uint32_t, bool, const cdm::KeyInformation*, uint32_t) override { Fail(); }
-  void OnExpirationChange(const char*, uint32_t, cdm::Time) override { Fail(); }
-  void OnSessionClosed(const char*, uint32_t) override { Fail(); }
+  void OnResolveKeyStatusPromise(uint32_t, cdm::KeyStatus) override { Fail("OnResolveKeyStatusPromise"); }
+  void OnResolveNewSessionPromise(uint32_t, const char*, uint32_t) override { Fail("OnResolveNewSessionPromise"); }
+  void OnResolvePromise(uint32_t) override { Fail("OnResolvePromise"); }
+  void OnRejectPromise(uint32_t, cdm::Exception exception, uint32_t system_code,
+                       const char*, uint32_t) override {
+    // No raw vendor error strings, session IDs, or other private data.
+    std::fprintf(log_, "[YTAF media] widevine-init callback=OnRejectPromise exception=%u system-code=%u\n",
+                 static_cast<unsigned>(exception), static_cast<unsigned>(system_code));
+    std::fflush(log_);
+    Fail("OnRejectPromise");
+  }
+  void OnSessionMessage(const char*, uint32_t, cdm::MessageType, const char*, uint32_t) override { Fail("OnSessionMessage"); }
+  void OnSessionKeysChange(const char*, uint32_t, bool, const cdm::KeyInformation*, uint32_t) override { Fail("OnSessionKeysChange"); }
+  void OnExpirationChange(const char*, uint32_t, cdm::Time) override { Fail("OnExpirationChange"); }
+  void OnSessionClosed(const char*, uint32_t) override { Fail("OnSessionClosed"); }
   void SendPlatformChallenge(const char*, uint32_t, const char*, uint32_t) override {
+    Trace("SendPlatformChallenge");
     std::lock_guard<std::mutex> lock(mutex_);
     challenge_ = true;
     changed_.notify_all();
   }
   void EnableOutputProtection(uint32_t) override {
+    Trace("EnableOutputProtection");
     // No protected output has been configured by this host.
     QueryOutputProtectionStatus();
   }
   void QueryOutputProtectionStatus() override {
+    Trace("QueryOutputProtectionStatus");
     std::lock_guard<std::mutex> lock(mutex_);
     output_query_ = true;
     changed_.notify_all();
   }
-  void OnDeferredInitializationDone(cdm::StreamType, cdm::Status) override { Fail(); }
-  cdm::FileIO* CreateFileIO(cdm::FileIOClient*) override { return nullptr; }
+  void OnDeferredInitializationDone(cdm::StreamType, cdm::Status) override { Fail("OnDeferredInitializationDone"); }
+  cdm::FileIO* CreateFileIO(cdm::FileIOClient*) override {
+    Trace("CreateFileIO");
+    Report(log_, "file-io-unavailable (persistent state not requested)");
+    return nullptr;
+  }
   void RequestStorageId(uint32_t version) override {
+    Trace("RequestStorageId");
     std::lock_guard<std::mutex> lock(mutex_);
     if (storage_ids_.size() >= 16) failed_ = true;
     else storage_ids_.push_back(version);
@@ -257,7 +302,19 @@ class InitHost final : public cdm::Host_10 {
   }
 
  private:
-  void Fail() {
+  bool ShouldTrace() {
+    // Bound repetitive host callbacks from a vendor library. Critical
+    // initialization and rejection outcomes are logged separately.
+    return callback_count_.fetch_add(1, std::memory_order_relaxed) < 128;
+  }
+  void Trace(const char* callback) {
+    if (ShouldTrace()) {
+      std::fprintf(log_, "[YTAF media] widevine-init callback=%s\n", callback);
+      std::fflush(log_);
+    }
+  }
+  void Fail(const char* callback) {
+    Trace(callback);
     std::lock_guard<std::mutex> lock(mutex_);
     failed_ = true;
     changed_.notify_all();
@@ -266,6 +323,8 @@ class InitHost final : public cdm::Host_10 {
     Clock::time_point due;
     void* context;
   };
+  FILE* const log_;
+  std::atomic<unsigned> callback_count_{0};
   std::mutex mutex_;
   std::condition_variable changed_;
   std::vector<Timer> timers_;
@@ -278,10 +337,19 @@ class InitHost final : public cdm::Host_10 {
 
 }  // namespace
 
-int RunWidevineCdmInitTest(FILE* log, const char* library, int timeout_ms) {
-  Report(log, "begin (hardware-secure requested)");
+int RunWidevineCdmInitTest(FILE* log, const char* library, int timeout_ms,
+                           bool use_hw_secure_codecs) {
+  Report(log, use_hw_secure_codecs ? "begin (hardware-secure requested)"
+                                   : "begin (CDM-only; hardware-secure not requested)");
+  // Both modes exercise only initialization. In particular, CDM-only mode
+  // is never a fallback for protected playback.
+  Report(log, "configuration distinctive-identifier=false persistent-state=false");
+  std::fprintf(log, "[YTAF media] widevine-init process pid=%ld euid=%lu egid=%lu\n",
+               static_cast<long>(getpid()), static_cast<unsigned long>(geteuid()),
+               static_cast<unsigned long>(getegid()));
+  std::fflush(log);
   // Keep the host alive through Destroy and the module deinitializer.
-  InitHost host;
+  InitHost host(log);
   Module module(library);
   if (!module.Load(log)) return 1;
   Cdm* instance = module.Create(&InitHost::GetHost, &host);
@@ -290,7 +358,7 @@ int RunWidevineCdmInitTest(FILE* log, const char* library, int timeout_ms) {
     return 2;
   }
   Report(log, "create-instance-ok");
-  instance->Initialize(false, false, true);
+  instance->Initialize(false, false, use_hw_secure_codecs);
   Report(log, "initialize-returned");
   bool ok = host.Wait(instance, log, timeout_ms);
   instance->Destroy();

@@ -11,7 +11,7 @@ namespace webos {
 // open sessions, send license requests, or access the secure decoder.
 int RunWidevineCdmInitTest(
     FILE* log, const char* library = "/usr/lib/libwvcdm_shared.so",
-    int timeout_ms = 5000);
+    int timeout_ms = 5000, bool use_hw_secure_codecs = true);
 
 }  // namespace webos
 }  // namespace shared

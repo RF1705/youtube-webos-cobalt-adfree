@@ -11,7 +11,11 @@ namespace webos {
 std::string WebosLaunchUrl(const std::string& payload);
 bool WebosIsPreload(const std::string& payload);
 // Explicit native CDM self-test, never triggered by ordinary preloads.
-bool WebosIsWidevineInitTest(const std::string& payload);
+enum class WidevineInitTestMode { kNone, kHardwareSecure, kCdmOnly };
+WidevineInitTestMode WebosGetWidevineInitTestMode(const std::string& payload);
+inline bool WebosIsWidevineInitTest(const std::string& payload) {
+  return WebosGetWidevineInitTestMode(payload) != WidevineInitTestMode::kNone;
+}
 // Insert generated switches before the option terminator. Cobalt 25 also
 // accepts a positional initial URL, which must not be overridden.
 void WebosAddLaunchSwitches(std::vector<std::string>& argv, bool preload,

@@ -87,6 +87,29 @@ Host-side tests use mock shared objects built against the same LG interface:
 `bash scripts/test-webos-widevine-cdm.sh`. They validate the lifecycle,
 missing exports, negative responses and timeout, not actual firmware DRM.
 
+## Follow-up after the first native test
+
+On the maintainer's TV, LG's CDM10 module loaded, the instance was created,
+and the initialization returned but was rejected. The vendor printed its
+Widevine 16 OP-TEE build banner; the kernel showed decoder activity but
+no specific CDM rejection reason. The expanded probe logs the names of host
+callbacks, initialization result, and numeric rejection/status codes only.
+It never logs session data, raw rejection text, identifiers or challenges.
+
+The original launch parameter remains the hardware-secure initialization
+test. A second cold launch can explicitly compare initialization without
+requesting hardware-secure codecs:
+
+```sh
+luna-send -n 1 luna://com.webos.applicationManager/launch \
+  '{"id":"youtube.leanback.v4","params":{"ytafWidevineInitTest":"cdm-only"}}'
+```
+
+This comparison is **initialization only**, not a software decrypt path,
+security-level fallback, or a request for a license. Both modes deny
+persistent-state and distinctive-identifier use and report unavailable host
+services truthfully. Neither enables EME or starts playback.
+
 ## Next milestone: standards-compliant native DRM
 
 Before implementing playback, establish a supported or authorized native

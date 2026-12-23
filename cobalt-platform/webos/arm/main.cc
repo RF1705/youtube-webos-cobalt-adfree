@@ -90,11 +90,18 @@ extern "C" SB_EXPORT_PLATFORM int main(int argc, char** argv) {
   // then exits without starting Cobalt or changing playback capabilities.
   for (int i = 1; i < argc; ++i) {
     if (!argv[i]) continue;
-    if (std::strcmp(argv[i], "--ytaf-widevine-init-test") == 0 ||
-        starboard::shared::webos::WebosIsWidevineInitTest(argv[i])) {
+    using starboard::shared::webos::WidevineInitTestMode;
+    auto mode = starboard::shared::webos::WebosGetWidevineInitTestMode(argv[i]);
+    if (std::strcmp(argv[i], "--ytaf-widevine-init-test") == 0)
+      mode = WidevineInitTestMode::kHardwareSecure;
+    else if (std::strcmp(argv[i], "--ytaf-widevine-init-test=cdm-only") == 0)
+      mode = WidevineInitTestMode::kCdmOnly;
+    if (mode != WidevineInitTestMode::kNone) {
       // Also bound the test if a synchronous vendor call becomes stuck.
       alarm(20);
-      int result = starboard::shared::webos::RunWidevineCdmInitTest(stderr);
+      int result = starboard::shared::webos::RunWidevineCdmInitTest(
+          stderr, "/usr/lib/libwvcdm_shared.so", 5000,
+          mode == WidevineInitTestMode::kHardwareSecure);
       std::fprintf(stderr, "[YTAF media] widevine-init exit-code=%d\n", result);
       std::fflush(stderr);
       alarm(0);

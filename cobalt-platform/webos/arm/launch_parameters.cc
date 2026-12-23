@@ -104,24 +104,26 @@ std::string Find(json_object* object, int depth) {
   }
   return {};
 }
-bool FindWidevineInitTest(json_object* object, int depth) {
-  if (!object || depth > 6) return false;
+WidevineInitTestMode FindWidevineInitTest(json_object* object, int depth) {
+  if (!object || depth > 6) return WidevineInitTestMode::kNone;
   json_object* flag = Field(object, "ytafWidevineInitTest");
   if (flag && json_object_is_type(flag, json_type_boolean) &&
-      json_object_get_boolean(flag)) return true;
+      json_object_get_boolean(flag)) return WidevineInitTestMode::kHardwareSecure;
+  if (String(flag) == "cdm-only") return WidevineInitTestMode::kCdmOnly;
   for (const char* key : {"parameters", "params", "payload", "@system_native_app"}) {
     json_object* child = Field(object, key);
     if (!child) continue;
     if (json_object_is_type(child, json_type_string)) {
       json_object* parsed = json_tokener_parse(json_object_get_string(child));
-      bool found = FindWidevineInitTest(parsed, depth + 1);
+      auto found = FindWidevineInitTest(parsed, depth + 1);
       if (parsed) json_object_put(parsed);
-      if (found) return true;
-    } else if (FindWidevineInitTest(child, depth + 1)) {
-      return true;
+      if (found != WidevineInitTestMode::kNone) return found;
+    } else {
+      auto found = FindWidevineInitTest(child, depth + 1);
+      if (found != WidevineInitTestMode::kNone) return found;
     }
   }
-  return false;
+  return WidevineInitTestMode::kNone;
 }
 }  // namespace
 
@@ -145,11 +147,12 @@ bool WebosIsPreload(const std::string& payload) {
   return event == "preload" || reason == "preload" ||
          preload == "partial" || preload == "semi-full";
 }
-bool WebosIsWidevineInitTest(const std::string& payload) {
-  if (payload.size() > 65536 || WebosIsPreload(payload)) return false;
+WidevineInitTestMode WebosGetWidevineInitTestMode(const std::string& payload) {
+  if (payload.size() > 65536 || WebosIsPreload(payload))
+    return WidevineInitTestMode::kNone;
   json_object* object = json_tokener_parse(payload.c_str());
-  if (!object) return false;
-  bool result = FindWidevineInitTest(object, 0);
+  if (!object) return WidevineInitTestMode::kNone;
+  auto result = FindWidevineInitTest(object, 0);
   json_object_put(object);
   return result;
 }

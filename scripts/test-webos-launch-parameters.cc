@@ -61,6 +61,16 @@ int main() {
   assert(!WebosIsWidevineInitTest(R"({"ytafWidevineInitTest":false})"));
   assert(!WebosIsWidevineInitTest(R"({"contentTarget":"ytafWidevineInitTest=true"})"));
   assert(!WebosIsWidevineInitTest("garbage"));
+  using ::starboard::shared::webos::WidevineInitTestMode;
+  using ::starboard::shared::webos::WebosGetWidevineInitTestMode;
+  assert(WebosGetWidevineInitTestMode(R"({"params":{"ytafWidevineInitTest":true}})") ==
+         WidevineInitTestMode::kHardwareSecure);
+  assert(WebosGetWidevineInitTestMode(R"({"params":{"ytafWidevineInitTest":"cdm-only"}})") ==
+         WidevineInitTestMode::kCdmOnly);
+  assert(WebosGetWidevineInitTestMode(R"({"reason":"preload","parameters":{"ytafWidevineInitTest":"cdm-only"}})") ==
+         WidevineInitTestMode::kNone);
+  assert(WebosGetWidevineInitTestMode(R"({"ytafWidevineInitTest":"unknown"})") ==
+         WidevineInitTestMode::kNone);
   using ::starboard::shared::webos::WebosAddLaunchSwitches;
   using Args = std::vector<std::string>;
   const std::string dial = "additionalDataUrl=http%3A%2F%2Flocalhost%3A"
