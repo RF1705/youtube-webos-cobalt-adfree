@@ -36,7 +36,8 @@ import {
   normalizeOnScreenClockMode,
   normalizeOnScreenClockActiveMode,
   normalizeOnScreenClockPosition,
-  normalizeOnScreenClockFormat
+  normalizeOnScreenClockFormat,
+  normalizeOnScreenClockStyle
 } from './on-screen-clock-controller.mjs';
 import {
   VISUALIZER_AUTO_START_KEY,
@@ -747,6 +748,18 @@ export function userScriptStartUI() {
         { value: '12h', label: text('onScreenClockFormat12h') }
       ],
       callbackConfig('onScreenClockFormat')
+    )
+  );
+  onScreenClockOptions.appendChild(
+    choiceTools.add(
+      '__on_screen_clock_style',
+      text('onScreenClockStyle'),
+      normalizeOnScreenClockStyle(configRead('onScreenClockStyle')),
+      [
+        { value: 'framed', label: text('onScreenClockStyleFramed') },
+        { value: 'plain', label: text('onScreenClockStylePlain') }
+      ],
+      callbackConfig('onScreenClockStyle')
     )
   );
   registerSetting('clockOptions', onScreenClockOptions);

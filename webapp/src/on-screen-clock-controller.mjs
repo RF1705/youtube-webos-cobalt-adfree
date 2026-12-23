@@ -3,6 +3,7 @@ export const ON_SCREEN_CLOCK_LAST_ACTIVE_MODE_KEY =
   'onScreenClockLastActiveMode';
 export const ON_SCREEN_CLOCK_POSITION_KEY = 'onScreenClockPosition';
 export const ON_SCREEN_CLOCK_FORMAT_KEY = 'onScreenClockFormat';
+export const ON_SCREEN_CLOCK_STYLE_KEY = 'onScreenClockStyle';
 export const ON_SCREEN_CLOCK_ID = 'ytaf-on-screen-clock';
 export const ON_SCREEN_CLOCK_CLASS = 'ytaf-on-screen-clock';
 export const ON_SCREEN_CLOCK_MODES = ['off', 'always', 'menus', 'watch'];
@@ -14,11 +15,13 @@ export const ON_SCREEN_CLOCK_POSITIONS = [
   'bottom-right'
 ];
 export const ON_SCREEN_CLOCK_FORMATS = ['24h', '12h'];
+export const ON_SCREEN_CLOCK_STYLES = ['framed', 'plain'];
 
 const CLOCK_CONFIG_KEYS = [
   ON_SCREEN_CLOCK_MODE_KEY,
   ON_SCREEN_CLOCK_POSITION_KEY,
-  ON_SCREEN_CLOCK_FORMAT_KEY
+  ON_SCREEN_CLOCK_FORMAT_KEY,
+  ON_SCREEN_CLOCK_STYLE_KEY
 ];
 
 const PIXEL_SHIFT_OFFSETS = [
@@ -58,6 +61,10 @@ export function normalizeOnScreenClockPosition(value) {
 
 export function normalizeOnScreenClockFormat(value) {
   return ON_SCREEN_CLOCK_FORMATS.includes(value) ? value : '24h';
+}
+
+export function normalizeOnScreenClockStyle(value) {
+  return ON_SCREEN_CLOCK_STYLES.includes(value) ? value : 'framed';
 }
 
 export function formatClockTime(date, format = '24h') {
@@ -216,6 +223,18 @@ export function installOnScreenClock(options) {
     }
   };
 
+  const updateStyleClass = (element, style) => {
+    for (let i = 0; i < ON_SCREEN_CLOCK_STYLES.length; i += 1) {
+      const candidate = ON_SCREEN_CLOCK_STYLES[i];
+      const className = `${ON_SCREEN_CLOCK_CLASS}--${candidate}`;
+      if (candidate === style) {
+        element.classList.add(className);
+      } else {
+        element.classList.remove(className);
+      }
+    }
+  };
+
   const syncObserver = (mode) => {
     const needsObserver = mode === 'menus' || mode === 'watch';
     const body = targetDoc.body;
@@ -253,6 +272,9 @@ export function installOnScreenClock(options) {
     const format = normalizeOnScreenClockFormat(
       readConfig(ON_SCREEN_CLOCK_FORMAT_KEY)
     );
+    const style = normalizeOnScreenClockStyle(
+      readConfig(ON_SCREEN_CLOCK_STYLE_KEY)
+    );
 
     if (mode === 'off') {
       clearTimer();
@@ -271,6 +293,7 @@ export function installOnScreenClock(options) {
 
     const element = ensureOverlay();
     updatePositionClass(element, position);
+    updateStyleClass(element, style);
 
     const currentDate = getNow();
     element.textContent = formatClockTime(currentDate, format);

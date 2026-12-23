@@ -8,7 +8,8 @@ import {
   normalizeOnScreenClockMode,
   normalizeOnScreenClockActiveMode,
   normalizeOnScreenClockPosition,
-  normalizeOnScreenClockFormat
+  normalizeOnScreenClockFormat,
+  normalizeOnScreenClockStyle
 } from '../src/on-screen-clock-controller.mjs';
 import * as sponsorPolicy from '../src/sponsorblock-policy.mjs';
 import { applyNonDolbyGain, normalizeNonDolbyGain, NON_DOLBY_GAIN_KEY, stepNonDolbyGain } from '../src/non-dolby-gain.mjs';
@@ -109,6 +110,7 @@ function createUiHarness(options = {}) {
     onScreenClockLastActiveMode: 'always',
     onScreenClockPosition: 'top-left',
     onScreenClockFormat: '12h',
+    onScreenClockStyle: 'framed',
     visualizerAutoStartMinutes: 0,
     buttonMappings: buttonMapping.createDefaultButtonMappings(),
     sponsorBlockExcludedChannels: [],
@@ -266,6 +268,7 @@ function createUiHarness(options = {}) {
     normalizeOnScreenClockActiveMode,
     normalizeOnScreenClockPosition,
     normalizeOnScreenClockFormat,
+    normalizeOnScreenClockStyle,
     VISUALIZER_AUTO_START_KEY,
     normalizeVisualizerAutoStartMinutes,
     console: { info() {}, warn() {}, error() {} },
@@ -540,7 +543,12 @@ test('all mapped webapp actions execute cleanly via native color gestures and di
   mappings['4'] = 'toggle_clock';
 
   const ui = createUiHarness({
-    config: { buttonMappings: mappings, onScreenClockMode: 'off', onScreenClockLastActiveMode: 'watch' }
+    config: {
+      buttonMappings: mappings,
+      onScreenClockMode: 'off',
+      onScreenClockLastActiveMode: 'watch',
+      onScreenClockStyle: 'plain'
+    }
   });
 
   // Play / Pause via RED short
@@ -590,17 +598,19 @@ test('all mapped webapp actions execute cleanly via native color gestures and di
   assert.equal(unassigned.down.prevented, false);
   assert.equal(unassigned.up.prevented, false);
 
-  // Toggle on-screen clock restores last active mode without touching position/format
+  // Toggle on-screen clock restores last active mode without touching position/format/style
   ui.pressKey({ key: '4', keyCode: 52 });
   assert.equal(ui.getConfig('onScreenClockMode'), 'watch');
   assert.equal(ui.getConfig('onScreenClockPosition'), 'top-left');
   assert.equal(ui.getConfig('onScreenClockFormat'), '12h');
+  assert.equal(ui.getConfig('onScreenClockStyle'), 'plain');
   assert.equal(ui.getElement('__on_screen_clock_mode').textContent, 'Playback only');
   ui.pressKey({ key: '4', keyCode: 52 });
   assert.equal(ui.getConfig('onScreenClockMode'), 'off');
   assert.equal(ui.getConfig('onScreenClockLastActiveMode'), 'watch');
   assert.equal(ui.getConfig('onScreenClockPosition'), 'top-left');
   assert.equal(ui.getConfig('onScreenClockFormat'), '12h');
+  assert.equal(ui.getConfig('onScreenClockStyle'), 'plain');
 
   // Digits suppressed on Search page and while Green settings overlay is open
   ui.bodyClasses.add('WEB_PAGE_TYPE_SEARCH');

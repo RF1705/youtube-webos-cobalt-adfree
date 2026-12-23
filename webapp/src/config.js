@@ -36,6 +36,7 @@ const defaultConfig = {
   onScreenClockLastActiveMode: 'always',
   onScreenClockPosition: 'top-right',
   onScreenClockFormat: '24h',
+  onScreenClockStyle: 'framed',
   buttonMappings: {
     red: { short: 'unassigned', double: 'unassigned', long: 'unassigned' },
     yellow: { short: 'unassigned', double: 'unassigned', long: 'unassigned' },
@@ -55,6 +56,7 @@ const defaultConfig = {
 
 const VISUALIZER_AUTO_START_VALID_MINUTES = [0, 15, 30, 45, 60];
 const ON_SCREEN_CLOCK_ACTIVE_MODES = ['always', 'menus', 'watch'];
+const ON_SCREEN_CLOCK_STYLES = ['framed', 'plain'];
 const BUTTON_COLOR_KEYS = ['red', 'yellow', 'blue'];
 const BUTTON_COLOR_GESTURES = ['short', 'double', 'long'];
 const BUTTON_DIGIT_KEYS = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9'];
@@ -162,6 +164,9 @@ function normalizeConfigValue(key, value) {
   if (key === 'onScreenClockLastActiveMode') {
     return ON_SCREEN_CLOCK_ACTIVE_MODES.includes(value) ? value : 'always';
   }
+  if (key === 'onScreenClockStyle') {
+    return ON_SCREEN_CLOCK_STYLES.includes(value) ? value : 'framed';
+  }
   if (key === 'buttonMappings') {
     return normalizeButtonMappingsConfig(value);
   }
@@ -191,6 +196,12 @@ if (!localConfig || typeof localConfig !== 'object') {
       localConfig.onScreenClockLastActiveMode = normalizeConfigValue(
         'onScreenClockLastActiveMode',
         localConfig.onScreenClockLastActiveMode
+      );
+    }
+    if (localConfig.onScreenClockStyle !== undefined) {
+      localConfig.onScreenClockStyle = normalizeConfigValue(
+        'onScreenClockStyle',
+        localConfig.onScreenClockStyle
       );
     }
     if (localConfig.buttonMappings === undefined) {

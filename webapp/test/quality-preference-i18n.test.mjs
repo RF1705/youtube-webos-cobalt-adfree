@@ -12,7 +12,8 @@ import {
   normalizeOnScreenClockMode,
   normalizeOnScreenClockActiveMode,
   normalizeOnScreenClockPosition,
-  normalizeOnScreenClockFormat
+  normalizeOnScreenClockFormat,
+  normalizeOnScreenClockStyle
 } from '../src/on-screen-clock-controller.mjs';
 import {
   VISUALIZER_AUTO_START_KEY,
@@ -178,6 +179,7 @@ function renderUiForLocale(navigatorLanguages, initialQualityPreference = 'auto'
     onScreenClockLastActiveMode: 'always',
     onScreenClockPosition: 'top-right',
     onScreenClockFormat: '24h',
+    onScreenClockStyle: 'framed',
     visualizerAutoStartMinutes: 0,
     buttonMappings: buttonMapping.createDefaultButtonMappings(),
     sponsorBlockExcludedChannels: sponsorFixture.saved || [],
@@ -258,6 +260,7 @@ function renderUiForLocale(navigatorLanguages, initialQualityPreference = 'auto'
     normalizeOnScreenClockActiveMode,
     normalizeOnScreenClockPosition,
     normalizeOnScreenClockFormat,
+    normalizeOnScreenClockStyle,
     VISUALIZER_AUTO_START_KEY,
     normalizeVisualizerAutoStartMinutes,
     createSettingsHeader,
@@ -742,14 +745,17 @@ test('Appearance skips collapsed on-screen clock sub-options when off and persis
   const modeControl = ui.getElement('__on_screen_clock_mode');
   const positionControl = ui.getElement('__on_screen_clock_position');
   const formatControl = ui.getElement('__on_screen_clock_format');
+  const styleControl = ui.getElement('__on_screen_clock_style');
 
   assert.ok(appearance.contains(modeControl));
   assert.ok(appearance.contains(positionControl));
   assert.ok(appearance.contains(formatControl));
+  assert.ok(appearance.contains(styleControl));
   assert.equal(positionControl.parentElement.parentElement.style.display, 'none');
   assert.equal(positionControl.parentElement.parentElement.getAttribute('aria-hidden'), 'true');
   assert.equal(positionControl.tabIndex, -1);
   assert.equal(formatControl.tabIndex, -1);
+  assert.equal(styleControl.tabIndex, -1);
 
   ui.key('Green', 404);
   ui.click('__ytaf_category_appearance');
@@ -770,6 +776,7 @@ test('Appearance skips collapsed on-screen clock sub-options when off and persis
   assert.equal(positionControl.parentElement.parentElement.getAttribute('aria-hidden'), 'false');
   assert.ok(positionControl.tabIndex > 0);
   assert.ok(formatControl.tabIndex > 0);
+  assert.ok(styleControl.tabIndex > 0);
 
   down();
   assert.equal(ui.active(), positionControl);
@@ -783,7 +790,15 @@ test('Appearance skips collapsed on-screen clock sub-options when off and persis
   assert.equal(ui.getConfig('onScreenClockFormat'), '12h');
   assert.equal(formatControl.textContent, '12-hour');
 
+  down();
+  assert.equal(ui.active(), styleControl);
+  assert.equal(styleControl.textContent, 'Framed');
+  enter();
+  assert.equal(ui.getConfig('onScreenClockStyle'), 'plain');
+  assert.equal(styleControl.textContent, 'Plain (frameless)');
+
   // Cycle mode always -> menus -> watch -> off and verify collapse + preserved sub-options.
+  ui.key('ArrowUp', 38);
   ui.key('ArrowUp', 38);
   ui.key('ArrowUp', 38);
   assert.equal(ui.active(), modeControl);
@@ -796,8 +811,22 @@ test('Appearance skips collapsed on-screen clock sub-options when off and persis
   assert.equal(positionControl.parentElement.parentElement.style.display, 'none');
   assert.equal(positionControl.tabIndex, -1);
   assert.equal(formatControl.tabIndex, -1);
+  assert.equal(styleControl.tabIndex, -1);
   assert.equal(ui.getConfig('onScreenClockPosition'), 'top-left');
   assert.equal(ui.getConfig('onScreenClockFormat'), '12h');
+  assert.equal(ui.getConfig('onScreenClockStyle'), 'plain');
+
+  const en = loadLocale('en');
+  for (const code of LOCALES) {
+    const locale = loadLocale(code);
+    for (const key of ['onScreenClockStyle', 'onScreenClockStyleFramed', 'onScreenClockStylePlain']) {
+      assert.equal(typeof locale.ui[key], 'string', `${code}.ui.${key}`);
+      assert.ok(locale.ui[key].trim().length > 0, `${code}.ui.${key}`);
+      if (code !== 'en') {
+        assert.notEqual(locale.ui[key], en.ui[key], `${code}.ui.${key} untranslated`);
+      }
+    }
+  }
 });
 
 test('Playback mounts localized visualizer auto-start selector and cycles across Off/15/30/45/60', () => {
