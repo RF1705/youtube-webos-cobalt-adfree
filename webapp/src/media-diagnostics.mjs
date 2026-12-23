@@ -43,11 +43,53 @@ function numericFields(value, fields) {
   return result;
 }
 
+
+// Only report known key-system and DRM-family names. Arbitrary strings, license
+// URLs, PSSH data, session identifiers and credentials must never be logged.
+const KEY_SYSTEMS = new Set(['com.widevine.alpha', 'com.microsoft.playready',
+  'com.microsoft.playready.recommendation', 'org.w3.clearkey',
+  'com.apple.fps', 'com.apple.fps.1_0']);
+const DRM_FAMILIES = new Set(['DRM_FAMILY_WIDEVINE', 'DRM_FAMILY_PLAYREADY',
+  'DRM_FAMILY_FAIRPLAY', 'DRM_FAMILY_CLEARKEY', 'WIDEVINE', 'PLAYREADY',
+  'FAIRPLAY', 'CLEARKEY']);
+const ROBUSTNESS = new Set(['', 'SW_SECURE_CRYPTO', 'SW_SECURE_DECODE',
+  'HW_SECURE_CRYPTO', 'HW_SECURE_DECODE', 'HW_SECURE_ALL', '150', '2000', '3000']);
+const EME_ERRORS = new Set(['NotSupportedError', 'SecurityError', 'TypeError',
+  'InvalidStateError', 'NotAllowedError', 'QuotaExceededError']);
+
+function drmMetadata(format) {
+  const values = Array.isArray(format.drmFamilies) ? format.drmFamilies : [];
+  return {
+    hasDrmFamilies: Object.prototype.hasOwnProperty.call(format, 'drmFamilies'),
+    drmFamilyCount: values.length,
+    drmFamilies: [...new Set(values.slice(0, 16).map((value) =>
+      DRM_FAMILIES.has(value) ? value : 'unknown'))]
+  };
+}
+
+function emeConfiguration(configs) {
+  const robustness = [];
+  if (Array.isArray(configs)) {
+    for (const config of configs.slice(0, 16)) {
+      for (const type of ['audioCapabilities', 'videoCapabilities']) {
+        const capabilities = config?.[type];
+        if (!Array.isArray(capabilities)) continue;
+        for (const cap of capabilities.slice(0, 16)) {
+          if (typeof cap?.robustness === 'string') {
+            robustness.push(ROBUSTNESS.has(cap.robustness) ? cap.robustness : 'unknown');
+          }
+        }
+      }
+    }
+  }
+  return [...new Set(robustness)];
+}
+
 function describeFormat(format) {
   if (!format || typeof format !== 'object') return null;
   const mime = safeMime(format.mimeType);
   if (!mime) return null;
-  return { ...mime, ...numericFields(format, ['itag', ...NUMERIC_FIELDS]) };
+  return { ...mime, ...numericFields(format, ['itag', ...NUMERIC_FIELDS]), ...drmMetadata(format) };
 }
 
 export function installMediaDiagnostics(win, log = (line) => {
@@ -88,7 +130,9 @@ export function installMediaDiagnostics(win, log = (line) => {
             formats: formats.length,
             adaptiveFormats: adaptive.length,
             hasStreamingData: Boolean(data),
-            hasServerAbr: Boolean(data?.serverAbrStreamingUrl)
+            hasServerAbr: Boolean(data?.serverAbrStreamingUrl),
+            drmFormats: formats.filter((format) => Array.isArray(format?.drmFamilies) && format.drmFamilies.length > 0).length,
+            drmAdaptiveFormats: adaptive.filter((format) => Array.isArray(format?.drmFamilies) && format.drmFamilies.length > 0).length
           });
           for (const [kind, items] of [['format', formats], ['adaptive-format', adaptive]]) {
             for (const item of items.slice(0, MAX_FORMATS)) {
@@ -168,7 +212,36 @@ export function installMediaDiagnostics(win, log = (line) => {
       return result;
     });
 
-  emit('Diagnostics initialized', { isTypeSupported, canPlayType, addSourceBuffer, decodingInfo });
+  // Observe the player's real EME negotiation without making requests,
+  // changing support results, touching licenses or creating a DRM session.
+  const keySystemAccess = wrap(win.navigator, 'requestMediaKeySystemAccess', (original) =>
+    function (keySystem, configurations) {
+      const system = KEY_SYSTEMS.has(keySystem) ? keySystem : 'unknown';
+      try {
+        emit('eme-request', { keySystem: system, robustness: emeConfiguration(configurations) });
+      } catch (_) { /* Diagnostics are best effort. */ }
+      let result;
+      try {
+        result = original.apply(this, arguments);
+      } catch (error) {
+        try {
+          emit('eme-result', { keySystem: system, accepted: false,
+            error: EME_ERRORS.has(error?.name) ? error.name : 'unknown' });
+        } catch (_) { /* Preserve original exception. */ }
+        throw error;
+      }
+      try {
+        if (result && typeof result.then === 'function') {
+          result.then(() => emit('eme-result', { keySystem: system, accepted: true }),
+            (error) => emit('eme-result', { keySystem: system, accepted: false,
+              error: EME_ERRORS.has(error?.name) ? error.name : 'unknown' }));
+        }
+      } catch (_) { /* Preserve original result. */ }
+      return result;
+    });
+
+  emit('Diagnostics initialized', { isTypeSupported, canPlayType, addSourceBuffer, decodingInfo,
+    keySystemAccess, mediaKeysAvailable: typeof win.MediaKeys === 'function' });
 
   // Fallback for player responses parsed internally instead of via JSON.parse.
   function inspectPlayer() {

@@ -68,3 +68,68 @@ test('diagnostic logging starts automatically through the native Gold bridge', (
   controller.captureResponse({ playabilityStatus: { status: 'UNPLAYABLE' } });
   assert.match(lines[1], /^\[YTAF media\] player-response /);
 });
+
+test('reports DRM family counts without exposing private DRM metadata', () => {
+  const lines = [];
+  const diagnostics = installMediaDiagnostics({}, (line) => lines.push(line));
+  diagnostics.captureResponse({
+    playabilityStatus: { status: 'OK' },
+    streamingData: {
+      formats: [{ itag: 18, mimeType: 'video/mp4' }],
+      adaptiveFormats: [
+        { itag: 149, mimeType: 'audio/mp4; codecs="mp4a.40.2"', drmFamilies: ['DRM_FAMILY_WIDEVINE'], licenseUrl: 'PRIVATE_URL', pssh: 'PRIVATE_PSSH' },
+        { itag: 146, mimeType: 'video/mp4; codecs="avc1.640028"', drmFamilies: ['PRIVATE_FAMILY'], keyId: 'PRIVATE_KEY' },
+        { itag: 140, mimeType: 'audio/mp4', drmFamilies: [] }
+      ]
+    }
+  });
+  const output = lines.join('\n');
+  assert.match(output, /"drmFormats":0,"drmAdaptiveFormats":2/);
+  assert.match(output, /"itag":149.*"drmFamilyCount":1.*"drmFamilies":\["DRM_FAMILY_WIDEVINE"\]/);
+  assert.match(output, /"itag":146.*"drmFamilies":\["unknown"\]/);
+  assert.match(output, /"itag":18.*"hasDrmFamilies":false/);
+  assert.match(output, /"itag":140.*"hasDrmFamilies":true.*"drmFamilyCount":0/);
+  assert.doesNotMatch(output, /PRIVATE_|licenseUrl|keyId|pssh/);
+});
+
+test('EME observer preserves promise identity, arguments, this, and rejection', async () => {
+  const lines = [];
+  const access = {};
+  const err = Object.assign(new Error('PRIVATE_LICENSE'), { name: 'NotSupportedError' });
+  const ok = Promise.resolve(access);
+  const bad = Promise.reject(err);
+  const called = [];
+  const nav = {
+    requestMediaKeySystemAccess(system, configs) {
+      assert.equal(this, nav);
+      called.push([system, configs]);
+      return system === 'com.widevine.alpha' ? ok : bad;
+    }
+  };
+  const win = { navigator: nav };
+  installMediaDiagnostics(win, (line) => lines.push(line));
+  const configs = [{ videoCapabilities: [{ robustness: 'HW_SECURE_ALL', contentType: 'PRIVATE_MIME' }],
+    audioCapabilities: [{ robustness: 'PRIVATE_ROBUSTNESS' }] }];
+  assert.equal(called.length, 0, 'diagnostics do not request access themselves');
+  assert.equal(nav.requestMediaKeySystemAccess('com.widevine.alpha', configs), ok);
+  assert.equal(await ok, access);
+  assert.equal(nav.requestMediaKeySystemAccess('PRIVATE_SYSTEM', []), bad);
+  await assert.rejects(bad, (error) => error === err);
+  assert.equal(called[0][1], configs);
+  const output = lines.join('\n');
+  assert.match(output, /eme-request.*"keySystem":"com.widevine.alpha".*"robustness":\["unknown","HW_SECURE_ALL"\]/);
+  assert.match(output, /eme-result.*"keySystem":"com.widevine.alpha","accepted":true/);
+  assert.match(output, /eme-result.*"keySystem":"unknown","accepted":false,"error":"NotSupportedError"/);
+  assert.doesNotMatch(output, /PRIVATE_/);
+});
+
+test('EME observer preserves synchronous exceptions', () => {
+  const lines = [];
+  const error = new TypeError('PRIVATE_ERROR');
+  const nav = { requestMediaKeySystemAccess() { throw error; } };
+  installMediaDiagnostics({ navigator: nav }, (line) => lines.push(line));
+  assert.throws(() => nav.requestMediaKeySystemAccess('com.widevine.alpha', []),
+    (caught) => caught === error);
+  assert.match(lines.join('\n'), /eme-result.*"accepted":false,"error":"TypeError"/);
+  assert.doesNotMatch(lines.join('\n'), /PRIVATE_ERROR/);
+});

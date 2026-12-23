@@ -17,6 +17,7 @@
 #include "starboard/shared/signal/suspend_signals.h"
 #include "starboard/shared/starboard/link_receiver.h"
 #include "starboard/webos/arm/application_sdl.h"
+#include "starboard/webos/arm/drm_library_probe.h"
 #include "starboard/webos/arm/launch_parameters.h"
 #include "starboard/webos/arm/stdout_log_config.h"
 
@@ -127,6 +128,17 @@ extern "C" SB_EXPORT_PLATFORM int main(int argc, char** argv) {
     std::fprintf(stderr, "[YTAF log] stdout %s (%s)\n",
                  capture_stdout ? "captured" : "discarded",
                  stdout_source ? stdout_source : "default");
+    // Read-only, from the actual application jail (not the SSH root shell).
+    // Do not load the CDM, create sessions or advertise support here.
+    using starboard::shared::webos::ProbeDrmLibrary;
+    for (const char* path : {
+             "/usr/lib/libwidevine_ce_cdm_shared.so",
+             "/usr/lib/libwvcdm_shared.so",
+             "/usr/lib/svp/libwidevine-modular_decryptor.so"}) {
+      std::fprintf(stderr, "[YTAF media] drm-library %s %s\n", path,
+                   ProbeDrmLibrary(path));
+    }
+    std::fflush(stderr);
     if (!stream_result.stdout_ok) {
       std::fprintf(stderr,
                    "[YTAF log] warning: failed to redirect stdout (errno=%d)\n",
