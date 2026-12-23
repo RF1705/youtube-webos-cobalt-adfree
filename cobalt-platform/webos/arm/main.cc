@@ -20,6 +20,7 @@
 #include "starboard/webos/arm/drm_library_probe.h"
 #include "starboard/webos/arm/launch_parameters.h"
 #include "starboard/webos/arm/stdout_log_config.h"
+#include "starboard/webos/arm/widevine_cdm_probe.h"
 
 namespace {
 
@@ -85,6 +86,21 @@ extern "C" SB_EXPORT_PLATFORM int main(int argc, char** argv) {
   const starboard::shared::webos::ProcessLogStreamResult stream_result =
       starboard::shared::webos::ConfigureProcessLogStreams(log_path,
                                                            capture_stdout);
+  // A deliberate cold launch runs the vendor CDM in the actual app process,
+  // then exits without starting Cobalt or changing playback capabilities.
+  for (int i = 1; i < argc; ++i) {
+    if (!argv[i]) continue;
+    if (std::strcmp(argv[i], "--ytaf-widevine-init-test") == 0 ||
+        starboard::shared::webos::WebosIsWidevineInitTest(argv[i])) {
+      // Also bound the test if a synchronous vendor call becomes stuck.
+      alarm(20);
+      int result = starboard::shared::webos::RunWidevineCdmInitTest(stderr);
+      std::fprintf(stderr, "[YTAF media] widevine-init exit-code=%d\n", result);
+      std::fflush(stderr);
+      alarm(0);
+      return result;
+    }
+  }
   const bool flush_stdout = capture_stdout && stream_result.stdout_ok;
   const bool flush_stderr = stream_result.stderr_ok;
 

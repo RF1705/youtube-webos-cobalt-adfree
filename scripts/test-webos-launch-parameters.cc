@@ -52,6 +52,15 @@ int main() {
   assert(!WebosIsPreload(R"({"event":"launch","preload":false})"));
   assert(!WebosIsPreload(R"({"event":"launch","reason":"user"})"));
   assert(!WebosIsPreload(R"({"event":"preload)"));
+  using ::starboard::shared::webos::WebosIsWidevineInitTest;
+  assert(WebosIsWidevineInitTest(R"({"ytafWidevineInitTest":true})"));
+  assert(WebosIsWidevineInitTest(R"({"event":"launch","parameters":{"ytafWidevineInitTest":true}})"));
+  assert(WebosIsWidevineInitTest(R"({"params":"{\"ytafWidevineInitTest\":true}"})"));
+  assert(!WebosIsWidevineInitTest(R"({"reason":"preload","parameters":{"ytafWidevineInitTest":true}})"));
+  assert(!WebosIsWidevineInitTest(R"({"ytafWidevineInitTest":"true"})"));
+  assert(!WebosIsWidevineInitTest(R"({"ytafWidevineInitTest":false})"));
+  assert(!WebosIsWidevineInitTest(R"({"contentTarget":"ytafWidevineInitTest=true"})"));
+  assert(!WebosIsWidevineInitTest("garbage"));
   using ::starboard::shared::webos::WebosAddLaunchSwitches;
   using Args = std::vector<std::string>;
   const std::string dial = "additionalDataUrl=http%3A%2F%2Flocalhost%3A"

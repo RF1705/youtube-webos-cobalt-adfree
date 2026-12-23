@@ -104,6 +104,25 @@ std::string Find(json_object* object, int depth) {
   }
   return {};
 }
+bool FindWidevineInitTest(json_object* object, int depth) {
+  if (!object || depth > 6) return false;
+  json_object* flag = Field(object, "ytafWidevineInitTest");
+  if (flag && json_object_is_type(flag, json_type_boolean) &&
+      json_object_get_boolean(flag)) return true;
+  for (const char* key : {"parameters", "params", "payload", "@system_native_app"}) {
+    json_object* child = Field(object, key);
+    if (!child) continue;
+    if (json_object_is_type(child, json_type_string)) {
+      json_object* parsed = json_tokener_parse(json_object_get_string(child));
+      bool found = FindWidevineInitTest(parsed, depth + 1);
+      if (parsed) json_object_put(parsed);
+      if (found) return true;
+    } else if (FindWidevineInitTest(child, depth + 1)) {
+      return true;
+    }
+  }
+  return false;
+}
 }  // namespace
 
 std::string WebosLaunchUrl(const std::string& payload) {
@@ -125,6 +144,14 @@ bool WebosIsPreload(const std::string& payload) {
   json_object_put(object);
   return event == "preload" || reason == "preload" ||
          preload == "partial" || preload == "semi-full";
+}
+bool WebosIsWidevineInitTest(const std::string& payload) {
+  if (payload.size() > 65536 || WebosIsPreload(payload)) return false;
+  json_object* object = json_tokener_parse(payload.c_str());
+  if (!object) return false;
+  bool result = FindWidevineInitTest(object, 0);
+  json_object_put(object);
+  return result;
 }
 void WebosAddLaunchSwitches(std::vector<std::string>& argv, bool preload,
                             const std::string& launch_url,

@@ -1,7 +1,7 @@
 # webOS Widevine investigation (#202)
 
 This branch is an experimental continuation of the verified #202 diagnostic
-build. It does **not** implement DRM playback or claim Widevine support.
+build. It now contains the first native CDM initialization implementation. It does **not** yet implement DRM playback or claim Widevine support.
 
 ## First milestone: confirm DRM and runtime prerequisites
 
@@ -39,6 +39,53 @@ Look for `drm-library`, `player-response`, `adaptive-format`, `eme-request`
 and `eme-result`. Test with Developer Mode as well as root. The read-only probe
 reports a readable ARM32 ELF, not whether the vendor CDM is actually usable
 from a native app.
+
+## Confirmed on the maintainer's TV
+
+The original diagnostic IPK returned 38 adaptive formats with no DRM on an
+ordinary video. A guest-mode failing response had 58 adaptive formats, all
+DRM-protected. H.264 MP4 formats listed WIDEVINE and PLAYREADY; VP9 WebM listed
+WIDEVINE. EME rejected Widevine, and all three firmware Widevine/SVP libraries
+were readable ARM32 ELF files inside the application process. DRM is therefore
+a concrete playback blocker, independent of the HE-AAC investigation.
+
+## Native CDM10 initialization test
+
+The experimental native implementation loads the existing LG firmware
+`/usr/lib/libwvcdm_shared.so` with `RTLD_NOW | RTLD_LOCAL` and resolves the LG
+CDM module entry points. It creates a real CDM10 instance using the published
+LG webOS ABI, requests hardware-secure codecs, handles initialization and
+host timers, and destroys the instance before deinitializing/unloading.
+It requests neither persistent state nor distinctive identifiers. Unsupported
+host protection/attestation/storage services report genuine failure.
+No session, license request, decrypt operation or capability override occurs.
+
+Rebuild the **native Cobalt runtime** from this branch, then build/install the
+TV IPK. Fully close the app first (do not launch a running/preloaded instance).
+From the TV SSH shell:
+
+```sh
+luna-send -n 1 luna://com.webos.applicationManager/launch \\
+  '{"id":"youtube.leanback.v4","params":{"ytafWidevineInitTest":true}}'
+sleep 8
+grep -F '[YTAF media] widevine-init' /tmp/cobalt-starterless.log | tail -n 25
+```
+
+The app deliberately exits after this test; the next normal launch is unchanged.
+A 20-second watchdog terminates the dedicated test if a synchronous CDM call
+hangs. `create-instance-ok` verifies that the CDM accepted the LG ABI and key
+system. `initialization-accepted` verifies the initialization callback, **not**
+license acquisition, security level or playback. `dlopen-failed`,
+`required-export-missing`, `create-instance-rejected`, `initialization-rejected`
+and `initialization-timeout` identify different failure stages. A last line
+without an exit code may indicate a synchronous vendor crash or timeout.
+For a manually launched native binary, the equivalent opt-in flag is
+`--ytaf-widevine-init-test`; an SSH-root binary launch does not prove access
+from the application sandbox. Use the OS launch test above for that purpose.
+
+Host-side tests use mock shared objects built against the same LG interface:
+`bash scripts/test-webos-widevine-cdm.sh`. They validate the lifecycle,
+missing exports, negative responses and timeout, not actual firmware DRM.
 
 ## Next milestone: standards-compliant native DRM
 
