@@ -8,22 +8,36 @@ import './ui.css';
 import { configRead, configWrite } from './config.js';
 import { checkboxTools } from './checkboxTools.js';
 import { choiceTools } from './choiceTools.js';
-import { normalizeBlueBindings, changeBlueBinding, applyBlueBindings } from './blue-bindings.mjs';
+import {
+  BUTTON_MAPPINGS_KEY,
+  COLOR_KEYS,
+  COLOR_GESTURES,
+  DIGIT_KEYS,
+  DIGIT_ACTION_IDS,
+  createDefaultButtonMappings,
+  migrateButtonMappings,
+  applyColorBindings,
+  parseNativeColorGestureEvent,
+  parseRawColorKeyEvent,
+  parseDigitKeyEvent,
+  isDigitShortcutSuppressed,
+  getSelectableColorActions
+} from './button-mapping.mjs';
 import { text as languageText } from './languages/index.js';
 import { ACTIONS, ACTIONS_KEY, EXCLUSIONS_KEY, categoryAction, currentChannel, normalizeExceptions, enrichExceptions, displayChannelName } from './sponsorblock-policy.mjs';
 import { resolveChannelName } from './sponsorblock-channel-name.mjs';
 import { sponsorBlockCategories, sponsorBlockCategoryConfig, sponsorBlockCategoryColors } from './sponsorblock-categories.js';
-import {
-  isSubtitleShortcut,
-  toggleSubtitles
-} from './subtitle-shortcut.js';
+import { toggleSubtitles } from './subtitle-shortcut.js';
 import { createSettingsHeader } from './ui-header.mjs';
 import { readTvInformation } from './tv-information.mjs';
 import { applyNonDolbyGain, normalizeNonDolbyGain, NON_DOLBY_GAIN_KEY, stepNonDolbyGain } from './non-dolby-gain.mjs';
 import {
+  ON_SCREEN_CLOCK_LAST_ACTIVE_MODE_KEY,
   normalizeOnScreenClockMode,
+  normalizeOnScreenClockActiveMode,
   normalizeOnScreenClockPosition,
-  normalizeOnScreenClockFormat
+  normalizeOnScreenClockFormat,
+  normalizeOnScreenClockStyle
 } from './on-screen-clock-controller.mjs';
 import {
   VISUALIZER_AUTO_START_KEY,
@@ -60,6 +74,7 @@ export function userScriptStartUI() {
   let heldBack = false;
   let sponsorActivationHeld = false;
   let sponsorActivationAt = 0;
+  let handledDigitKey = null;
 
   function getDirectionFromEvent(evt) {
     const key = (evt.key || '').toLowerCase();
@@ -89,15 +104,6 @@ export function userScriptStartUI() {
   function isGreenKey(evt) {
     const keyCode = getRemoteKeyCode(evt);
     return keyCode === 404 || keyCode === 172;
-  }
-
-  function getPlaybackRateShortcut(evt) {
-    const keyCode = getRemoteKeyCode(evt);
-    const key = evt.key || '';
-
-    if (key === '1' || evt.code === 'Digit1' || keyCode === 49) return -1;
-    if (key === '3' || evt.code === 'Digit3' || keyCode === 51) return 1;
-    return 0;
   }
 
   // Do not steal numeric input from Cobalt dialogs (e.g. parental PIN).
@@ -271,6 +277,13 @@ export function userScriptStartUI() {
         setExceptionsOpen(false);
         return;
       }
+      if (activePage === 'remote') {
+        const openColor = findOpenColorPanelContaining(origin);
+        if (openColor) {
+          setColorPanelOpen(openColor, false);
+          return;
+        }
+      }
       focusCategory();
       return;
     }
@@ -428,8 +441,26 @@ export function userScriptStartUI() {
       'dearrow', 'dearrowOptions', 'clock', 'clockOptions'],
     sponsorblock: ['sponsorBlock', 'channelTitle', 'channelToggle', 'channelMenu',
       'channelExceptions', 'sponsorBlockCategories'],
-    remote: ['green', 'blueVisualizer', 'blueScreenOff', 'visualizerStyles', 'speedShortcut',
-      'subtitleShortcut'],
+    remote: [
+      'buttonMapGreen',
+      'buttonMapRed',
+      'buttonMapRedPanel',
+      'buttonMapYellow',
+      'buttonMapYellowPanel',
+      'buttonMapBlue',
+      'buttonMapBluePanel',
+      'buttonMapDigit0',
+      'buttonMapDigit1',
+      'buttonMapDigit2',
+      'buttonMapDigit3',
+      'buttonMapDigit4',
+      'buttonMapDigit5',
+      'buttonMapDigit6',
+      'buttonMapDigit7',
+      'buttonMapDigit8',
+      'buttonMapDigit9',
+      'buttonMapReset'
+    ],
     information: ['version', 'platform', 'tvModel', 'webos', 'firmware', 'chipset',
       'cobalt', 'starboard', 'screenSize']
   };
@@ -685,6 +716,9 @@ export function userScriptStartUI() {
         { value: 'watch', label: text('onScreenClockWatch') }
       ],
       (value) => {
+        if (normalizeOnScreenClockMode(value) !== 'off') {
+          configWrite(ON_SCREEN_CLOCK_LAST_ACTIVE_MODE_KEY, value);
+        }
         configWrite('onScreenClockMode', value);
         showOnScreenClockOptions(value);
       }
@@ -714,6 +748,18 @@ export function userScriptStartUI() {
         { value: '12h', label: text('onScreenClockFormat12h') }
       ],
       callbackConfig('onScreenClockFormat')
+    )
+  );
+  onScreenClockOptions.appendChild(
+    choiceTools.add(
+      '__on_screen_clock_style',
+      text('onScreenClockStyle'),
+      normalizeOnScreenClockStyle(configRead('onScreenClockStyle')),
+      [
+        { value: 'framed', label: text('onScreenClockStyleFramed') },
+        { value: 'plain', label: text('onScreenClockStylePlain') }
+      ],
+      callbackConfig('onScreenClockStyle')
     )
   );
   registerSetting('clockOptions', onScreenClockOptions);
@@ -910,43 +956,401 @@ export function userScriptStartUI() {
   });
   registerSetting('sponsorBlockCategories', sponsorBlock);
 
-  let blueBindings = normalizeBlueBindings({
+  let buttonMappings = migrateButtonMappings(configRead(BUTTON_MAPPINGS_KEY), {
     visualizer: configRead('blueVisualizerGesture'),
     screenOff: configRead('blueScreenOffGesture')
   });
-  const blueOptions = [
-    { value: 0, label: text('menuBlueDisabled') },
-    { value: 1, label: text('menuBlueSingleClick') },
-    { value: 2, label: text('menuBlueDoubleClick') },
-    { value: 3, label: text('menuBlueLong') }
-  ];
-  const configurableBlue = applyBlueBindings(window, blueBindings);
-  if (configurableBlue) {
-    const changeBlue = (action, gesture) => {
-      const next = changeBlueBinding(blueBindings, action, gesture);
-      if (applyBlueBindings(window, next)) {
-        blueBindings = next;
-        configWrite('blueVisualizerGesture', next.visualizer);
-        configWrite('blueScreenOffGesture', next.screenOff);
-      }
-      // A duplicate selection swaps assignments. Restore both controls
-      // if the runtime rejects a setting.
-      choiceTools.set('__blue_screen_off', blueBindings.screenOff);
-      choiceTools.set('__blue_visualizer', blueBindings.visualizer);
-    };
-    registerSetting('blueScreenOff', choiceTools.add(
-      '__blue_screen_off', text('menuScreenOff'), blueBindings.screenOff,
-      blueOptions, value => changeBlue('screenOff', value)
-    ));
-    registerSetting('blueVisualizer', choiceTools.add(
-      '__blue_visualizer', text('menuBlueVisualizer'), blueBindings.visualizer,
-      blueOptions, value => changeBlue('visualizer', value)
-    ));
-  } else {
-    // Older runtimes retain their original short/long press behavior.
-    addInfo('blueVisualizer', text('menuVisualizer'), text('menuBlueLong'));
-    addInfo('blueScreenOff', text('menuScreenOff'), text('menuBlueShort'));
+  const nativeColorSupport = applyColorBindings(window, buttonMappings);
+
+  const ACTION_LABEL_KEYS = {
+    unassigned: 'actionUnassigned',
+    visualizer: 'actionVisualizer',
+    screen_off: 'actionScreenOff',
+    play_pause: 'actionPlayPause',
+    refresh_page: 'actionRefreshPage',
+    seek_backward_10: 'actionSeekBackward10',
+    seek_forward_10: 'actionSeekForward10',
+    speed_down: 'actionSpeedDown',
+    speed_up: 'actionSpeedUp',
+    toggle_subtitles: 'actionToggleSubtitles',
+    toggle_oled_theme: 'actionToggleOledTheme',
+    sponsorblock_skip: 'actionSponsorBlockSkip',
+    toggle_clock: 'actionToggleClock'
+  };
+  const COLOR_LABEL_KEYS = {
+    red: 'buttonRed',
+    yellow: 'buttonYellow',
+    blue: 'buttonBlue'
+  };
+  const GESTURE_LABEL_KEYS = {
+    short: 'gestureShort',
+    double: 'gestureDouble',
+    long: 'gestureLong'
+  };
+  const CLOCK_MODE_LABEL_KEYS = {
+    off: 'onScreenClockOff',
+    always: 'onScreenClockAlways',
+    menus: 'onScreenClockMenus',
+    watch: 'onScreenClockWatch'
+  };
+
+  const actionLabel = (action) => text(ACTION_LABEL_KEYS[action] || 'actionUnassigned');
+  const buildActionOptions = (ids) => ids.map((value) => ({ value, label: actionLabel(value) }));
+
+  function isPlaybackContext() {
+    const body = document.body;
+    if (!body || !body.classList || typeof body.classList.contains !== 'function') {
+      return true;
+    }
+    return (
+      body.classList.contains('WEB_PAGE_TYPE_WATCH') ||
+      body.classList.contains('WEB_PAGE_TYPE_SHORTS')
+    );
   }
+
+  function showSubtitleToast(state, trackName) {
+    const messageKey = {
+      on: 'subtitleOn',
+      off: 'subtitleOff',
+      unavailable: 'subtitleUnavailable'
+    }[state];
+    let message = text(messageKey || 'subtitleUnavailable');
+    if (state === 'on' && trackName) {
+      message += ` (${trackName})`;
+    }
+    showNotification(message, 1800, 'green');
+  }
+
+  function executeButtonAction(action) {
+    switch (action) {
+      case 'unassigned':
+        return false;
+      case 'play_pause': {
+        if (!isPlaybackContext()) return false;
+        const video = document.querySelector('video');
+        if (!video) return false;
+        if (video.paused) {
+          if (typeof video.play === 'function') {
+            const result = video.play();
+            if (result && typeof result.catch === 'function') result.catch(() => {});
+          }
+        } else if (typeof video.pause === 'function') {
+          video.pause();
+        }
+        return true;
+      }
+      case 'refresh_page': {
+        const location = window.location;
+        if (location && typeof location.reload === 'function') {
+          location.reload();
+          return true;
+        }
+        if (location && typeof location.replace === 'function' && typeof location.href === 'string') {
+          location.replace(location.href);
+          return true;
+        }
+        return false;
+      }
+      case 'seek_backward_10':
+      case 'seek_forward_10': {
+        if (!isPlaybackContext()) return false;
+        const video = document.querySelector('video');
+        if (!video || !Number.isFinite(Number(video.currentTime))) return false;
+        const delta = action === 'seek_forward_10' ? 10 : -10;
+        const rawTarget = Number(video.currentTime) + delta;
+        const duration = Number(video.duration);
+        const maxTime =
+          Number.isFinite(duration) && duration > 0 ? Math.max(0, duration - 0.1) : Infinity;
+        video.currentTime = Math.max(0, Math.min(maxTime, rawTarget));
+        showNotification(
+          text(delta > 0 ? 'seekForward10Toast' : 'seekBackward10Toast'),
+          1400,
+          'green'
+        );
+        return true;
+      }
+      case 'speed_down':
+        return adjustPlaybackRate(-1);
+      case 'speed_up':
+        return adjustPlaybackRate(1);
+      case 'toggle_subtitles':
+        return toggleSubtitles(showSubtitleToast);
+      case 'toggle_oled_theme': {
+        const next = !configRead('oledBlackTheme');
+        configWrite('oledBlackTheme', next);
+        if (typeof checkboxTools.setChecked === 'function') {
+          checkboxTools.setChecked('__oled_black_theme', next);
+        }
+        showNotification(
+          text(next ? 'oledBlackThemeOn' : 'oledBlackThemeOff'),
+          1800,
+          'green'
+        );
+        return true;
+      }
+      case 'sponsorblock_skip':
+        return Boolean(
+          window.sponsorblock &&
+            typeof window.sponsorblock.manualSkipOrHighlight === 'function' &&
+            window.sponsorblock.manualSkipOrHighlight()
+        );
+      case 'toggle_clock': {
+        const currentMode = normalizeOnScreenClockMode(configRead('onScreenClockMode'));
+        let nextMode = 'off';
+        if (currentMode !== 'off') {
+          configWrite(ON_SCREEN_CLOCK_LAST_ACTIVE_MODE_KEY, currentMode);
+        } else {
+          nextMode = normalizeOnScreenClockActiveMode(
+            configRead(ON_SCREEN_CLOCK_LAST_ACTIVE_MODE_KEY)
+          );
+        }
+        configWrite('onScreenClockMode', nextMode);
+        choiceTools.set('__on_screen_clock_mode', nextMode);
+        showOnScreenClockOptions(nextMode);
+        showNotification(
+          text('onScreenClockToast').replace(
+            '{mode}',
+            text(CLOCK_MODE_LABEL_KEYS[nextMode] || 'onScreenClockOff')
+          ),
+          1800,
+          'green'
+        );
+        return true;
+      }
+      case 'visualizer':
+      case 'screen_off':
+        // Handled natively in C++ on builds with Ytaf.ColorBindings / Ytaf.BlueBindings.
+        return false;
+      default:
+        return false;
+    }
+  }
+
+  function createColorDot(color) {
+    const dot = document.createElement('span');
+    dot.classList.add('ytaf-key-dot');
+    dot.classList.add('ytaf-key-dot--' + color);
+    dot.setAttribute('aria-hidden', 'true');
+    return dot;
+  }
+
+  function formatColorSummary(color) {
+    const parts = [];
+    COLOR_GESTURES.forEach((gesture) => {
+      const action = buttonMappings[color][gesture];
+      if (action && action !== 'unassigned') {
+        parts.push(actionLabel(action));
+      }
+    });
+    return parts.length ? parts.join(' · ') : text('actionUnassigned');
+  }
+
+  // GREEN is fixed to Open settings (read-only).
+  const greenRow = document.createElement('div');
+  greenRow.classList.add('ytaf-info-row');
+  greenRow.classList.add('ytaf-button-map-row');
+  greenRow.classList.add('ytaf-button-map-locked');
+  greenRow.setAttribute('id', '__button_map_green');
+  greenRow.setAttribute('tabindex', 1699);
+  greenRow.setAttribute('aria-readonly', 'true');
+  greenRow.dataset.ytafControl = 'info';
+  const greenLabel = document.createElement('span');
+  greenLabel.classList.add('ytaf-button-map-label');
+  greenLabel.appendChild(createColorDot('green'));
+  const greenText = document.createElement('span');
+  greenText.textContent = text('menuGreen');
+  greenLabel.appendChild(greenText);
+  const greenValue = document.createElement('span');
+  greenValue.classList.add('ytaf-info-value');
+  const greenActionText = document.createElement('span');
+  greenActionText.textContent = text('buttonOpenSettings');
+  const greenLock = document.createElement('span');
+  greenLock.classList.add('ytaf-readonly-badge');
+  greenLock.textContent = text('buttonReadOnly');
+  greenValue.appendChild(greenActionText);
+  greenValue.appendChild(greenLock);
+  greenRow.appendChild(greenLabel);
+  greenRow.appendChild(greenValue);
+  registerSetting('buttonMapGreen', greenRow);
+
+  const colorPanels = {};
+  const colorPanelOpen = {};
+  const colorToggles = {};
+
+  function setColorPanelOpen(color, open, focusToggleOnClose = true) {
+    const panel = colorPanels[color];
+    const toggle = colorToggles[color];
+    if (!panel || !toggle) return;
+    colorPanelOpen[color] = Boolean(open);
+    panel.style.display = open ? 'block' : 'none';
+    panel.setAttribute('aria-hidden', open ? 'false' : 'true');
+    toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+    Array.from(panel.querySelectorAll('[tabindex]')).forEach((item) => {
+      if (!item.dataset.originalIndex) {
+        item.dataset.originalIndex = String(item.tabIndex);
+      }
+      item.setAttribute('tabindex', open ? item.dataset.originalIndex : '-1');
+    });
+    toggle.textContent = formatColorSummary(color) + (open ? ' ▾' : ' ›');
+    if (!open && focusToggleOnClose && isContainerOpen() && panel.contains(document.activeElement)) {
+      focusItem(toggle);
+    }
+  }
+
+  function findOpenColorPanelContaining(node) {
+    if (!node) return null;
+    for (let i = 0; i < COLOR_KEYS.length; i += 1) {
+      const color = COLOR_KEYS[i];
+      if (
+        colorPanelOpen[color] &&
+        (colorPanels[color].contains(node) || colorToggles[color] === node)
+      ) {
+        return color;
+      }
+    }
+    return null;
+  }
+
+  function refreshColorSummaries() {
+    COLOR_KEYS.forEach((color) => {
+      const toggle = colorToggles[color];
+      if (toggle) {
+        toggle.textContent =
+          formatColorSummary(color) + (colorPanelOpen[color] ? ' ▾' : ' ›');
+      }
+    });
+  }
+
+  function persistButtonMappings(nextMappings) {
+    buttonMappings = nextMappings;
+    configWrite(BUTTON_MAPPINGS_KEY, buttonMappings);
+    applyColorBindings(window, buttonMappings);
+    refreshColorSummaries();
+  }
+
+  COLOR_KEYS.forEach((color, colorIndex) => {
+    const cap = color.charAt(0).toUpperCase() + color.slice(1);
+    const toggleRow = document.createElement('div');
+    toggleRow.classList.add('choice-wrapper');
+    toggleRow.classList.add('ytaf-button-map-toggle');
+    const toggleDesc = document.createElement('div');
+    toggleDesc.classList.add('desc');
+    toggleDesc.classList.add('ytaf-button-map-label');
+    toggleDesc.appendChild(createColorDot(color));
+    const colorName = document.createElement('span');
+    colorName.textContent = text(COLOR_LABEL_KEYS[color]);
+    toggleDesc.appendChild(colorName);
+
+    const toggleControl = document.createElement('div');
+    toggleControl.id = `__button_map_${color}_toggle`;
+    toggleControl.classList.add('choice-value');
+    toggleControl.tabIndex = 1700 + colorIndex;
+    toggleControl.dataset.ytafControl = 'action';
+    toggleControl.setAttribute('role', 'button');
+    toggleControl.setAttribute('aria-controls', `__button_map_${color}_panel`);
+    toggleControl.__ytafActivate = () => {
+      setColorPanelOpen(color, !colorPanelOpen[color]);
+    };
+    toggleRow.appendChild(toggleDesc);
+    toggleRow.appendChild(toggleControl);
+    toggleRow.addEventListener('click', (event) => {
+      if (Number(toggleRow.dataset.ytafIgnoreClickUntil || 0) > Date.now()) {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
+      if (typeof toggleControl.focus === 'function') toggleControl.focus();
+      setColorPanelOpen(color, !colorPanelOpen[color]);
+    });
+    toggleControl.addEventListener('focus', () => toggleRow.classList.add('ytaf-focused'));
+    toggleControl.addEventListener('blur', () => toggleRow.classList.remove('ytaf-focused'));
+
+    const panel = document.createElement('div');
+    panel.id = `__button_map_${color}_panel`;
+    panel.classList.add('ytaf-button-map-panel');
+    const selectableActions = buildActionOptions(
+      getSelectableColorActions(color, nativeColorSupport)
+    );
+    COLOR_GESTURES.forEach((gesture) => {
+      const controlId = `__button_map_${color}_${gesture}`;
+      const row = choiceTools.add(
+        controlId,
+        text(GESTURE_LABEL_KEYS[gesture]),
+        buttonMappings[color][gesture],
+        selectableActions,
+        (value) => {
+          const updated = {
+            ...buttonMappings,
+            [color]: { ...buttonMappings[color], [gesture]: value }
+          };
+          persistButtonMappings(updated);
+        }
+      );
+      panel.appendChild(row);
+    });
+
+    colorToggles[color] = toggleControl;
+    colorPanels[color] = panel;
+    registerSetting(`buttonMap${cap}`, toggleRow);
+    registerSetting(`buttonMap${cap}Panel`, panel);
+    setColorPanelOpen(color, false, false);
+  });
+
+  const digitOptions = buildActionOptions(DIGIT_ACTION_IDS);
+  DIGIT_KEYS.forEach((digit) => {
+    const row = choiceTools.add(
+      `__button_map_digit_${digit}`,
+      digit,
+      buttonMappings[digit],
+      digitOptions,
+      (value) => {
+        const updated = { ...buttonMappings, [digit]: value };
+        buttonMappings = updated;
+        configWrite(BUTTON_MAPPINGS_KEY, buttonMappings);
+      }
+    );
+    row.classList.add('ytaf-button-map-digit');
+    registerSetting(`buttonMapDigit${digit}`, row);
+  });
+
+  const resetRow = document.createElement('div');
+  resetRow.classList.add('choice-wrapper');
+  resetRow.classList.add('ytaf-button-map-reset');
+  const resetControl = document.createElement('div');
+  resetControl.id = '__button_map_reset';
+  resetControl.classList.add('choice-value');
+  resetControl.tabIndex = 1710;
+  resetControl.dataset.ytafControl = 'action';
+  resetControl.setAttribute('role', 'button');
+  resetControl.textContent = text('buttonRestoreDefaults');
+  const restoreDefaultMappings = () => {
+    const defaults = createDefaultButtonMappings();
+    persistButtonMappings(defaults);
+    COLOR_KEYS.forEach((color) => {
+      COLOR_GESTURES.forEach((gesture) => {
+        choiceTools.set(`__button_map_${color}_${gesture}`, defaults[color][gesture]);
+      });
+    });
+    DIGIT_KEYS.forEach((digit) => {
+      choiceTools.set(`__button_map_digit_${digit}`, defaults[digit]);
+    });
+    showNotification(text('buttonDefaultsRestored'), 1800, 'green');
+  };
+  resetControl.__ytafActivate = restoreDefaultMappings;
+  resetRow.appendChild(resetControl);
+  resetRow.addEventListener('click', (event) => {
+    if (Number(resetRow.dataset.ytafIgnoreClickUntil || 0) > Date.now()) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    if (typeof resetControl.focus === 'function') resetControl.focus();
+    restoreDefaultMappings();
+  });
+  resetControl.addEventListener('focus', () => resetRow.classList.add('ytaf-focused'));
+  resetControl.addEventListener('blur', () => resetRow.classList.remove('ytaf-focused'));
+  registerSetting('buttonMapReset', resetRow);
+
   const visualizerAutoStartOptions = [0, 15, 30, 45, 60].map((minutes) => ({
     value: minutes,
     label:
@@ -963,10 +1367,6 @@ export function userScriptStartUI() {
       callbackConfig(VISUALIZER_AUTO_START_KEY)
     )
   );
-  addInfo('green', text('menuToggleSettings'), text('menuGreen'));
-  addInfo('visualizerStyles', text('menuVisualizerStyles'), '← / →');
-  addInfo('speedShortcut', text('menuSpeedShortcut'), '1 / 3');
-  addInfo('subtitleShortcut', text('menuSubtitleShortcut'), '0');
   const tvInfo = readTvInformation(
     window.navigator && window.navigator.userAgent,
     window.screen,
@@ -1196,6 +1596,7 @@ export function userScriptStartUI() {
     uiContainer.style.visibility = 'hidden';
     uiContainer.style.pointerEvents = 'none';
     dispatchUiVisibilityChanged(false);
+    COLOR_KEYS.forEach((color) => setColorPanelOpen(color, false, false));
     setGainEditing(false);
     heldDirection = null;
     const menuFocus = document.activeElement;
@@ -1262,7 +1663,9 @@ export function userScriptStartUI() {
         if (gainEditing) setGainEditing(false);
         else if (activePage === 'sponsorblock' && exceptionsOpen &&
           (exceptionsPanel.contains(document.activeElement) || document.activeElement === exceptionsMenu)) setExceptionsOpen(false);
-        else if (menuContent.contains(document.activeElement)) focusCategory();
+        else if (activePage === 'remote' && findOpenColorPanelContaining(document.activeElement)) {
+          setColorPanelOpen(findOpenColorPanelContaining(document.activeElement), false);
+        } else if (menuContent.contains(document.activeElement)) focusCategory();
         else closeContainer();
       }
       return false;
@@ -1380,40 +1783,65 @@ export function userScriptStartUI() {
       return false;
     }
 
-    if (
-      !menuOpen &&
-      isSubtitleShortcut(evt) &&
-      toggleSubtitles((state, trackName) => {
-        const messageKey = {
-          on: 'subtitleOn',
-          off: 'subtitleOff',
-          unavailable: 'subtitleUnavailable'
-        }[state];
-        let message = text(messageKey || 'subtitleUnavailable');
-        if (state === 'on' && trackName) {
-          message += ` (${trackName})`;
-        }
-        showNotification(message, 1800, 'green');
-      })
-    ) {
+    const nativeColorGesture = parseNativeColorGestureEvent(evt);
+    if (nativeColorGesture) {
       evt.preventDefault();
       evt.stopPropagation();
+      if (typeof evt.stopImmediatePropagation === 'function') {
+        evt.stopImmediatePropagation();
+      }
+      if (evt.type === 'keydown' && !evt.repeat && !menuOpen) {
+        const action =
+          buttonMappings[nativeColorGesture.color][nativeColorGesture.gesture];
+        executeButtonAction(action);
+      }
       return false;
     }
 
-    const playbackRateShortcut = getPlaybackRateShortcut(evt);
+    if (!nativeColorSupport.nativeColor && !menuOpen) {
+      const rawColor = parseRawColorKeyEvent(evt);
+      if (rawColor === 'red' || rawColor === 'yellow') {
+        const action = buttonMappings[rawColor].short;
+        if (action && action !== 'unassigned' && action !== 'visualizer' && action !== 'screen_off') {
+          if (evt.type === 'keydown' && !evt.repeat && executeButtonAction(action)) {
+            evt.preventDefault();
+            evt.stopPropagation();
+            return false;
+          }
+        }
+      }
+    }
+
+    const digit = !menuOpen ? parseDigitKeyEvent(evt) : null;
+    if (digit !== null) {
+      const action = buttonMappings[digit];
+      if (action && action !== 'unassigned') {
+        if (evt.type === 'keyup' && handledDigitKey === digit) {
+          handledDigitKey = null;
+          evt.preventDefault();
+          evt.stopPropagation();
+          return false;
+        }
+        if (evt.type === 'keypress' && handledDigitKey === digit) {
+          evt.preventDefault();
+          evt.stopPropagation();
+          return false;
+        }
+        if (
+          evt.type === 'keydown' &&
+          !evt.repeat &&
+          !isDigitShortcutSuppressed(evt, document, window) &&
+          executeButtonAction(action)
+        ) {
+          handledDigitKey = digit;
+          evt.preventDefault();
+          evt.stopPropagation();
+          return false;
+        }
+      }
+    }
+
     if (
-      evt.type === 'keydown' &&
-      !evt.repeat &&
-      !menuOpen &&
-      playbackRateShortcut !== 0 &&
-      !isNumericInputContext(evt) &&
-      adjustPlaybackRate(playbackRateShortcut)
-    ) {
-      evt.preventDefault();
-      evt.stopPropagation();
-      return false;
-    } else if (
       evt.type === 'keydown' &&
       evt.charCode == 0 &&
       evt.keyCode == 187

@@ -85,3 +85,30 @@ test('no prompt intercepts OK while the settings menu is open or during seeking'
   assert.equal(controller.confirmPrompt(),false);
   assert.equal(video.currentTime,11);
 });
+
+test('manualSkipOrHighlight skips segment in markers mode, confirms prompts, and jumps to highlight otherwise', () => {
+  const markers = setup('markers');
+  markers.config.sponsorBlockExcludedChannels = [{id:channelId,name:'Excluded'}];
+  assert.equal(markers.controller.manualSkipOrHighlight(), 'skipped');
+  assert.equal(markers.video.currentTime, 20);
+
+  const ask = setup('ask');
+  ask.controller.scheduleSkip();
+  assert.equal(ask.hints.length, 1);
+  assert.equal(ask.controller.manualSkipOrHighlight(), 'skipped');
+  assert.equal(ask.video.currentTime, 20);
+  assert.equal(ask.hints.length, 0);
+
+  const hl = setup('auto');
+  hl.video.currentTime = 5;
+  hl.controller.highlightTime = 42.5;
+  assert.equal(hl.controller.manualSkipOrHighlight(), 'highlight');
+  assert.equal(hl.video.currentTime, 42.5);
+  assert.equal(hl.controller.manualSkipOrHighlight(), false);
+
+  const empty = setup('auto');
+  empty.video.currentTime = 5;
+  empty.controller.highlightTime = null;
+  assert.equal(empty.controller.manualSkipOrHighlight(), false);
+  assert.equal(empty.video.currentTime, 5);
+});

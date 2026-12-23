@@ -4,6 +4,7 @@
 #include <SDL2/SDL.h>
 
 #include <atomic>
+#include <deque>
 #include <string>
 
 #include "starboard/common/mutex.h"
@@ -12,6 +13,9 @@
 namespace starboard {
 namespace shared {
 namespace webos {
+
+enum class ColorKey : int;
+enum class ColorGesture : int;
 
 class ApplicationSdl : public starboard::QueueApplication {
  public:
@@ -42,6 +46,7 @@ class ApplicationSdl : public starboard::QueueApplication {
   void SetStarfishMediaId(const char* media_id);
   void OnStarfishEvent(int type, const char* str_value);
   void WakeBackgroundAudio() { WakeSystemEventWait(); }
+  void EnqueueColorGestureEvent(ColorKey key, ColorGesture gesture);
 
  protected:
   void AcceptFrame(SbPlayer player,
@@ -61,6 +66,7 @@ class ApplicationSdl : public starboard::QueueApplication {
 
  private:
   Event* TranslateEvent(const SDL_Event& event);
+  void ClearPendingSyntheticEvents();
   bool CreateAcbLocked();
   void DestroyAcbLocked();
   void ApplyAcbWindowLocked();
@@ -88,6 +94,7 @@ class ApplicationSdl : public starboard::QueueApplication {
   bool exported_geometry_valid_ = false;
   int exported_video_clients_ = 0;
   bool video_screen_saver_inhibited_ = false;
+  std::deque<Event*> pending_synthetic_events_;
   Uint32 wake_event_type_;
 };
 

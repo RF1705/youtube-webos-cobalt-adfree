@@ -225,24 +225,65 @@ void ShutdownBackgroundAudio() {
   }
 }
 
-void ExecuteBackgroundAction(BackgroundAudioGesture::Action action) {
+ColorKey SbKeyToColorKey(SbKey key) {
+  switch (key) {
+    case kSbKeyRed:
+      return ColorKey::kRed;
+    case kSbKeyYellow:
+      return ColorKey::kYellow;
+    case kSbKeyBlue:
+      return ColorKey::kBlue;
+    default:
+      return ColorKey::kNone;
+  }
+}
+
+SbKey ColorKeyToSbKey(ColorKey key) {
+  switch (key) {
+    case ColorKey::kRed:
+      return kSbKeyRed;
+    case ColorKey::kYellow:
+      return kSbKeyYellow;
+    case ColorKey::kBlue:
+      return kSbKeyBlue;
+    case ColorKey::kNone:
+      return kSbKeyUnknown;
+  }
+  return kSbKeyUnknown;
+}
+
+unsigned int ColorGestureToSbModifiers(ColorGesture gesture) {
+  switch (gesture) {
+    case ColorGesture::kSingle:
+      return kSbKeyModifiersCtrl | kSbKeyModifiersAlt;
+    case ColorGesture::kDouble:
+      return kSbKeyModifiersCtrl | kSbKeyModifiersAlt | kSbKeyModifiersShift;
+    case ColorGesture::kLong:
+      return kSbKeyModifiersCtrl | kSbKeyModifiersAlt | kSbKeyModifiersMeta;
+    case ColorGesture::kDisabled:
+      return kSbKeyModifiersNone;
+  }
+  return kSbKeyModifiersNone;
+}
+
+void ExecuteColorAction(ColorKey key, BackgroundAudioGesture::Action action) {
   using Action = BackgroundAudioGesture::Action;
   if (action == Action::kWake) {
     if (background_panel.load() == PanelState::kOff) RequestScreenPower(false);
     StopBackgroundOverlays();
     return;
   }
-  BlueGesture gesture;
+  ColorGesture gesture;
   switch (action) {
-    case Action::kSingle: gesture = BlueGesture::kSingle; break;
-    case Action::kDouble: gesture = BlueGesture::kDouble; break;
-    case Action::kLong: gesture = BlueGesture::kLong; break;
+    case Action::kSingle: gesture = ColorGesture::kSingle; break;
+    case Action::kDouble: gesture = ColorGesture::kDouble; break;
+    case Action::kLong: gesture = ColorGesture::kLong; break;
     default: return;
   }
   // Never send a new power-off command in response to a wake gesture.
   if (background_panel.load() == PanelState::kOff) return;
-  switch (GetYtafBlueAction(gesture)) {
-    case BlueAction::kVisualizer:
+  switch (GetYtafColorActionMode(key, gesture)) {
+    case ColorActionMode::kVisualizer:
       background_auto_visualizer_requested.store(false);
       background_screen_off.Reset();
       SyncActiveScreenOffId();
@@ -253,7 +294,7 @@ void ExecuteBackgroundAction(BackgroundAudioGesture::Action action) {
         background_pointer.Reset();
       }
       break;
-    case BlueAction::kScreenOff: {
+    case ColorActionMode::kScreenOff: {
       StopBackgroundOverlays();
       SubscribeScreenPower();
       const uint32_t now = SDL_GetTicks();
@@ -271,14 +312,24 @@ void ExecuteBackgroundAction(BackgroundAudioGesture::Action action) {
       }
       break;
     }
-    case BlueAction::kDisabled:
+    case ColorActionMode::kWebapp:
+      if (BackgroundAudioOverlayActive()) {
+        StopBackgroundOverlays();
+        return;
+      }
+      if (auto* app = ApplicationSdl::Get()) {
+        app->EnqueueColorGestureEvent(key, gesture);
+      }
+      break;
+    case ColorActionMode::kUnassigned:
       break;
   }
 }
 
 void ProcessBackgroundDeadline() {
-  ExecuteBackgroundAction(background_gesture.Poll(SDL_GetTicks()));
-  // Refresh after ExecuteBackgroundAction(): it may have started a new
+  const auto gesture_result = background_gesture.PollColor(SDL_GetTicks());
+  ExecuteColorAction(gesture_result.key, gesture_result.action);
+  // Refresh after ExecuteColorAction(): it may have started a new
   // Screen Off request with a newer SDL_GetTicks() timestamp.
   const uint32_t now = SDL_GetTicks();
   const auto prev_state = background_screen_off.state();
@@ -331,19 +382,30 @@ void ProcessBackgroundDeadline() {
   }
 }
 
-bool HandleBackgroundBlue(const SDL_KeyboardEvent& key) {
-  if (SdlKeyToSbKey(key.keysym) != kSbKeyBlue) return false;
+bool HandleColorKey(const SDL_KeyboardEvent& key) {
+  const ColorKey color = SbKeyToColorKey(SdlKeyToSbKey(key.keysym));
+  if (color == ColorKey::kNone) return false;
+  if (!ColorKeyHasAnyBinding(color) &&
+      !(key.type == SDL_KEYUP && background_gesture.IsHolding(color))) {
+    return false;
+  }
   const bool off = background_panel.load() == PanelState::kOff ||
                    BackgroundAudioBlackScreenActive();
+  const ColorKeyCapabilities caps = GetColorKeyCapabilities(color);
   if (key.type == SDL_KEYDOWN) {
     if (!key.repeat) {
       SubscribeScreenPower();
       ProcessBackgroundDeadline();
     }
-    background_gesture.Press(SDL_GetTicks(), key.repeat != 0, off);
+    const auto immediate = background_gesture.Press(
+        color, SDL_GetTicks(), key.repeat != 0, off, caps);
+    if (immediate != BackgroundAudioGesture::Action::kNone) {
+      ExecuteColorAction(color, immediate);
+    }
     return true;
   }
-  ExecuteBackgroundAction(background_gesture.Release(SDL_GetTicks(), off));
+  ExecuteColorAction(
+      color, background_gesture.Release(color, SDL_GetTicks(), off, caps));
   return true;
 }
 
@@ -467,6 +529,7 @@ void ApplicationSdl::Initialize() {
 
 void ApplicationSdl::Teardown() {
   ShutdownBackgroundAudio();
+  ClearPendingSyntheticEvents();
   ShutdownPlatformErrorRetry();
   if (SbWindowIsValid(window_)) {
     DestroyWindow(window_);
@@ -579,6 +642,7 @@ bool ApplicationSdl::DestroyWindow(SbWindow window) {
   if (!SbWindowIsValid(window) || window != window_) {
     return false;
   }
+  ClearPendingSyntheticEvents();
   if (gl_context_) {
     SDL_GL_DeleteContext(gl_context_);
     gl_context_ = nullptr;
@@ -874,9 +938,52 @@ bool ApplicationSdl::MayHaveSystemEvents() {
   return sdl_initialized_;
 }
 
+void ApplicationSdl::ClearPendingSyntheticEvents() {
+  for (Event* event : pending_synthetic_events_) {
+    delete event;
+  }
+  pending_synthetic_events_.clear();
+}
+
+void ApplicationSdl::EnqueueColorGestureEvent(ColorKey key,
+                                              ColorGesture gesture) {
+  const SbKey sb_key = ColorKeyToSbKey(key);
+  const unsigned int modifiers = ColorGestureToSbModifiers(gesture);
+  if (!SbWindowIsValid(window_) || sb_key == kSbKeyUnknown || modifiers == 0) {
+    return;
+  }
+  const SbInputEventType types[2] = {
+      kSbInputEventTypePress,
+      kSbInputEventTypeUnpress,
+  };
+  for (SbInputEventType type : types) {
+    SbInputData* data = new SbInputData();
+    std::memset(data, 0, sizeof(*data));
+    data->window = window_;
+    data->type = type;
+    data->device_type = kSbInputDeviceTypeRemote;
+    data->device_id = 1;
+    data->key = sb_key;
+    data->character = 0;
+    data->key_location = kSbKeyLocationUnspecified;
+    data->key_modifiers = modifiers;
+    pending_synthetic_events_.push_back(
+        new Event(kSbEventTypeInput, data, &DeleteDestructor<SbInputData>));
+  }
+}
+
 ApplicationSdl::Event* ApplicationSdl::WaitForSystemEventWithTimeout(
     SbTime time) {
+  auto pop_synthetic = [this]() -> Event* {
+    if (pending_synthetic_events_.empty()) return nullptr;
+    Event* queued = pending_synthetic_events_.front();
+    pending_synthetic_events_.pop_front();
+    return queued;
+  };
   ProcessBackgroundDeadline();
+  if (Event* queued = pop_synthetic()) {
+    return queued;
+  }
   SDL_Event event;
   int timeout_ms = 0;
   if (time > 0) {
@@ -894,9 +1001,12 @@ ApplicationSdl::Event* ApplicationSdl::WaitForSystemEventWithTimeout(
   }
   if (!SDL_WaitEventTimeout(&event, timeout_ms)) {
     ProcessBackgroundDeadline();
-    return nullptr;
+    return pop_synthetic();
   }
-  return TranslateEvent(event);
+  if (Event* translated = TranslateEvent(event)) {
+    return translated;
+  }
+  return pop_synthetic();
 }
 
 void ApplicationSdl::WakeSystemEventWait() {
@@ -931,6 +1041,7 @@ ApplicationSdl::Event* ApplicationSdl::TranslateEvent(const SDL_Event& event) {
   if (event.type == SDL_APP_WILLENTERBACKGROUND) {
     StopBackgroundOverlays();
     CancelBackgroundGesture();
+    ClearPendingSyntheticEvents();
     Blur(nullptr, nullptr);
     return nullptr;
   }
@@ -954,7 +1065,7 @@ ApplicationSdl::Event* ApplicationSdl::TranslateEvent(const SDL_Event& event) {
   }
 
   if (event.type == SDL_KEYDOWN || event.type == SDL_KEYUP) {
-    if (HandleBackgroundBlue(event.key)) return nullptr;
+    if (HandleColorKey(event.key)) return nullptr;
     const auto scan = event.key.keysym.scancode;
     const auto key = std::make_pair(static_cast<int>(scan),
                                     static_cast<int>(event.key.keysym.sym));

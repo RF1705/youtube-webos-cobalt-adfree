@@ -11,7 +11,7 @@ diff --git a/cobalt/h5vcc/h5vcc_settings.cc b/cobalt/h5vcc/h5vcc_settings.cc
  
  namespace cobalt {
  namespace h5vcc {
-@@ -53,6 +56,23 @@
+@@ -53,6 +56,27 @@
  }
  
  bool H5vccSettings::Set(const std::string& name, SetValueType value) const {
@@ -22,6 +22,10 @@ diff --git a/cobalt/h5vcc/h5vcc_settings.cc b/cobalt/h5vcc/h5vcc_settings.cc
 +  if (name == "Ytaf.BlueBindings") {
 +    return value.IsType<int32>() &&
 +           starboard::shared::webos::SetYtafBlueBindings(value.AsType<int32>());
++  }
++  if (name == "Ytaf.ColorBindings") {
++    return value.IsType<int32>() &&
++           starboard::shared::webos::SetYtafColorBindings(value.AsType<int32>());
 +  }
 +  if (name == "Ytaf.StartVisualizer") {
 +    return value.IsType<int32>() &&
