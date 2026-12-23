@@ -398,3 +398,92 @@
   min-width: 0;
   overflow-wrap: break-word;
 }
+
+/* Button mapping tab (GREEN read-only, expandable RED/YELLOW/BLUE, digits 0-9). */
+.ytaf-key-dot {
+  display: inline-block;
+  width: 0.72em;
+  height: 0.72em;
+  border-radius: 50%;
+  margin-right: 0.55em;
+  vertical-align: middle;
+  flex: 0 0 auto;
+}
+
+.ytaf-key-dot--green {
+  background: #31c56c;
+}
+
+.ytaf-key-dot--red {
+  background: #e53935;
+}
+
+.ytaf-key-dot--yellow {
+  background: #fbc02d;
+}
+
+.ytaf-key-dot--blue {
+  background: #2979ff;
+}
+
+.ytaf-button-map-label {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.ytaf-button-map-locked .ytaf-info-value {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.6em;
+}
+
+.ytaf-readonly-badge {
+  display: inline-block;
+  padding: 0.12em 0.48em;
+  border-radius: 4px;
+  border: 1px solid #46514c;
+  background: #1b2220;
+  color: #aab4bb;
+  font-size: 0.78em;
+  white-space: nowrap;
+}
+
+.ytaf-button-map-toggle .choice-value {
+  flex: 0 1 auto;
+  max-width: 58%;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ytaf-ui-container .choice-wrapper.ytaf-button-map-toggle .choice-value::after {
+  content: '';
+}
+
+.ytaf-button-map-panel {
+  margin: 0 0 8px 18px;
+  padding: 4px 0 4px 12px;
+  border-left: 2px solid rgba(117, 237, 157, 0.35);
+}
+
+.ytaf-button-map-digit .desc {
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+}
+
+.ytaf-button-map-reset {
+  margin-top: 10px;
+}
+
+.ytaf-button-map-reset .choice-value {
+  flex: 1 1 auto;
+  max-width: none;
+  text-align: center;
+}
+
+.ytaf-ui-container .choice-wrapper.ytaf-button-map-reset .choice-value::after {
+  content: '';
+}

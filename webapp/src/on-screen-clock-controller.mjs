@@ -1,9 +1,12 @@
 export const ON_SCREEN_CLOCK_MODE_KEY = 'onScreenClockMode';
+export const ON_SCREEN_CLOCK_LAST_ACTIVE_MODE_KEY =
+  'onScreenClockLastActiveMode';
 export const ON_SCREEN_CLOCK_POSITION_KEY = 'onScreenClockPosition';
 export const ON_SCREEN_CLOCK_FORMAT_KEY = 'onScreenClockFormat';
 export const ON_SCREEN_CLOCK_ID = 'ytaf-on-screen-clock';
 export const ON_SCREEN_CLOCK_CLASS = 'ytaf-on-screen-clock';
 export const ON_SCREEN_CLOCK_MODES = ['off', 'always', 'menus', 'watch'];
+export const ON_SCREEN_CLOCK_ACTIVE_MODES = ['always', 'menus', 'watch'];
 export const ON_SCREEN_CLOCK_POSITIONS = [
   'top-right',
   'top-left',
@@ -43,6 +46,10 @@ function padTwo(value) {
 
 export function normalizeOnScreenClockMode(value) {
   return ON_SCREEN_CLOCK_MODES.includes(value) ? value : 'off';
+}
+
+export function normalizeOnScreenClockActiveMode(value) {
+  return ON_SCREEN_CLOCK_ACTIVE_MODES.includes(value) ? value : 'always';
 }
 
 export function normalizeOnScreenClockPosition(value) {

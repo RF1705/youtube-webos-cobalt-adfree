@@ -6,9 +6,11 @@ import vm from 'node:vm';
 import { createSettingsHeader } from '../src/ui-header.mjs';
 import { readTvInformation } from '../src/tv-information.mjs';
 import { applyNonDolbyGain, normalizeNonDolbyGain, NON_DOLBY_GAIN_KEY, stepNonDolbyGain } from '../src/non-dolby-gain.mjs';
-import { normalizeBlueBindings, changeBlueBinding, applyBlueBindings } from '../src/blue-bindings.mjs';
+import * as buttonMapping from '../src/button-mapping.mjs';
 import {
+  ON_SCREEN_CLOCK_LAST_ACTIVE_MODE_KEY,
   normalizeOnScreenClockMode,
+  normalizeOnScreenClockActiveMode,
   normalizeOnScreenClockPosition,
   normalizeOnScreenClockFormat
 } from '../src/on-screen-clock-controller.mjs';
@@ -173,9 +175,11 @@ function renderUiForLocale(navigatorLanguages, initialQualityPreference = 'auto'
     enableShorts: true,
     oledBlackTheme: false,
     onScreenClockMode: 'off',
+    onScreenClockLastActiveMode: 'always',
     onScreenClockPosition: 'top-right',
     onScreenClockFormat: '24h',
     visualizerAutoStartMinutes: 0,
+    buttonMappings: buttonMapping.createDefaultButtonMappings(),
     sponsorBlockExcludedChannels: sponsorFixture.saved || [],
     enableSponsorBlock: true,
     enableSponsorBlockSponsor: true,
@@ -231,7 +235,7 @@ function renderUiForLocale(navigatorLanguages, initialQualityPreference = 'auto'
       __ytafUiInitialized: false,
       h5vcc: nativeGain ? { system: nativeInfo === undefined ? undefined : { ytafDeviceInformation: nativeInfo }, settings: { set(key, value) {
         if (key === 'Ytaf.NonDolbyGainPercent') gainCalls.push([key, value]);
-        else if (key === 'Ytaf.BlueBindings') blueCalls.push([key, value]);
+        else if (key === 'Ytaf.ColorBindings' || key === 'Ytaf.BlueBindings') blueCalls.push([key, value]);
         else return false;
         return true;
       } } } : undefined,
@@ -248,8 +252,10 @@ function renderUiForLocale(navigatorLanguages, initialQualityPreference = 'auto'
     document: documentMock,
     readTvInformation,
     applyNonDolbyGain, normalizeNonDolbyGain, NON_DOLBY_GAIN_KEY, stepNonDolbyGain,
-    normalizeBlueBindings, changeBlueBinding, applyBlueBindings,
+    ...buttonMapping,
+    ON_SCREEN_CLOCK_LAST_ACTIVE_MODE_KEY,
     normalizeOnScreenClockMode,
+    normalizeOnScreenClockActiveMode,
     normalizeOnScreenClockPosition,
     normalizeOnScreenClockFormat,
     VISUALIZER_AUTO_START_KEY,
@@ -358,6 +364,14 @@ test('all supported locales define quality preference keys and all en ui keys', 
         typeof locale.ui[key],
         'string',
         `${code}.ui.${key} is missing`
+      );
+    }
+
+    for (const key of Object.keys(enLocale.sponsorBlock)) {
+      assert.equal(
+        typeof locale.sponsorBlock?.[key],
+        'string',
+        `${code}.sponsorBlock.${key} is missing`
       );
     }
   }
@@ -644,31 +658,59 @@ test('Appearance skips collapsed DeArrow options and preserves individual choice
   assert.deepEqual(ui.gainCalls.map(call => call[1]), [70, 69, 70, 0, 100]);
 });
 
-test('native Blue bindings use Tastenbelegung rows and swap conflicts', () => {
+test('Button mapping tab uses Tastenbelegung rows, expandable color panels, live native sync, and restore defaults', () => {
   const ui = renderUiForLocale(['en'], 'auto', true);
-  assert.deepEqual(ui.blueCalls, [['Ytaf.BlueBindings', 9]]);
-  const off = ui.getElement('__blue_screen_off');
-  const visual = ui.getElement('__blue_visualizer');
-  assert.ok(off && visual);
+  assert.deepEqual(ui.blueCalls, [['Ytaf.ColorBindings', (1 << 12) | (2 << 14)]]);
   const remote = ui.getElement('__ytaf_page_remote');
   const playback = ui.getElement('__ytaf_page_playback');
-  assert.ok(remote.contains(visual) && remote.contains(off));
-  assert.ok(!playback.contains(visual) && !playback.contains(off));
-  assert.equal(remote.children.filter(row => row.classList.contains('ytaf-info-row')).length, 4);
+  assert.equal(ui.getElement('__ytaf_category_remote').children[1].textContent, 'Button mapping');
+  const green = ui.getElement('__button_map_green');
+  const redToggle = ui.getElement('__button_map_red_toggle');
+  const blueToggle = ui.getElement('__button_map_blue_toggle');
+  const blueShort = ui.getElement('__button_map_blue_short');
+  const redShort = ui.getElement('__button_map_red_short');
+  const digit0 = ui.getElement('__button_map_digit_0');
+  const digit3 = ui.getElement('__button_map_digit_3');
+  const reset = ui.getElement('__button_map_reset');
+  assert.ok(remote.contains(green) && remote.contains(redToggle) && remote.contains(blueToggle));
+  assert.ok(remote.contains(digit0) && remote.contains(digit3) && remote.contains(reset));
+  assert.ok(!playback.contains(blueToggle));
+  assert.equal(green.getAttribute('aria-readonly'), 'true');
+  assert.equal(ui.getElement('__button_map_blue_panel').style.display, 'none');
+  assert.equal(blueShort.tabIndex, -1);
+
   ui.key('Green', 404);
   ui.click('__ytaf_category_remote');
   ui.key('ArrowRight', 39);
-  assert.equal(ui.active().dataset.ytafControl, 'info');
+  assert.equal(ui.active(), green);
+  // RED toggle -> expand -> change short press -> resyncs Ytaf.ColorBindings immediately.
   ui.key('ArrowDown', 40);
-  assert.equal(ui.active(), visual);
+  assert.equal(ui.active(), redToggle);
   ui.key('Enter', 13);
-  assert.equal(ui.getConfig('blueVisualizerGesture'), 2);
-  assert.equal(ui.getConfig('blueScreenOffGesture'), 1);
-  assert.equal(ui.blueCalls.at(-1)[1], 6);
-  ui.cycleBlue('__blue_visualizer');
-  assert.equal(ui.getConfig('blueVisualizerGesture'), 3);
-  assert.equal(ui.getConfig('blueScreenOffGesture'), 1);
-  assert.equal(ui.blueCalls.at(-1)[1], 7);
+  assert.equal(ui.getElement('__button_map_red_panel').style.display, 'block');
+  assert.ok(redShort.tabIndex > 0);
+  ui.key('ArrowDown', 40);
+  assert.equal(ui.active(), redShort);
+  ui.key('Enter', 13);
+  assert.equal(ui.getConfig('buttonMappings').red.short, 'visualizer');
+  assert.equal(ui.blueCalls.at(-1)[0], 'Ytaf.ColorBindings');
+  assert.equal(ui.blueCalls.at(-1)[1] & 0x3, 1);
+
+  // Escape collapses the expanded color panel back to its toggle.
+  ui.key('Escape', 27);
+  assert.equal(ui.getElement('__button_map_red_panel').style.display, 'none');
+  assert.equal(ui.active(), redToggle);
+
+  // Expand BLUE via pointer, verify defaults, then restore defaults.
+  ui.click('__button_map_blue_toggle');
+  assert.equal(ui.getElement('__button_map_blue_panel').style.display, 'block');
+  assert.equal(blueShort.textContent, 'Visualizer');
+  assert.equal(ui.getElement('__button_map_blue_double').textContent, 'Screen Off');
+  ui.click('__button_map_reset');
+  assert.equal(ui.getConfig('buttonMappings').red.short, 'unassigned');
+  assert.equal(ui.getConfig('buttonMappings').blue.short, 'visualizer');
+  assert.equal(ui.getConfig('buttonMappings').blue.double, 'screen_off');
+  assert.equal(ui.blueCalls.at(-1)[1], (1 << 12) | (2 << 14));
 });
 
 
@@ -869,12 +911,27 @@ test('green menu groups all settings in the intended DOM and D-pad order', () =>
     ]);
     const remote = ui.getElement('__ytaf_page_remote');
     assert.equal(ui.getElement('__ytaf_category_remote').children[1].textContent, 'Tastenbelegung');
-    const remoteRows = remote.children.slice(2);
-    assert.deepEqual(remoteRows.map(row => row.classList.contains('ytaf-info-row')
-      ? row.children[1].textContent : row.children[1].id),
-    ['GRÜN', ...(native ? ['__blue_visualizer', '__blue_screen_off']
-      : ['BLAU (≥700 ms halten, loslassen)', 'BLAU (kurz drücken)']), '← / →', '1 / 3', '0']);
-    assert.equal(remoteRows.length, 6);
+    assert.deepEqual(focusIds('remote'), [
+      '__button_map_green',
+      '__button_map_red_toggle',
+      '__button_map_yellow_toggle',
+      '__button_map_blue_toggle',
+      '__button_map_digit_0',
+      '__button_map_digit_1',
+      '__button_map_digit_2',
+      '__button_map_digit_3',
+      '__button_map_digit_4',
+      '__button_map_digit_5',
+      '__button_map_digit_6',
+      '__button_map_digit_7',
+      '__button_map_digit_8',
+      '__button_map_digit_9',
+      '__button_map_reset'
+    ]);
+    assert.equal(ui.getElement('__button_map_green').getAttribute('aria-readonly'), 'true');
+    assert.equal(ui.getElement('__button_map_blue_short').textContent, 'Visualisierung');
+    assert.equal(ui.getElement('__button_map_blue_double').textContent, 'Bildschirm aus');
+    assert.ok(remote.contains(ui.getElement('__button_map_reset')));
     assert.equal(focusIds('information').length, 9);
   }
 });
