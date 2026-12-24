@@ -1,3 +1,4 @@
+import * as sponsorPolicy from '../src/sponsorblock-policy.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
@@ -5,12 +6,19 @@ import vm from 'node:vm';
 import { createSettingsHeader } from '../src/ui-header.mjs';
 import { readTvInformation } from '../src/tv-information.mjs';
 import { applyNonDolbyGain, normalizeNonDolbyGain, NON_DOLBY_GAIN_KEY, stepNonDolbyGain } from '../src/non-dolby-gain.mjs';
-import { normalizeBlueBindings, changeBlueBinding, applyBlueBindings } from '../src/blue-bindings.mjs';
+import * as buttonMapping from '../src/button-mapping.mjs';
 import {
+  ON_SCREEN_CLOCK_LAST_ACTIVE_MODE_KEY,
   normalizeOnScreenClockMode,
+  normalizeOnScreenClockActiveMode,
   normalizeOnScreenClockPosition,
-  normalizeOnScreenClockFormat
+  normalizeOnScreenClockFormat,
+  normalizeOnScreenClockStyle
 } from '../src/on-screen-clock-controller.mjs';
+import {
+  VISUALIZER_AUTO_START_KEY,
+  normalizeVisualizerAutoStartMinutes
+} from '../src/visualizer-auto-start-controller.mjs';
 
 const LOCALES = ['de', 'en', 'es', 'fr', 'it', 'nl', 'pl', 'pt', 'ru'];
 const QUALITY_KEYS = ['qualityPreference', 'qualityAuto', 'qualityMax'];
@@ -50,7 +58,7 @@ function loadLanguageHelpers(navigatorLanguages) {
   return context;
 }
 
-function renderUiForLocale(navigatorLanguages, initialQualityPreference = 'auto', nativeGain = false, nativeInfo = undefined) {
+function renderUiForLocale(navigatorLanguages, initialQualityPreference = 'auto', nativeGain = false, nativeInfo = undefined, sponsorFixture = {}) {
   const gainCalls = [];
   const blueCalls = [];
   const elementsById = new Map();
@@ -155,6 +163,7 @@ function renderUiForLocale(navigatorLanguages, initialQualityPreference = 'auto'
   const configValues = {
     enableAdBlock: true,
     startupPage: 'home',
+    muteStartupSound: false,
     qualityPreference: initialQualityPreference,
     disableAv1: false,
     enableAutoLogin: false,
@@ -167,8 +176,13 @@ function renderUiForLocale(navigatorLanguages, initialQualityPreference = 'auto'
     enableShorts: true,
     oledBlackTheme: false,
     onScreenClockMode: 'off',
+    onScreenClockLastActiveMode: 'always',
     onScreenClockPosition: 'top-right',
     onScreenClockFormat: '24h',
+    onScreenClockStyle: 'framed',
+    visualizerAutoStartMinutes: 0,
+    buttonMappings: buttonMapping.createDefaultButtonMappings(),
+    sponsorBlockExcludedChannels: sponsorFixture.saved || [],
     enableSponsorBlock: true,
     enableSponsorBlockSponsor: true,
     enableSponsorBlockIntro: true,
@@ -223,7 +237,7 @@ function renderUiForLocale(navigatorLanguages, initialQualityPreference = 'auto'
       __ytafUiInitialized: false,
       h5vcc: nativeGain ? { system: nativeInfo === undefined ? undefined : { ytafDeviceInformation: nativeInfo }, settings: { set(key, value) {
         if (key === 'Ytaf.NonDolbyGainPercent') gainCalls.push([key, value]);
-        else if (key === 'Ytaf.BlueBindings') blueCalls.push([key, value]);
+        else if (key === 'Ytaf.ColorBindings' || key === 'Ytaf.BlueBindings') blueCalls.push([key, value]);
         else return false;
         return true;
       } } } : undefined,
@@ -240,10 +254,15 @@ function renderUiForLocale(navigatorLanguages, initialQualityPreference = 'auto'
     document: documentMock,
     readTvInformation,
     applyNonDolbyGain, normalizeNonDolbyGain, NON_DOLBY_GAIN_KEY, stepNonDolbyGain,
-    normalizeBlueBindings, changeBlueBinding, applyBlueBindings,
+    ...buttonMapping,
+    ON_SCREEN_CLOCK_LAST_ACTIVE_MODE_KEY,
     normalizeOnScreenClockMode,
+    normalizeOnScreenClockActiveMode,
     normalizeOnScreenClockPosition,
     normalizeOnScreenClockFormat,
+    normalizeOnScreenClockStyle,
+    VISUALIZER_AUTO_START_KEY,
+    normalizeVisualizerAutoStartMinutes,
     createSettingsHeader,
     console: { info() {}, warn() {}, error() {} },
     setTimeout(callback, delay) {
@@ -256,6 +275,10 @@ function renderUiForLocale(navigatorLanguages, initialQualityPreference = 'auto'
     configWrite: (key, value) => {
       configValues[key] = value;
     },
+    ...sponsorPolicy,
+    ...(sponsorFixture.channel ? {currentChannel: () => sponsorFixture.channel} : {}),
+    sponsorBlockCategories: ['sponsor','intro','outro','interaction','selfpromo','music_offtopic','preview','filler','hook'],
+    sponsorBlockCategoryConfig: {sponsor:'enableSponsorBlockSponsor',intro:'enableSponsorBlockIntro',outro:'enableSponsorBlockOutro',interaction:'enableSponsorBlockInteraction',selfpromo:'enableSponsorBlockSelfPromo',music_offtopic:'enableSponsorBlockMusicOfftopic',preview:'enableSponsorBlockPreview',filler:'enableSponsorBlockFiller',hook:'enableSponsorBlockHook'},
     sponsorBlockCategoryColors: {
       sponsor: '#00d400',
       intro: '#00ffff',
@@ -346,6 +369,14 @@ test('all supported locales define quality preference keys and all en ui keys', 
         `${code}.ui.${key} is missing`
       );
     }
+
+    for (const key of Object.keys(enLocale.sponsorBlock)) {
+      assert.equal(
+        typeof locale.sponsorBlock?.[key],
+        'string',
+        `${code}.sponsorBlock.${key} is missing`
+      );
+    }
   }
 });
 
@@ -412,21 +443,19 @@ test('remote navigation switches pages, enters controls, remembers focus and res
   ui.key('Enter', 13);
   assert.equal(ui.getWrittenQuality(), 'max');
   ui.key('ArrowDown', 40);
+  assert.equal(ui.active().id, '__disable_av1');
+  ui.key('ArrowDown', 40);
   assert.equal(ui.active().id, '__auto_subtitles');
   assert.equal(ui.getConfig('enableAutoSubtitles'), false);
   ui.key('Enter', 13);
   assert.equal(ui.getConfig('enableAutoSubtitles'), true);
   ui.key('ArrowDown', 40);
-  assert.equal(ui.active().id, '__disable_av1');
-  ui.key('ArrowDown', 40);
-  const info = ui.active();
-  assert.equal(info.dataset.ytafControl, 'info');
-  ui.key('Enter', 13);
-  assert.equal(ui.getWrittenQuality(), 'max');
+  const last = ui.active();
+  assert.equal(last.id, '__visualizer_auto_start');
   ui.key('ArrowLeft', 37);
   assert.equal(ui.active().id, '__ytaf_category_playback');
   ui.key('ArrowRight', 39);
-  assert.equal(ui.active(), info);
+  assert.equal(ui.active(), last);
   ui.key('Escape', 27);
   assert.equal(ui.active().id, '__ytaf_category_playback');
   ui.key('Escape', 27);
@@ -542,21 +571,23 @@ test('all settings pages leave a right gutter inside the clipping viewport', () 
   assert.match(css, /\.ytaf-ui-container \.ytaf-ui-content\s*\{[^}]*width:\s*96%/);
 });
 
-test('General skips collapsed DeArrow options and preserves individual choices', () => {
+test('Appearance skips collapsed DeArrow options and preserves individual choices', () => {
   const ui = renderUiForLocale(['de']);
   const down = () => ui.key('ArrowDown', 40);
   const up = () => ui.key('ArrowUp', 38);
   const enter = () => ui.key('Enter', 13);
   ui.key('Green', 404);
+  ui.click('__ytaf_category_appearance');
   ui.key('ArrowRight', 39);
-  down();
-  down();
-  down();
-  assert.equal(ui.active().id, '__dearrow');
+  assert.equal(ui.active().id, '__oled_black_theme');
   down();
   assert.equal(ui.active().id, '__hide_youtube_logo');
   enter();
   assert.equal(ui.getConfig('hideYouTubeLogo'), true);
+  for (let i = 0; i < 4; i++) down();
+  assert.equal(ui.active().id, '__dearrow');
+  down();
+  assert.equal(ui.active().id, '__on_screen_clock_mode');
   up();
   enter();
   down();
@@ -568,7 +599,7 @@ test('General skips collapsed DeArrow options and preserves individual choices',
   up();
   enter();
   down();
-  assert.equal(ui.active().id, '__hide_youtube_logo');
+  assert.equal(ui.active().id, '__on_screen_clock_mode');
   up();
   enter();
   down();
@@ -595,6 +626,8 @@ test('General skips collapsed DeArrow options and preserves individual choices',
   ui.key('Green', 404);
   ui.key('ArrowDown', 40);
   ui.key('ArrowRight', 39);
+  ui.key('ArrowDown', 40);
+  assert.equal(ui.active().id, '__disable_av1');
   ui.key('ArrowDown', 40);
   assert.equal(ui.active(), control);
   ui.key('ArrowRight', 39);
@@ -628,20 +661,59 @@ test('General skips collapsed DeArrow options and preserves individual choices',
   assert.deepEqual(ui.gainCalls.map(call => call[1]), [70, 69, 70, 0, 100]);
 });
 
-test('native Blue bindings use existing playback rows and swap conflicts', () => {
+test('Button mapping tab uses Tastenbelegung rows, expandable color panels, live native sync, and restore defaults', () => {
   const ui = renderUiForLocale(['en'], 'auto', true);
-  assert.deepEqual(ui.blueCalls, [['Ytaf.BlueBindings', 9]]);
-  const off = ui.getElement('__blue_screen_off');
-  const visual = ui.getElement('__blue_visualizer');
-  assert.ok(off && visual);
-  ui.cycleBlue('__blue_visualizer');
-  assert.equal(ui.getConfig('blueVisualizerGesture'), 2);
-  assert.equal(ui.getConfig('blueScreenOffGesture'), 1);
-  assert.equal(ui.blueCalls.at(-1)[1], 6);
-  ui.cycleBlue('__blue_visualizer');
-  assert.equal(ui.getConfig('blueVisualizerGesture'), 3);
-  assert.equal(ui.getConfig('blueScreenOffGesture'), 1);
-  assert.equal(ui.blueCalls.at(-1)[1], 7);
+  assert.deepEqual(ui.blueCalls, [['Ytaf.ColorBindings', (1 << 12) | (2 << 14)]]);
+  const remote = ui.getElement('__ytaf_page_remote');
+  const playback = ui.getElement('__ytaf_page_playback');
+  assert.equal(ui.getElement('__ytaf_category_remote').children[1].textContent, 'Button mapping');
+  const green = ui.getElement('__button_map_green');
+  const redToggle = ui.getElement('__button_map_red_toggle');
+  const blueToggle = ui.getElement('__button_map_blue_toggle');
+  const blueShort = ui.getElement('__button_map_blue_short');
+  const redShort = ui.getElement('__button_map_red_short');
+  const digit0 = ui.getElement('__button_map_digit_0');
+  const digit3 = ui.getElement('__button_map_digit_3');
+  const reset = ui.getElement('__button_map_reset');
+  assert.ok(remote.contains(green) && remote.contains(redToggle) && remote.contains(blueToggle));
+  assert.ok(remote.contains(digit0) && remote.contains(digit3) && remote.contains(reset));
+  assert.ok(!playback.contains(blueToggle));
+  assert.equal(green.getAttribute('aria-readonly'), 'true');
+  assert.equal(ui.getElement('__button_map_blue_panel').style.display, 'none');
+  assert.equal(blueShort.tabIndex, -1);
+
+  ui.key('Green', 404);
+  ui.click('__ytaf_category_remote');
+  ui.key('ArrowRight', 39);
+  assert.equal(ui.active(), green);
+  // RED toggle -> expand -> change short press -> resyncs Ytaf.ColorBindings immediately.
+  ui.key('ArrowDown', 40);
+  assert.equal(ui.active(), redToggle);
+  ui.key('Enter', 13);
+  assert.equal(ui.getElement('__button_map_red_panel').style.display, 'block');
+  assert.ok(redShort.tabIndex > 0);
+  ui.key('ArrowDown', 40);
+  assert.equal(ui.active(), redShort);
+  ui.key('Enter', 13);
+  assert.equal(ui.getConfig('buttonMappings').red.short, 'visualizer');
+  assert.equal(ui.blueCalls.at(-1)[0], 'Ytaf.ColorBindings');
+  assert.equal(ui.blueCalls.at(-1)[1] & 0x3, 1);
+
+  // Escape collapses the expanded color panel back to its toggle.
+  ui.key('Escape', 27);
+  assert.equal(ui.getElement('__button_map_red_panel').style.display, 'none');
+  assert.equal(ui.active(), redToggle);
+
+  // Expand BLUE via pointer, verify defaults, then restore defaults.
+  ui.click('__button_map_blue_toggle');
+  assert.equal(ui.getElement('__button_map_blue_panel').style.display, 'block');
+  assert.equal(blueShort.textContent, 'Visualizer');
+  assert.equal(ui.getElement('__button_map_blue_double').textContent, 'Screen Off');
+  ui.click('__button_map_reset');
+  assert.equal(ui.getConfig('buttonMappings').red.short, 'unassigned');
+  assert.equal(ui.getConfig('buttonMappings').blue.short, 'visualizer');
+  assert.equal(ui.getConfig('buttonMappings').blue.double, 'screen_off');
+  assert.equal(ui.blueCalls.at(-1)[1], (1 << 12) | (2 << 14));
 });
 
 
@@ -673,19 +745,22 @@ test('Appearance skips collapsed on-screen clock sub-options when off and persis
   const modeControl = ui.getElement('__on_screen_clock_mode');
   const positionControl = ui.getElement('__on_screen_clock_position');
   const formatControl = ui.getElement('__on_screen_clock_format');
+  const styleControl = ui.getElement('__on_screen_clock_style');
 
   assert.ok(appearance.contains(modeControl));
   assert.ok(appearance.contains(positionControl));
   assert.ok(appearance.contains(formatControl));
+  assert.ok(appearance.contains(styleControl));
   assert.equal(positionControl.parentElement.parentElement.style.display, 'none');
   assert.equal(positionControl.parentElement.parentElement.getAttribute('aria-hidden'), 'true');
   assert.equal(positionControl.tabIndex, -1);
   assert.equal(formatControl.tabIndex, -1);
+  assert.equal(styleControl.tabIndex, -1);
 
   ui.key('Green', 404);
   ui.click('__ytaf_category_appearance');
   ui.key('ArrowRight', 39);
-  for (let i = 0; i < 4; i += 1) down();
+  for (let i = 0; i < 6; i += 1) down();
   assert.equal(ui.active(), modeControl);
   assert.equal(modeControl.textContent, 'Off');
 
@@ -701,6 +776,7 @@ test('Appearance skips collapsed on-screen clock sub-options when off and persis
   assert.equal(positionControl.parentElement.parentElement.getAttribute('aria-hidden'), 'false');
   assert.ok(positionControl.tabIndex > 0);
   assert.ok(formatControl.tabIndex > 0);
+  assert.ok(styleControl.tabIndex > 0);
 
   down();
   assert.equal(ui.active(), positionControl);
@@ -714,7 +790,15 @@ test('Appearance skips collapsed on-screen clock sub-options when off and persis
   assert.equal(ui.getConfig('onScreenClockFormat'), '12h');
   assert.equal(formatControl.textContent, '12-hour');
 
+  down();
+  assert.equal(ui.active(), styleControl);
+  assert.equal(styleControl.textContent, 'Framed');
+  enter();
+  assert.equal(ui.getConfig('onScreenClockStyle'), 'plain');
+  assert.equal(styleControl.textContent, 'Plain (frameless)');
+
   // Cycle mode always -> menus -> watch -> off and verify collapse + preserved sub-options.
+  ui.key('ArrowUp', 38);
   ui.key('ArrowUp', 38);
   ui.key('ArrowUp', 38);
   assert.equal(ui.active(), modeControl);
@@ -727,6 +811,156 @@ test('Appearance skips collapsed on-screen clock sub-options when off and persis
   assert.equal(positionControl.parentElement.parentElement.style.display, 'none');
   assert.equal(positionControl.tabIndex, -1);
   assert.equal(formatControl.tabIndex, -1);
+  assert.equal(styleControl.tabIndex, -1);
   assert.equal(ui.getConfig('onScreenClockPosition'), 'top-left');
   assert.equal(ui.getConfig('onScreenClockFormat'), '12h');
+  assert.equal(ui.getConfig('onScreenClockStyle'), 'plain');
+
+  const en = loadLocale('en');
+  for (const code of LOCALES) {
+    const locale = loadLocale(code);
+    for (const key of ['onScreenClockStyle', 'onScreenClockStyleFramed', 'onScreenClockStylePlain']) {
+      assert.equal(typeof locale.ui[key], 'string', `${code}.ui.${key}`);
+      assert.ok(locale.ui[key].trim().length > 0, `${code}.ui.${key}`);
+      if (code !== 'en') {
+        assert.notEqual(locale.ui[key], en.ui[key], `${code}.ui.${key} untranslated`);
+      }
+    }
+  }
+});
+
+test('Playback mounts localized visualizer auto-start selector and cycles across Off/15/30/45/60', () => {
+  const ui = renderUiForLocale(['en'], 'auto', true);
+  const playback = ui.getElement('__ytaf_page_playback');
+  const control = ui.getElement('__visualizer_auto_start');
+  assert.ok(control, 'expected #__visualizer_auto_start control');
+  assert.ok(playback.contains(control));
+  assert.equal(control.parentElement.children[0].textContent, 'Auto-enable audio visualizer');
+  assert.equal(control.textContent, 'Off');
+
+  // Navigate via D-pad to the selector on the Playback page.
+  ui.key('Green', 404);
+  ui.key('ArrowDown', 40);
+  ui.key('ArrowRight', 39);
+  for (let i = 0; i < 4; i += 1) {
+    ui.key('ArrowDown', 40);
+  }
+  assert.equal(ui.active(), control);
+
+  const expected = [
+    [15, '15 min'],
+    [30, '30 min'],
+    [45, '45 min'],
+    [60, '60 min'],
+    [0, 'Off']
+  ];
+  for (const [minutes, label] of expected) {
+    ui.key('Enter', 13);
+    assert.equal(ui.getConfig('visualizerAutoStartMinutes'), minutes);
+    assert.equal(control.textContent, label);
+  }
+
+  // Pointer click also cycles the selector (after OK synthetic-click guard expires).
+  control.parentElement.dataset.ytafIgnoreClickUntil = '0';
+  ui.click('__visualizer_auto_start');
+  assert.equal(ui.getConfig('visualizerAutoStartMinutes'), 15);
+  assert.equal(control.textContent, '15 min');
+
+  // German localization renders properly.
+  const de = renderUiForLocale(['de'], 'auto', false);
+  const deControl = de.getElement('__visualizer_auto_start');
+  assert.equal(deControl.parentElement.children[0].textContent, 'Audio-Visualisierung automatisch starten');
+  assert.equal(deControl.textContent, 'Aus');
+  de.click('__visualizer_auto_start');
+  assert.equal(de.getConfig('visualizerAutoStartMinutes'), 15);
+  assert.equal(deControl.textContent, '15 Min.');
+});
+
+test('channel exceptions show a real list above category modes and support direct removal', () => {
+  const first = {id:'UC'+'a'.repeat(22),name:'Example One'};
+  const second = {id:'UC'+'b'.repeat(22),name:'Example Two'};
+  const current = {id:'UC'+'c'.repeat(22),name:'Current',videoId:'abcdefghijk'};
+  const ui = renderUiForLocale(['de'], 'auto', false, undefined, {saved:[first,second],channel:current});
+  const page = ui.getElement('__ytaf_page_sponsorblock');
+  const menu = ui.getElement('__sb_channel_menu');
+  const panel = ui.getElement('__sb_channel_panel');
+  const toggle = ui.getElement('__sb_channel_toggle');
+  const categories = ui.getElement('__sponsorblock_sponsor').parentElement.parentElement;
+  const firstControl = ui.getElement('__sb_exception_'+first.id);
+  const secondControl = ui.getElement('__sb_exception_'+second.id);
+  assert.ok(page.children.indexOf(menu.parentElement) < page.children.indexOf(categories));
+  assert.equal(panel.style.display,'none');
+  assert.equal(toggle.textContent,'Aktuellen Kanal hinzufügen');
+  assert.equal(firstControl.tabIndex,-1);
+  ui.key('Green',404);
+  ui.click('__ytaf_category_sponsorblock');
+  ui.click('__sb_channel_menu');
+  assert.equal(menu.getAttribute('aria-expanded'),'true');
+  assert.equal(panel.style.display,'block');
+  assert.equal(firstControl.parentElement.children[0].textContent,'Example One');
+  assert.equal(secondControl.parentElement.children[0].textContent,'Example Two');
+  assert.equal(firstControl.tabIndex,1402);
+  ui.key('ArrowDown',40);
+  assert.equal(ui.active(),firstControl);
+  ui.key('Enter',13);
+  assert.deepEqual(Array.from(ui.getConfig('sponsorBlockExcludedChannels'), channel=>channel.id),[second.id]);
+  assert.equal(ui.active(),secondControl);
+  ui.key('Escape',27);
+  assert.equal(panel.style.display,'none');
+  assert.equal(secondControl.tabIndex,-1);
+  assert.equal(ui.active(),menu);
+  ui.click('__sb_channel_toggle');
+  assert.equal(toggle.textContent,'Aktuellen Kanal entfernen');
+  assert.equal(ui.getConfig('sponsorBlockExcludedChannels').length,2);
+  ui.click('__sb_channel_menu');
+  assert.ok(panel.contains(ui.getElement('__sb_exception_'+current.id)));
+  ui.click('__sb_exception_'+second.id);
+  assert.equal(ui.getConfig('sponsorBlockExcludedChannels').length,1);
+  ui.click('__sb_channel_toggle');
+  assert.equal(toggle.textContent,'Aktuellen Kanal hinzufügen');
+  assert.equal(ui.getConfig('sponsorBlockExcludedChannels').length,0);
+  assert.equal(menu.textContent,'Kanalausnahmen (0) ▾');
+});
+
+test('green menu groups all settings in the intended DOM and D-pad order', () => {
+  for (const native of [true, false]) {
+    const ui = renderUiForLocale(['de'], 'auto', native);
+    const focusIds = page => ui.getElement('__ytaf_page_' + page)
+      .querySelectorAll('[tabindex]').filter(row => row.tabIndex > 0).map(row => row.id);
+    assert.deepEqual(focusIds('general'), [
+      '__adblock', '__startup_page', '__auto_login', '__mute_startup_sound'
+    ]);
+    assert.deepEqual(focusIds('playback'), [
+      '__quality_preference', '__disable_av1', ...(native ? ['__non_dolby_gain'] : []),
+      '__auto_subtitles', '__visualizer_auto_start'
+    ]);
+    assert.deepEqual(focusIds('appearance'), [
+      '__oled_black_theme', '__hide_youtube_logo', '__shorts', '__hide_endscreen_cards',
+      '__return_youtube_dislike', '__dearrow', '__on_screen_clock_mode'
+    ]);
+    const remote = ui.getElement('__ytaf_page_remote');
+    assert.equal(ui.getElement('__ytaf_category_remote').children[1].textContent, 'Tastenbelegung');
+    assert.deepEqual(focusIds('remote'), [
+      '__button_map_green',
+      '__button_map_red_toggle',
+      '__button_map_yellow_toggle',
+      '__button_map_blue_toggle',
+      '__button_map_digit_0',
+      '__button_map_digit_1',
+      '__button_map_digit_2',
+      '__button_map_digit_3',
+      '__button_map_digit_4',
+      '__button_map_digit_5',
+      '__button_map_digit_6',
+      '__button_map_digit_7',
+      '__button_map_digit_8',
+      '__button_map_digit_9',
+      '__button_map_reset'
+    ]);
+    assert.equal(ui.getElement('__button_map_green').getAttribute('aria-readonly'), 'true');
+    assert.equal(ui.getElement('__button_map_blue_short').textContent, 'Visualisierung');
+    assert.equal(ui.getElement('__button_map_blue_double').textContent, 'Bildschirm aus');
+    assert.ok(remote.contains(ui.getElement('__button_map_reset')));
+    assert.equal(focusIds('information').length, 9);
+  }
 });

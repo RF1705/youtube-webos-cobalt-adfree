@@ -21,6 +21,7 @@
 #include "starboard/webos/arm/background_audio_spectrum.h"
 #include "starboard/webos/arm/background_audio_visualizer_geometry.h"
 #include "starboard/webos/arm/background_audio_visualizer_gl.h"
+#include "starboard/webos/arm/background_audio_visualizer_state.h"
 
 namespace starboard {
 namespace shared {
@@ -40,10 +41,26 @@ constexpr int64_t kAacLeadUs = 200000;
 using Geometry = BackgroundAudioVisualizerGeometry;
 constexpr unsigned kModeCount = Geometry::kModeCount;
 std::atomic<unsigned> visualizer_mode{0};
+std::once_flag mode_loaded;
 std::atomic<bool> active{false};
+std::atomic<bool> black_screen{false};
 std::atomic<bool> source{false};
 std::atomic<bool> redraw{false};
 std::atomic<uint32_t> revision{1};
+
+const std::string& VisualizerModePath() {
+  static const std::string path =
+      BackgroundAudioVisualizerPrefs::ResolveStoragePath();
+  return path;
+}
+
+void EnsureModeLoaded() {
+  std::call_once(mode_loaded, [] {
+    const unsigned saved =
+        BackgroundAudioVisualizerPrefs::LoadMode(VisualizerModePath(), kModeCount);
+    visualizer_mode.store(saved);
+  });
+}
 
 struct Packet {
   bool opus;
@@ -342,6 +359,7 @@ class Analysis {
   }
 
   void Reset() {
+    playing_state_.store(false, std::memory_order_relaxed);
     std::lock_guard<std::mutex> lock(mutex_);
     ++epoch_;
     queue_.clear();
@@ -353,12 +371,17 @@ class Analysis {
   }
 
   void UpdateClock(int64_t pts, bool playing) {
+    playing_state_.store(playing, std::memory_order_relaxed);
     std::unique_lock<std::mutex> lock(mutex_, std::try_to_lock);
     if (!lock) return;
     clock_ = pts;
     playing_ = playing;
     if (!playing) { levels_.fill(0); updated_ = {}; }
     cv_.notify_one();
+  }
+
+  bool Playing() const {
+    return playing_state_.load(std::memory_order_relaxed);
   }
 
   void Push(Packet&& packet) {
@@ -445,6 +468,7 @@ class Analysis {
   static int64_t Lead(const Packet& p) { return p.opus ? kLeadUs : kAacLeadUs; }
   static int64_t Late(const Packet& p) { return p.opus ? kMaxLateUs : kAacMaxLateUs; }
   std::atomic<uint64_t> received_{0}, enqueued_{0}, dropped_{0};
+  std::atomic<bool> playing_state_{false};
   uint64_t late_ = 0, spectra_ = 0;  // worker thread only, cumulative
   std::mutex mutex_;
   std::condition_variable cv_;
@@ -473,26 +497,35 @@ void BackgroundAudioSource(bool available) {
   if (!available) StopBackgroundAudioVisualizer();
 }
 
+bool BackgroundAudioSourceAvailable() { return source.load(); }
+
 bool BackgroundAudioActive() { return active.load(); }
 
+bool BackgroundAudioBlackScreenActive() { return black_screen.load(); }
+
+bool BackgroundAudioOverlayActive() {
+  return active.load() || black_screen.load();
+}
+
 void CycleBackgroundAudioVisualizer(int direction) {
-  if (!active.load() || !direction) return;
+  if (!active.load() || black_screen.load() || !direction) return;
+  EnsureModeLoaded();
   const unsigned mode = Geometry::Cycle(visualizer_mode.load(), direction);
   visualizer_mode.store(mode);
+  BackgroundAudioVisualizerPrefs::SaveMode(VisualizerModePath(), mode,
+                                           kModeCount);
   redraw.store(true);
   const char* const names[] = {"vertical", "mirrored", "horizontal", "wave", "radial"};
   SB_LOG(INFO) << "[background-audio] visualizer mode=" << mode << " (" << names[mode] << ")";
 }
 
-bool ToggleBackgroundAudioVisualizer() {
-  if (active.load()) {
-    StopBackgroundAudioVisualizer();
-    return false;
-  }
+bool StartBackgroundAudioVisualizer() {
+  if (active.load() || black_screen.load()) return false;
   if (!source.load()) {
     SB_LOG(INFO) << "[background-audio] visualizer unavailable: no shared A/V session";
     return false;
   }
+  EnsureModeLoaded();
   GetAnalysis().Reset();
   revision.fetch_add(1);
   active.store(true);
@@ -501,8 +534,18 @@ bool ToggleBackgroundAudioVisualizer() {
     return false;
   }
   redraw.store(true);
-  SB_LOG(INFO) << "[background-audio] visualizer enabled";
+  SB_LOG(INFO) << "[background-audio] visualizer enabled mode="
+               << visualizer_mode.load();
   return true;
+}
+
+bool ToggleBackgroundAudioVisualizer() {
+  if (black_screen.load()) StopBackgroundAudioBlackScreen();
+  if (active.load()) {
+    StopBackgroundAudioVisualizer();
+    return false;
+  }
+  return StartBackgroundAudioVisualizer();
 }
 
 void StopBackgroundAudioVisualizer() {
@@ -510,6 +553,19 @@ void StopBackgroundAudioVisualizer() {
   GetAnalysis().Reset();
   redraw.store(true);
   SB_LOG(INFO) << "[background-audio] visualizer disabled";
+}
+
+void StartBackgroundAudioBlackScreen() {
+  StopBackgroundAudioVisualizer();
+  if (black_screen.exchange(true)) return;
+  redraw.store(true);
+  SB_LOG(INFO) << "[background-audio] pure-black fallback enabled";
+}
+
+void StopBackgroundAudioBlackScreen() {
+  if (!black_screen.exchange(false)) return;
+  redraw.store(true);
+  SB_LOG(INFO) << "[background-audio] pure-black fallback disabled";
 }
 
 void BackgroundAudioReset() {
@@ -543,12 +599,14 @@ void BackgroundAudioPacket(bool opus, unsigned channels,
 }
 
 bool NeedsFrame() {
-  // Target approximately 30 fps, plus a final normal UI frame
-  // on exit. Only the single display rasterizer calls this.
+  // Target approximately 30 fps for the visualizer, low 1 Hz idle cadence for
+  // the pure-black fallback, plus an immediate frame on enter/exit.
+  // Only the single display rasterizer calls this.
   static Clock::time_point last{};
   const auto now = Clock::now();
   if (redraw.exchange(false) ||
-      (active.load() && now - last >= std::chrono::milliseconds(33))) {
+      (active.load() && now - last >= std::chrono::milliseconds(33)) ||
+      (black_screen.load() && now - last >= std::chrono::milliseconds(1000))) {
     last = now;
     return true;
   }
@@ -556,28 +614,9 @@ bool NeedsFrame() {
 }
 
 bool Draw(int width, int height) {
-  if (!active.load() || width <= 0 || height <= 0) return false;
-  const auto levels = GetAnalysis().Snapshot();
-  static Spectrum::Levels smooth{};
-  static uint32_t previous_revision = 0;
-  static unsigned silent_frames = 0;
-  using Mesh = BackgroundAudioVisualizerMesh;
-  const auto current_revision = revision.load();
-  if (previous_revision != current_revision) {
-    smooth.fill(0);
-    silent_frames = 0;
-    previous_revision = current_revision;
-  }
-  // A brief fade filters analysis-lock contention. Sustained silence clears
-  // all modes and the fallback instead of leaving OLED pixels lit forever.
-  silent_frames = Mesh::Silent(levels) ? std::min(3u, silent_frames + 1) : 0;
-  if (silent_frames == 3) {
-    smooth.fill(0);
-  } else {
-    for (size_t i = 0; i < smooth.size(); ++i)
-      smooth[i] += (levels[i] - smooth[i]) * (levels[i] > smooth[i] ? 0.65f : 0.18f);
-  }
-  const auto mode = visualizer_mode.load();
+  const bool visualizer = active.load();
+  const bool black = !visualizer && black_screen.load();
+  if ((!visualizer && !black) || width <= 0 || height <= 0) return false;
   // Draw on the default display framebuffer immediately before EGL swap.
   // Opaque alpha covers the transparent native punch-out region on TVs
   // where Starfish is composited below the app. No native video is resized.
@@ -594,79 +633,101 @@ bool Draw(int width, int height) {
   glDisable(GL_SCISSOR_TEST);
   glClearColor(0, 0, 0, 1);
   glClear(GL_COLOR_BUFFER_BIT);
-  glEnable(GL_SCISSOR_TEST);
 
-  // Slow pixel shift; no static text or bright fixed UI on OLED.
-  const double seconds = std::chrono::duration<double>(
-      Clock::now().time_since_epoch()).count();
-  const int shift_x = static_cast<int>(width * 0.035 * std::sin(seconds / 37));
-  const int shift_y = static_cast<int>(height * 0.035 * std::cos(seconds / 53));
-  static BackgroundAudioVisualizerGl renderer;
-  static int last_renderer = -1;
-  const bool audible = !Mesh::Silent(smooth);
-  bool gpu_drawn = false;
-  if (audible) {
-    gpu_drawn = renderer.Draw(mode, smooth, width, height, shift_x, shift_y, seconds);
-    const int backend = gpu_drawn ? 1 : 0;
-    if (last_renderer != backend) {
-      SB_LOG(INFO) << "[background-audio] visualizer renderer="
-                   << (gpu_drawn ? "gles2-smooth" : "scissor-fallback")
-                   << " surface=" << width << "x" << height;
-      last_renderer = backend;
-    }
-    if (!gpu_drawn) {
-      // A failed shader pass may have drawn partially. Clear before fallback.
-      glDisable(GL_SCISSOR_TEST);
-      glClearColor(0, 0, 0, 1);
-      glClear(GL_COLOR_BUFFER_BIT);
-      glEnable(GL_SCISSOR_TEST);
-    }
-  }
-  if (!audible || gpu_drawn) {
-    // The full framebuffer was already cleared to opaque black.
-  } else if (mode == Geometry::kWave || mode == Geometry::kRadial) {
-    Geometry::Draw(mode, smooth, width, height, shift_x, shift_y, seconds,
-                   [](const Geometry::Rect& rect) {
-      glClearColor(rect.r, rect.g, rect.b, 1);
-      glScissor(rect.x, rect.y, rect.w, rect.h);
-      glClear(GL_COLOR_BUFFER_BIT);
-    });
-  } else {
-    const int slot = std::max(1, width * 3 / 4 / static_cast<int>(levels.size()));
-    const int left = width / 2 - slot * static_cast<int>(levels.size()) / 2 + shift_x;
-    const int bottom = height * 3 / 10 + shift_y;
-    for (size_t i = 0; i < levels.size(); ++i) {
-      const float t = static_cast<float>(i) / levels.size();
-      if (smooth[i] <= 0.005f) continue;
-      const int bar = std::max(1, static_cast<int>(smooth[i] * height * 0.40f));
-      const float brightness = 0.20f + 0.80f * smooth[i];
-      auto rect = [](int x, int y, int w, int h) {
-        glScissor(x, y, std::max(1, w), std::max(1, h));
+  if (visualizer) {
+    glEnable(GL_SCISSOR_TEST);
+    const auto now_time = Clock::now();
+    const uint32_t now_ms = static_cast<uint32_t>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(
+            now_time.time_since_epoch()).count());
+    const auto levels = GetAnalysis().Snapshot();
+    const bool playing = GetAnalysis().Playing();
+    static BackgroundAudioLevelSmoother smoother;
+    using Mesh = BackgroundAudioVisualizerMesh;
+    const auto& smooth = smoother.Step(now_ms, revision.load(), playing, levels);
+    const auto mode = visualizer_mode.load();
+
+    // Slow pixel shift; no static text or bright fixed UI on OLED.
+    const double seconds = std::chrono::duration<double>(
+        now_time.time_since_epoch()).count();
+    const int shift_x = static_cast<int>(width * 0.035 * std::sin(seconds / 37));
+    const int shift_y = static_cast<int>(height * 0.035 * std::cos(seconds / 53));
+    static BackgroundAudioVisualizerGl renderer;
+    static int last_renderer = -1;
+    const bool audible = !Mesh::Silent(smooth);
+    bool gpu_drawn = false;
+    if (audible) {
+      gpu_drawn = renderer.Draw(mode, smooth, width, height, shift_x, shift_y, seconds);
+      const int backend = gpu_drawn ? 1 : 0;
+      if (last_renderer != backend) {
+        SB_LOG(INFO) << "[background-audio] visualizer renderer="
+                     << (gpu_drawn ? "gles2-smooth" : "scissor-fallback")
+                     << " surface=" << width << "x" << height;
+        last_renderer = backend;
+      }
+      if (!gpu_drawn) {
+        // A failed shader pass may have drawn partially. Clear before fallback.
+        glDisable(GL_SCISSOR_TEST);
+        glClearColor(0, 0, 0, 1);
         glClear(GL_COLOR_BUFFER_BIT);
+        glEnable(GL_SCISSOR_TEST);
+      }
+    }
+    if (!audible || gpu_drawn) {
+      // The full framebuffer was already cleared to opaque black.
+    } else if (mode == Geometry::kWave || mode == Geometry::kRadial) {
+      Geometry::Draw(mode, smooth, width, height, shift_x, shift_y, seconds,
+                     [](const Geometry::Rect& rect) {
+        glClearColor(rect.r, rect.g, rect.b, 1);
+        glScissor(rect.x, rect.y, rect.w, rect.h);
+        glClear(GL_COLOR_BUFFER_BIT);
+      });
+    } else {
+      const float slot = width * 0.88f / levels.size();
+      const float row = height * 0.86f / levels.size();
+      const int bottom = static_cast<int>(height * 0.14f) + shift_y;
+      const auto rect = [width, height](int x, int y, int w, int h) {
+        const int x0 = std::max(0, x);
+        const int y0 = std::max(0, y);
+        const int x1 = std::min(width, x + std::max(1, w));
+        const int y1 = std::min(height, y + std::max(1, h));
+        if (x1 > x0 && y1 > y0) {
+          glScissor(x0, y0, x1 - x0, y1 - y0);
+          glClear(GL_COLOR_BUFFER_BIT);
+        }
       };
-      if (mode == 0) {
-        glClearColor((0.06f + t * 0.08f) * brightness, 0.28f * brightness,
-                     (0.35f + t * 0.08f) * brightness, 1);
-        rect(left + static_cast<int>(i) * slot, bottom, slot * 3 / 5, bar);
-      } else if (mode == 1) {
-        glClearColor(0.28f * brightness, (0.10f + t * 0.18f) * brightness,
-                     0.36f * brightness, 1);
-        rect(left + static_cast<int>(i) * slot, height / 2 + shift_y - bar / 2,
-             slot * 3 / 5, bar);
-      } else {
-        const int row = std::max(1, height * 3 / 4 / static_cast<int>(levels.size()));
-        const int extent = std::max(1, static_cast<int>(smooth[i] * width * 0.65f));
-        glClearColor((0.35f - t * 0.12f) * brightness, 0.22f * brightness,
-                     0.07f * brightness, 1);
-        rect(width / 2 + shift_x - extent / 2,
-             height / 8 + shift_y + static_cast<int>(i) * row, extent, row * 3 / 5);
+      for (size_t i = 0; i < levels.size(); ++i) {
+        const float t = static_cast<float>(i) / levels.size();
+        if (smooth[i] <= 0.005f) continue;
+        const float brightness = 0.20f + 0.80f * smooth[i];
+        const int x = static_cast<int>(width * 0.06f + shift_x + (i + 0.20f) * slot);
+        const int w = std::max(1, static_cast<int>(slot * 0.60f));
+        if (mode == 0) {
+          const int bar = std::max(1, static_cast<int>(smooth[i] * height * 0.70f));
+          glClearColor((0.06f + t * 0.08f) * brightness, 0.28f * brightness,
+                       (0.35f + t * 0.08f) * brightness, 1);
+          rect(x, bottom, w, bar);
+        } else if (mode == 1) {
+          const int bar = std::max(1, static_cast<int>(smooth[i] * height * 0.74f));
+          glClearColor(0.28f * brightness, (0.10f + t * 0.18f) * brightness,
+                       0.36f * brightness, 1);
+          rect(x, height / 2 + shift_y - bar / 2, w, bar);
+        } else {
+          const int extent = std::max(1, static_cast<int>(smooth[i] * width * 0.84f));
+          const int y = static_cast<int>(height * 0.07f + shift_y + (i + 0.20f) * row);
+          const int h = std::max(1, static_cast<int>(row * 0.60f));
+          glClearColor((0.35f - t * 0.12f) * brightness, 0.22f * brightness,
+                       0.07f * brightness, 1);
+          rect(width / 2 + shift_x - extent / 2, y, extent, h);
+        }
       }
     }
   }
 
   glClearColor(clear[0], clear[1], clear[2], clear[3]);
   glScissor(scissor[0], scissor[1], scissor[2], scissor[3]);
-  if (!scissor_enabled) glDisable(GL_SCISSOR_TEST);
+  if (scissor_enabled) glEnable(GL_SCISSOR_TEST);
+  else glDisable(GL_SCISSOR_TEST);
   glColorMask(mask[0], mask[1], mask[2], mask[3]);
   glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(framebuffer));
   return true;

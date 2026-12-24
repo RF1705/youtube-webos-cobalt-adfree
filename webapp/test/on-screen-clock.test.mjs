@@ -8,6 +8,7 @@ import {
   ON_SCREEN_CLOCK_ID,
   ON_SCREEN_CLOCK_MODE_KEY,
   ON_SCREEN_CLOCK_POSITION_KEY,
+  ON_SCREEN_CLOCK_STYLE_KEY,
   formatClockTime,
   getClockPixelShift,
   getDelayUntilNextMinute,
@@ -15,6 +16,7 @@ import {
   normalizeOnScreenClockFormat,
   normalizeOnScreenClockMode,
   normalizeOnScreenClockPosition,
+  normalizeOnScreenClockStyle,
   shouldShowClock
 } from '../src/on-screen-clock-controller.mjs';
 
@@ -250,6 +252,11 @@ test('normalizers accept valid values and fall back on invalid or undefined valu
   assert.equal(normalizeOnScreenClockFormat('12h'), '12h');
   assert.equal(normalizeOnScreenClockFormat('iso'), '24h');
   assert.equal(normalizeOnScreenClockFormat(undefined), '24h');
+
+  assert.equal(normalizeOnScreenClockStyle('framed'), 'framed');
+  assert.equal(normalizeOnScreenClockStyle('plain'), 'plain');
+  assert.equal(normalizeOnScreenClockStyle('glass'), 'framed');
+  assert.equal(normalizeOnScreenClockStyle(undefined), 'framed');
 });
 
 test('formatClockTime formats 24h and 12h edge times and rejects invalid dates', () => {
@@ -351,6 +358,19 @@ test('controller handles mode transitions, body class mutations, live updates, t
   h.doc.dispatchConfigChange(ON_SCREEN_CLOCK_FORMAT_KEY, '12h');
   assert.equal(overlay.textContent, '1:09 PM');
 
+  // Default style is framed; live toggle to plain keeps pixel shift, position, and format.
+  assert.ok(overlay.classList.contains(`${ON_SCREEN_CLOCK_CLASS}--framed`));
+  assert.ok(!overlay.classList.contains(`${ON_SCREEN_CLOCK_CLASS}--plain`));
+  h.doc.dispatchConfigChange(ON_SCREEN_CLOCK_STYLE_KEY, 'plain');
+  assert.ok(overlay.classList.contains(`${ON_SCREEN_CLOCK_CLASS}--plain`));
+  assert.ok(!overlay.classList.contains(`${ON_SCREEN_CLOCK_CLASS}--framed`));
+  assert.ok(overlay.classList.contains(`${ON_SCREEN_CLOCK_CLASS}--bottom-left`));
+  assert.equal(overlay.textContent, '1:09 PM');
+  assert.equal(overlay.style.transform, `translate3d(${shift0.x}px, ${shift0.y}px, 0)`);
+  h.doc.dispatchConfigChange(ON_SCREEN_CLOCK_STYLE_KEY, 'framed');
+  assert.ok(overlay.classList.contains(`${ON_SCREEN_CLOCK_CLASS}--framed`));
+  assert.ok(!overlay.classList.contains(`${ON_SCREEN_CLOCK_CLASS}--plain`));
+
   // Minute timer tick updates text and pixel shift and reschedules.
   const nextDate = new Date(2026, 11, 19, 13, 10, 0, 50);
   h.setNow(nextDate);
@@ -404,20 +424,44 @@ test('controller handles mode transitions, body class mutations, live updates, t
   assert.equal(h.configListenerCount(), 0);
 });
 
-test('config.js defines on-screen clock defaults', () => {
+test('config.js defines on-screen clock defaults and normalizes invalid style', () => {
   const source = readFileSync(new URL('../src/config.js', import.meta.url), 'utf8').replace(
     /export function /g,
     'function '
   );
   const context = vm.createContext({
+    CustomEvent: class CustomEvent {
+      constructor(type, init) {
+        this.type = type;
+        this.detail = init?.detail;
+      }
+    },
     window: { localStorage: {}, dispatchEvent() {} },
     document: { dispatchEvent() {} },
     console: { info() {}, warn() {}, error() {} }
   });
-  vm.runInContext(`${source}\nthis.__configRead = configRead;`, context);
+  vm.runInContext(`${source}\nthis.__configRead = configRead;\nthis.__configWrite = configWrite;`, context);
   assert.equal(context.__configRead('onScreenClockMode'), 'off');
   assert.equal(context.__configRead('onScreenClockPosition'), 'top-right');
   assert.equal(context.__configRead('onScreenClockFormat'), '24h');
+  assert.equal(context.__configRead('onScreenClockStyle'), 'framed');
+  context.__configWrite('onScreenClockStyle', 'invalid');
+  assert.equal(context.__configRead('onScreenClockStyle'), 'framed');
+  context.__configWrite('onScreenClockStyle', 'plain');
+  assert.equal(context.__configRead('onScreenClockStyle'), 'plain');
+
+  const invalidContext = vm.createContext({
+    window: {
+      localStorage: {
+        'ytaf-configuration-cobalt-adfree-v2': JSON.stringify({ onScreenClockStyle: 'neon' })
+      },
+      dispatchEvent() {}
+    },
+    document: { dispatchEvent() {} },
+    console: { info() {}, warn() {}, error() {} }
+  });
+  vm.runInContext(`${source}\nthis.__configRead = configRead;`, invalidContext);
+  assert.equal(invalidContext.__configRead('onScreenClockStyle'), 'framed');
 });
 
 test('on-screen-clock.css respects Cobalt constraints and adblock-main.js wires startup', () => {
@@ -431,6 +475,12 @@ test('on-screen-clock.css respects Cobalt constraints and adblock-main.js wires 
   for (const pos of ['top-right', 'top-left', 'bottom-left', 'bottom-right']) {
     assert.match(css, new RegExp(`\\.ytaf-on-screen-clock--${pos}\\s*\\{`));
   }
+  const plainMatch = css.match(/\.ytaf-on-screen-clock--plain\s*\{([^}]+)\}/);
+  assert.ok(plainMatch, 'expected .ytaf-on-screen-clock--plain rule');
+  assert.match(plainMatch[1], /background:\s*transparent/);
+  assert.match(plainMatch[1], /border:\s*0/);
+  assert.match(plainMatch[1], /padding:\s*0/);
+  assert.match(plainMatch[1], /text-shadow:\s*0 1px 4px rgba\(0,\s*0,\s*0,\s*0\.92\)/);
 
   const mainSource = readFileSync(new URL('../src/adblock-main.js', import.meta.url), 'utf8');
   assert.match(mainSource, /import\s*\{\s*userScriptStartOnScreenClock\s*\}\s*from\s*'\.\/on-screen-clock\.js';/);

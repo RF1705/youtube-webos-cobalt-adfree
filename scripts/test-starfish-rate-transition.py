@@ -200,6 +200,7 @@ struct Owner {
   uint64_t request_revision_=0;
   std::unique_ptr<RateReload> pending_reload_;
   double rate_=1, applied_rate_=1, volume_=1;
+  uint64_t volume_revision_=0;
   std::string hdr_payload_, error_;
   std::function<void()> before_rate_hook;
   bool Current(uint64_t g) const { return g == state_.generation() && error_.empty(); }
@@ -213,6 +214,7 @@ SEEK
 TIME
 PAUSE
 RATE
+VOLUME
 TAKE_RELOAD
 SESSION_START
 SYNC_FIRST
@@ -743,8 +745,69 @@ void TestNonDolbyGainAfterPlay() {
   }
 }
 
+void TestVolumeEvents() {
+  for (int kind = 0; kind < 4; ++kind) {
+    Owner owner;
+    if (kind == 1) MakeAac(owner);
+    if (kind >= 2) {
+      owner.audio_.is_opus = false;
+      owner.audio_.is_dolby = true;
+      owner.audio_.dolby_codec = kind == 2 ? kSbMediaAudioCodecAc3 : kSbMediaAudioCodecEac3;
+      owner.audio_.dolby_channels = 6;
+      owner.audio_.dolby_rate = 48000;
+    }
+    const bool pcm = kind < 2;
+    assert(SetYtafNonDolbyGainPercent(70));
+    auto session = ColdSession(owner);
+    owner.Rate(1);
+    session->loaded = true;
+    owner.Step(*session);
+    ++now_us;
+    session->frame_count.fetch_add(1);
+    owner.Step(*session);
+    const char* expected = pcm ? "{\"volume\":70}" : "{\"volume\":100}";
+    auto calls = session->api->volume_calls;
+    // Explicit same-value player request and same-value menu request.
+    owner.Volume(1);
+    owner.Step(*session);
+    assert(session->api->volume_calls == calls + (pcm ? 1 : 0));
+    calls = session->api->volume_calls;
+    assert(SetYtafNonDolbyGainPercent(70));
+    owner.Step(*session);
+    assert(session->api->volume_calls == calls + (pcm ? 1 : 0));
+    calls = session->api->volume_calls;
+    // Repeated native load completion is itself a mixer refresh event.
+    NativeSession::Callback(PF_EVENT_TYPE_STR_STATE_UPDATE__LOADCOMPLETED,
+                              0, nullptr, session.get());
+    owner.Step(*session);
+    assert(session->api->volume_calls == calls + (pcm ? 1 : 0));
+    calls = session->api->volume_calls;
+    // Resolution changes in the same session, including native feed retry.
+    auto packet = Packet(2100000, true);
+    packet.buffer->info.frame_width = 1280;
+    packet.buffer->info.frame_height = 720;
+    assert(owner.state_.Enqueue(session->generation, Stream::kVideo,
+        {packet}) == State::EnqueueResult::kAccepted);
+    session->api->full_stream = 1;
+    owner.Step(*session);
+    assert(session->api->volume_calls == calls);
+    session->api->full_stream = 0;
+    owner.Step(*session);
+    assert(session->api->volume_calls == calls + (pcm ? 1 : 0));
+    calls = session->api->volume_calls;
+    session->frame_count.fetch_add(1);
+    owner.Step(*session);
+    assert(session->api->volume_calls == calls + (pcm ? 1 : 0));
+    assert(session->api->last_volume == expected);
+    calls = session->api->volume_calls;
+    for (int i = 0; i < 10; ++i) owner.Step(*session);
+    assert(session->api->volume_calls == calls && owner.error_.empty());
+  }
+}
+
 int main() {
   TestNonDolbyGain();
+  TestVolumeEvents();
   TestNonDolbyGainAfterPlay();
   unsetenv("YTAF_DOLBY_PASSTHROUGH");
   unsetenv("YTAF_DOLBY_ATMOS");
@@ -852,6 +915,7 @@ for marker, signature in (
     ('TIME', '  SbTime Time('),
     ('PAUSE', '  void Pause(bool paused)'),
     ('RATE', '  void Rate(double rate)'),
+    ('VOLUME', '  void Volume(double volume)'),
     ('TAKE_RELOAD', '  std::unique_ptr<RateReload> TakeRateReload('),
     ('SESSION_START', '  SbTime SessionStart()'),
     ('SYNC_FIRST', '  void SyncRetargetedFirstPackets()'),

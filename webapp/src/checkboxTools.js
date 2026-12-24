@@ -160,12 +160,24 @@ function remove(name) {
   sliceDiv.removeEventListener('click', callbacks[sliceDiv.tabIndex]);
 }
 
+function setChecked(name, checked) {
+  if (!name) return;
+  const sliceDiv = document.querySelector('#' + name);
+  if (!sliceDiv) return;
+  if (checked) {
+    sliceDiv.setAttribute('checked', 'checked');
+  } else {
+    sliceDiv.removeAttribute('checked');
+  }
+}
+
 export const checkboxTools = {
   add: add,
   isChecked: isChecked,
   toggleCheck: toggleCheck,
   check: check,
   uncheck: uncheck,
+  setChecked: setChecked,
   setCallback: setCallback,
   remove: remove
 };

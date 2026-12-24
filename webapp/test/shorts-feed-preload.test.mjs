@@ -1,3 +1,4 @@
+import { rememberChannel } from '../src/sponsorblock-policy.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
@@ -20,6 +21,7 @@ function parser(enabled = false, downstream = false) {
   const context = vm.createContext({
     ...filters,
     ...adFilters,
+    rememberChannel,
     stripSponsoredQrCodePopups,
     HIDE_ENDSCREEN_CARDS_CONFIG_KEY,
     stripEndscreenCards,

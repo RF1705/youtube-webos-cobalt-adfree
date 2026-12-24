@@ -64,7 +64,7 @@ class BackgroundAudioVisualizerGeometry {
       // Three layers, 72 connected short columns each (216 rectangles).
       // Smoothly interpolate adjacent FFT bins and taper towards the edges.
       const int segments = 72;
-      const float span = width * 0.76f;
+      const float span = width * 0.88f;
       const float step = span / segments;
       const float left = cx - span * 0.5f;
       const float thickness = std::max(1.0f, scale * 0.003f);
@@ -86,7 +86,7 @@ class BackgroundAudioVisualizerGeometry {
           const float shape = std::sin(tau * (2.5f * t) + layer * 0.52f +
                                        static_cast<float>(seconds * tau / 15.0));
           const float y = cy + (layer - 1) * scale * 0.012f +
-              envelope * shape * level * scale * (0.25f - layer * 0.036f);
+              envelope * shape * level * scale * (0.34f - layer * 0.045f);
           const float light = 0.16f + 0.84f * level;
           box(left + (i - 1) * step, std::min(previous_y, y) - thickness * 0.5f,
               step + 1, std::abs(y - previous_y) + thickness,
@@ -103,7 +103,7 @@ class BackgroundAudioVisualizerGeometry {
     float bass = 0;
     for (unsigned i = 0; i < 6; ++i) bass += Level(levels[i]) / 6;
     const float rotation = static_cast<float>(seconds * tau / 60.0);
-    const float inner = scale * (0.15f + 0.045f * bass);
+    const float inner = scale * (0.17f + 0.05f * bass);
     const float mark = std::max(1.0f, scale * 0.008f);
     const float ring_mark = std::max(1.0f, scale * 0.004f);
     const float ring_light = 0.12f + 0.48f * bass;
@@ -121,7 +121,7 @@ class BackgroundAudioVisualizerGeometry {
       const float hue = 0.5f + 0.5f * std::cos(tau * i / levels.size());
       const float light = 0.16f + 0.84f * level;
       const int count = 1 + static_cast<int>(level * 7);
-      const float radius_step = scale * 0.025f;
+      const float radius_step = scale * 0.030f;
       for (int j = 0; j < count; ++j) {
         const float radius = inner + j * radius_step;
         const float fade = 1.0f - 0.30f * j / 7;

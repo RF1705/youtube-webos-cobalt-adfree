@@ -2,6 +2,7 @@
 #define STARBOARD_WEBOS_ARM_YTAF_AUDIO_GAIN_H_
 
 #include <atomic>
+#include <cstdint>
 
 namespace starboard {
 namespace shared {
@@ -14,9 +15,16 @@ inline std::atomic<int>& YtafNonDolbyGainPercent() {
   return gain;
 }
 
+// Every accepted setting request is an event, even if its value is unchanged.
+inline std::atomic<uint64_t>& YtafNonDolbyGainRevision() {
+  static std::atomic<uint64_t> revision{0};
+  return revision;
+}
+
 inline bool SetYtafNonDolbyGainPercent(int percent) {
   if (percent < 0 || percent > 100) return false;
   YtafNonDolbyGainPercent().store(percent, std::memory_order_relaxed);
+  YtafNonDolbyGainRevision().fetch_add(1, std::memory_order_release);
   return true;
 }
 

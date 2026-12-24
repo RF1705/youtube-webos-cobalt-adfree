@@ -2,8 +2,11 @@ const CONFIG_KEY = 'ytaf-configuration-cobalt-adfree-v2';
 const defaultConfig = {
   enableAdBlock: true,
   startupPage: 'home',
+  muteStartupSound: false,
   enableSponsoredQrCodeBlock: true,
   enableSponsorBlock: true,
+  sponsorBlockActions: {},
+  sponsorBlockExcludedChannels: [],
   enableSponsorBlockSponsor: true,
   enableSponsorBlockIntro: true,
   enableSponsorBlockOutro: true,
@@ -21,6 +24,7 @@ const defaultConfig = {
   nonDolbyGainPercent: 70,
   blueVisualizerGesture: 1,
   blueScreenOffGesture: 2,
+  visualizerAutoStartMinutes: 0,
   disableAv1: false,
   oledBlackTheme: false,
   hideEndscreenCards: false,
@@ -29,9 +33,145 @@ const defaultConfig = {
   enableDeArrowThumbnails: true,
   hideYouTubeLogo: false,
   onScreenClockMode: 'off',
+  onScreenClockLastActiveMode: 'always',
   onScreenClockPosition: 'top-right',
-  onScreenClockFormat: '24h'
+  onScreenClockFormat: '24h',
+  onScreenClockStyle: 'framed',
+  buttonMappings: {
+    red: { short: 'unassigned', double: 'unassigned', long: 'unassigned' },
+    yellow: { short: 'unassigned', double: 'unassigned', long: 'unassigned' },
+    blue: { short: 'visualizer', double: 'screen_off', long: 'unassigned' },
+    '0': 'toggle_subtitles',
+    '1': 'speed_down',
+    '2': 'unassigned',
+    '3': 'speed_up',
+    '4': 'unassigned',
+    '5': 'unassigned',
+    '6': 'unassigned',
+    '7': 'unassigned',
+    '8': 'unassigned',
+    '9': 'unassigned'
+  }
 };
+
+const VISUALIZER_AUTO_START_VALID_MINUTES = [0, 15, 30, 45, 60];
+const ON_SCREEN_CLOCK_ACTIVE_MODES = ['always', 'menus', 'watch'];
+const ON_SCREEN_CLOCK_STYLES = ['framed', 'plain'];
+const BUTTON_COLOR_KEYS = ['red', 'yellow', 'blue'];
+const BUTTON_COLOR_GESTURES = ['short', 'double', 'long'];
+const BUTTON_DIGIT_KEYS = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9'];
+const BUTTON_WEBAPP_ACTIONS = [
+  'play_pause',
+  'refresh_page',
+  'seek_backward_10',
+  'seek_forward_10',
+  'speed_down',
+  'speed_up',
+  'toggle_subtitles',
+  'toggle_oled_theme',
+  'sponsorblock_skip',
+  'toggle_clock'
+];
+const BUTTON_COLOR_ACTIONS = [
+  'unassigned',
+  'visualizer',
+  'screen_off',
+  ...BUTTON_WEBAPP_ACTIONS
+];
+const BUTTON_DIGIT_ACTIONS = ['unassigned', ...BUTTON_WEBAPP_ACTIONS];
+const LEGACY_BLUE_GESTURE_NAMES = { 1: 'short', 2: 'double', 3: 'long' };
+
+function cloneDefaultButtonMappings() {
+  return {
+    red: { ...defaultConfig.buttonMappings.red },
+    yellow: { ...defaultConfig.buttonMappings.yellow },
+    blue: { ...defaultConfig.buttonMappings.blue },
+    '0': defaultConfig.buttonMappings['0'],
+    '1': defaultConfig.buttonMappings['1'],
+    '2': defaultConfig.buttonMappings['2'],
+    '3': defaultConfig.buttonMappings['3'],
+    '4': defaultConfig.buttonMappings['4'],
+    '5': defaultConfig.buttonMappings['5'],
+    '6': defaultConfig.buttonMappings['6'],
+    '7': defaultConfig.buttonMappings['7'],
+    '8': defaultConfig.buttonMappings['8'],
+    '9': defaultConfig.buttonMappings['9']
+  };
+}
+
+function normalizeButtonMappingsConfig(value) {
+  const result = cloneDefaultButtonMappings();
+  if (!value || typeof value !== 'object') {
+    return result;
+  }
+  for (const color of BUTTON_COLOR_KEYS) {
+    const rawColor = value[color];
+    if (rawColor && typeof rawColor === 'object') {
+      for (const gesture of BUTTON_COLOR_GESTURES) {
+        const candidate = rawColor[gesture];
+        result[color][gesture] = BUTTON_COLOR_ACTIONS.includes(candidate)
+          ? candidate
+          : defaultConfig.buttonMappings[color][gesture];
+      }
+    }
+  }
+  for (const digit of BUTTON_DIGIT_KEYS) {
+    const candidate = value[digit];
+    result[digit] = BUTTON_DIGIT_ACTIONS.includes(candidate)
+      ? candidate
+      : defaultConfig.buttonMappings[digit];
+  }
+  return result;
+}
+
+function migrateLegacyBlueConfig(cfg) {
+  const migrated = cloneDefaultButtonMappings();
+  const hasLegacy =
+    cfg &&
+    (cfg.blueVisualizerGesture !== undefined ||
+      cfg.blueScreenOffGesture !== undefined);
+  if (!hasLegacy) {
+    return migrated;
+  }
+  const valid = [0, 1, 2, 3];
+  const visualizer = valid.includes(cfg.blueVisualizerGesture)
+    ? cfg.blueVisualizerGesture
+    : 1;
+  let screenOff = valid.includes(cfg.blueScreenOffGesture)
+    ? cfg.blueScreenOffGesture
+    : 2;
+  if (visualizer !== 0 && visualizer === screenOff) {
+    screenOff = 0;
+  }
+  migrated.blue = {
+    short: 'unassigned',
+    double: 'unassigned',
+    long: 'unassigned'
+  };
+  if (LEGACY_BLUE_GESTURE_NAMES[visualizer]) {
+    migrated.blue[LEGACY_BLUE_GESTURE_NAMES[visualizer]] = 'visualizer';
+  }
+  if (LEGACY_BLUE_GESTURE_NAMES[screenOff]) {
+    migrated.blue[LEGACY_BLUE_GESTURE_NAMES[screenOff]] = 'screen_off';
+  }
+  return migrated;
+}
+
+function normalizeConfigValue(key, value) {
+  if (key === 'visualizerAutoStartMinutes') {
+    return VISUALIZER_AUTO_START_VALID_MINUTES.includes(value) ? value : 0;
+  }
+  if (key === 'onScreenClockLastActiveMode') {
+    return ON_SCREEN_CLOCK_ACTIVE_MODES.includes(value) ? value : 'always';
+  }
+  if (key === 'onScreenClockStyle') {
+    return ON_SCREEN_CLOCK_STYLES.includes(value) ? value : 'framed';
+  }
+  if (key === 'buttonMappings') {
+    return normalizeButtonMappingsConfig(value);
+  }
+  return value;
+}
 
 let localConfig = window.__ytafConfigState;
 
@@ -42,7 +182,35 @@ if (!localConfig || typeof localConfig !== 'object') {
     );
   } catch (err) {
     console.warn('Config read failed:', err);
-    localConfig = { ...defaultConfig };
+    localConfig = { ...defaultConfig, buttonMappings: cloneDefaultButtonMappings() };
+  }
+
+  if (localConfig && typeof localConfig === 'object') {
+    if (localConfig.visualizerAutoStartMinutes !== undefined) {
+      localConfig.visualizerAutoStartMinutes = normalizeConfigValue(
+        'visualizerAutoStartMinutes',
+        localConfig.visualizerAutoStartMinutes
+      );
+    }
+    if (localConfig.onScreenClockLastActiveMode !== undefined) {
+      localConfig.onScreenClockLastActiveMode = normalizeConfigValue(
+        'onScreenClockLastActiveMode',
+        localConfig.onScreenClockLastActiveMode
+      );
+    }
+    if (localConfig.onScreenClockStyle !== undefined) {
+      localConfig.onScreenClockStyle = normalizeConfigValue(
+        'onScreenClockStyle',
+        localConfig.onScreenClockStyle
+      );
+    }
+    if (localConfig.buttonMappings === undefined) {
+      localConfig.buttonMappings = migrateLegacyBlueConfig(localConfig);
+    } else {
+      localConfig.buttonMappings = normalizeButtonMappingsConfig(
+        localConfig.buttonMappings
+      );
+    }
   }
 
   window.__ytafConfigState = localConfig;
@@ -57,6 +225,11 @@ export function configRead(key) {
       defaultConfig[key]
     );
     localConfig[key] = defaultConfig[key];
+  } else {
+    const normalized = normalizeConfigValue(key, localConfig[key]);
+    if (normalized !== localConfig[key]) {
+      localConfig[key] = normalized;
+    }
   }
 
   return localConfig[key];
@@ -78,8 +251,9 @@ function dispatchConfigChanged(target, key, value) {
 }
 
 export function configWrite(key, value) {
-  console.info('Setting key', key, 'to', value);
-  localConfig[key] = value;
+  const normalizedValue = normalizeConfigValue(key, value);
+  console.info('Setting key', key, 'to', key === 'sponsorBlockExcludedChannels' ? '[channel exceptions]' : normalizedValue);
+  localConfig[key] = normalizedValue;
   window.__ytafConfigState = localConfig;
   window.localStorage[CONFIG_KEY] = JSON.stringify(localConfig);
 
@@ -95,8 +269,8 @@ export function configWrite(key, value) {
     }
   }
 
-  dispatchConfigChanged(document, key, value);
-  dispatchConfigChanged(window, key, value);
+  dispatchConfigChanged(document, key, normalizedValue);
+  dispatchConfigChanged(window, key, normalizedValue);
 
   return applyResult;
 }

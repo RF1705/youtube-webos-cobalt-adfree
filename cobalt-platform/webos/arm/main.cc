@@ -1,6 +1,7 @@
 #include <time.h>
 
 #include <algorithm>
+#include <cerrno>
 #include <cstdlib>
 #include <cstdio>
 #include <cstring>
@@ -8,6 +9,7 @@
 #include <vector>
 
 #include <fcntl.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -56,6 +58,17 @@ void ApplySystemLocale() {
 }
 
 extern "C" SB_EXPORT_PLATFORM int main(int argc, char** argv) {
+  // Core dumps can consume hundreds of MiB on storage-constrained TVs.
+  // Allow explicit opt-in for crash diagnosis before starting Cobalt.
+  const char* enable_core_dumps = std::getenv("YTAF_ENABLE_CORE_DUMPS");
+  int core_limit_errno = 0;
+  if (!enable_core_dumps || std::strcmp(enable_core_dumps, "1") != 0) {
+    const struct rlimit core_limit = {0, 0};
+    if (setrlimit(RLIMIT_CORE, &core_limit) != 0) {
+      core_limit_errno = errno;
+    }
+  }
+
   // webOS exposes its system PulseAudio server here.  XDG_RUNTIME_DIR points
   // at the compositor runtime owned by root, so libpulse cannot discover the
   // socket automatically and would otherwise fall back to the incompatible
@@ -197,6 +210,11 @@ extern "C" SB_EXPORT_PLATFORM int main(int argc, char** argv) {
         }
       }
     }).detach();
+  }
+
+  if (core_limit_errno != 0) {
+    std::fprintf(stderr, "[YTAF log] warning: failed to disable core dumps (errno=%d)\n",
+                 core_limit_errno);
   }
 
   if (stream_result.stderr_ok) {

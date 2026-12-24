@@ -8,6 +8,12 @@ import {
 } from './sponsorblock-categories.js';
 import { getSponsorBlockSkipTarget } from './sponsorblock-skip-target.mjs';
 
+import {
+  ACTIONS_KEY, EXCLUSIONS_KEY, categoryAction, currentChannel, playbackVideoId,
+  channelAllowsSkip, segmentKey, eligibleSegments
+} from './sponsorblock-policy.mjs';
+import { isNativeBackgroundOverlayActive } from './visualizer-auto-start-controller.mjs';
+
 const sponsorblockAPI = 'https://sponsor.ajay.app/api';
 const markerAttribute = 'data-ytaf-sponsorblock-marker';
 const markerContainerAttribute = 'data-ytaf-sponsorblock-container';
@@ -26,34 +32,16 @@ function categoryLabel(category) {
   return text('sponsorBlock', category);
 }
 
+function actionFor(category) {
+  return categoryAction(configRead(ACTIONS_KEY), category, configRead(categoryConfig[category]));
+}
+
 function enabledCategories() {
-  return categories.filter((category) => configRead(categoryConfig[category]));
+  return categories.filter(category => actionFor(category) !== 'off');
 }
 
 function getCurrentVideoId() {
-  const candidates = [window.location.href, window.location.hash, window.location.search];
-
-  for (const candidate of candidates) {
-    if (!candidate) continue;
-    const match = String(candidate).match(/[?&#]v=([^&#]+)/);
-    if (match && match[1]) {
-      return decodeURIComponent(match[1]).replace(/^v=/, '');
-    }
-  }
-
-  const responseId = window.ytInitialPlayerResponse?.videoDetails?.videoId;
-  if (responseId) return responseId;
-
-  try {
-    const playerResponse = window.ytplayer?.config?.args?.player_response;
-    if (playerResponse) {
-      return JSON.parse(playerResponse)?.videoDetails?.videoId || null;
-    }
-  } catch (err) {
-    console.warn('[SponsorBlock] player_response parse failed:', err);
-  }
-
-  return null;
+  return playbackVideoId(window, document);
 }
 
 function getVideoDuration(video, segments) {
@@ -100,6 +88,40 @@ function normalizeSegments(results, videoId) {
       segment: [Number(entry.segment[0]), Number(entry.segment[1])]
     }))
     .sort((a, b) => a.segment[0] - b.segment[0]);
+}
+
+function extractHighlightTime(results, videoId) {
+  if (!results) return null;
+
+  let segments = [];
+  if (Array.isArray(results)) {
+    if (results[0]?.segment) {
+      segments = results;
+    } else {
+      const match = results.find((entry) => entry.videoID === videoId);
+      segments = Array.isArray(match?.segments) ? match.segments : [];
+    }
+  } else if (Array.isArray(results.segments)) {
+    segments = results.segments;
+  }
+
+  for (let i = 0; i < segments.length; i += 1) {
+    const entry = segments[i];
+    if (
+      entry &&
+      entry.category === 'poi_highlight' &&
+      entry.actionType === 'poi' &&
+      Array.isArray(entry.segment) &&
+      entry.segment.length >= 1
+    ) {
+      const time = Number(entry.segment[0]);
+      if (Number.isFinite(time) && time >= 0) {
+        return time;
+      }
+    }
+  }
+
+  return null;
 }
 
 function requestJSON(url, onSuccess, onFailure) {
@@ -252,6 +274,7 @@ class SponsorBlockController {
   active = true;
   videoID = null;
   segments = [];
+  highlightTime = null;
   skippableCategories = [];
   fetchStatus = 'idle';
   fetchError = '';
@@ -272,33 +295,45 @@ class SponsorBlockController {
   isProcessing = false;
   attachVideoTimeout = null;
   nextSkipTimeout = null;
+  nextSkipDeadline = null;
   skipPollInterval = null;
   skipHandler = null;
   markerHandler = null;
   configChangeHandler = null;
   requestToken = 0;
   skipped = {};
+  prompted = {};
+  pendingPrompt = null;
+  promptNode = null;
+  promptUiBlocked = false;
 
   start() {
     this.syncVideoState();
-    this.observePlayerUI();
+    this.startSkipPoller();
+    if (configRead('enableSponsorBlock')) this.observePlayerUI();
     window.addEventListener('hashchange', () => this.syncVideoState(), true);
     document.addEventListener('yt-navigate-finish', () => this.syncVideoState(), true);
     this.configChangeHandler = (event) => {
       const key = event?.detail?.key;
-      if (key !== 'enableSponsorBlock' && !Object.values(categoryConfig).includes(key)) return;
+      if (key !== 'enableSponsorBlock' && key !== ACTIONS_KEY && key !== EXCLUSIONS_KEY && !Object.values(categoryConfig).includes(key)) return;
 
       // Reload the current video so enabled categories, markers and skipping agree.
-      this.syncVideoState();
+      this.clearPrompt();
       const currentVideoId = getCurrentVideoId();
       if (configRead('enableSponsorBlock') && currentVideoId) {
         this.loadVideo(currentVideoId);
-      }
+        this.attachVideo();
+      } else this.reset();
     };
     document.addEventListener('ytaf-config-changed', this.configChangeHandler, true);
+    document.addEventListener('ytaf-ui-visibility-changed', event => {
+      this.promptUiBlocked = Boolean(event.detail?.open);
+      if (this.promptUiBlocked) this.clearPrompt();
+    });
   }
 
   destroy() {
+    this.clearPrompt();
     this.active = false;
     this.requestToken += 1;
 
@@ -314,10 +349,7 @@ class SponsorBlockController {
     this.progressSegment = null;
     this.removeOverlay();
 
-    if (this.nextSkipTimeout) {
-      window.clearTimeout(this.nextSkipTimeout);
-      this.nextSkipTimeout = null;
-    }
+    this.cancelSkipTimer();
     if (this.skipPollInterval) {
       window.clearInterval(this.skipPollInterval);
       this.skipPollInterval = null;
@@ -350,19 +382,22 @@ class SponsorBlockController {
     }
 
     const nextVideoId = getCurrentVideoId();
-    if (!nextVideoId) return;
-
-    this.attachVideo();
-    if (nextVideoId !== this.videoID) {
-      this.loadVideo(nextVideoId);
+    if (!nextVideoId) {
+      if (this.videoID) this.reset();
       return;
     }
+
+    if (nextVideoId !== this.videoID) this.loadVideo(nextVideoId);
+    this.attachVideo();
   }
 
   reset() {
+    this.clearPrompt();
+    this.prompted = {};
     this.requestToken += 1;
     this.videoID = null;
     this.segments = [];
+    this.highlightTime = null;
     this.skippableCategories = [];
     this.fetchStatus = 'disabled';
     this.fetchError = '';
@@ -385,10 +420,7 @@ class SponsorBlockController {
       window.cancelAnimationFrame(this.markerCheckFrame);
       this.markerCheckFrame = null;
     }
-    if (this.nextSkipTimeout) {
-      window.clearTimeout(this.nextSkipTimeout);
-      this.nextSkipTimeout = null;
-    }
+    this.cancelSkipTimer();
   }
 
   observePlayerUI() {
@@ -447,6 +479,7 @@ class SponsorBlockController {
 
       this.isProcessing = true;
       try {
+        if (this.videoID && this.video && this.video.isConnected === false) this.attachVideo();
         this.checkForProgressBar();
       } finally {
         this.isProcessing = false;
@@ -585,6 +618,7 @@ class SponsorBlockController {
       }
     }
 
+    this.clearPrompt();
     this.video = nextVideo;
     this.skipHandler = () => this.scheduleSkip();
     this.markerHandler = () => this.queueProgressBarCheck();
@@ -599,9 +633,13 @@ class SponsorBlockController {
   }
 
   loadVideo(videoId) {
+    this.clearPrompt();
+    this.prompted = {};
+    this.cancelSkipTimer();
     const requestToken = ++this.requestToken;
     this.videoID = videoId;
     this.segments = [];
+    this.highlightTime = null;
     this.skipped = {};
     this.fetchStatus = 'fetching';
     this.fetchError = '';
@@ -614,10 +652,11 @@ class SponsorBlockController {
     this.progressBar = null;
     this.progressSegment = null;
 
-    const categoryParams = enabledCategories()
+    const requestCategories = [...enabledCategories(), 'poi_highlight'];
+    const categoryParams = requestCategories
       .map((category) => `category=${encodeURIComponent(category)}`)
       .join('&');
-    const actionParams = 'actionType=skip';
+    const actionParams = 'actionType=skip&actionType=poi';
     this.requestUrl = `${sponsorblockAPI}/skipSegments?videoID=${encodeURIComponent(
       videoId
     )}&${categoryParams}&${actionParams}`;
@@ -636,6 +675,7 @@ class SponsorBlockController {
     this.lastBody = String(body || '').substring(0, 180);
     this.responseCount = Array.isArray(results) ? results.length : results ? 1 : 0;
     this.segments = normalizeSegments(results, this.videoID);
+    this.highlightTime = extractHighlightTime(results, this.videoID);
     this.skippableCategories = enabledCategories();
     this.fetchStatus = this.segments.length ? 'segments-loaded' : 'no-segments';
     this.fetchError = '';
@@ -652,6 +692,7 @@ class SponsorBlockController {
     this.fetchStatus = 'fetch-error';
     this.fetchError = err?.message || String(err);
     this.segments = [];
+    this.highlightTime = null;
     console.warn('[SponsorBlock] fetch failed:', err);
   }
 
@@ -767,113 +808,160 @@ class SponsorBlockController {
     this.checkForProgressBar();
   }
 
-  skipCurrentSegment() {
-    if (!this.video || !this.segments.length) return;
+  clearPrompt() {
+    this.promptNode?.parentNode?.removeChild(this.promptNode);
+    this.promptNode = null;
+    this.pendingPrompt = null;
+  }
 
-    const currentTime = this.video.currentTime;
-    const activeSegment = this.segments.find((segment) => {
-      const start = segment.segment[0];
-      const end = segment.segment[1];
-      return currentTime >= start - 0.25 && currentTime < end - 0.15;
+  canSkip() {
+    if (!this.videoID || !this.active || !configRead('enableSponsorBlock') || !this.video ||
+        this.video.paused || this.video.ended || this.video.seeking ||
+        this.videoID !== getCurrentVideoId()) return false;
+    const exceptions = configRead(EXCLUSIONS_KEY);
+    return !exceptions?.length || channelAllowsSkip(exceptions, currentChannel(window, document, this.videoID));
+  }
+
+  canPrompt() {
+    if (this.promptUiBlocked || isNativeBackgroundOverlayActive(window)) return false;
+    const focus = document.activeElement;
+    if (focus?.closest?.('input, textarea, select, [contenteditable="true"], [role="textbox"]')) return false;
+    return !Array.from(document.querySelectorAll('[role="dialog"], [aria-modal="true"]')).some(node => {
+      const style = window.getComputedStyle(node);
+      return style.display !== 'none' && style.visibility !== 'hidden' &&
+        node.getClientRects().length && node.getAttribute('aria-hidden') !== 'true';
     });
-
-    if (!activeSegment) return;
-
-    const key = `${activeSegment.category}:${activeSegment.segment[0]}:${activeSegment.segment[1]}`;
-    if (this.skipped[key]) return;
-    this.skipped[key] = true;
-
-    const skipTo = getSponsorBlockSkipTarget(
-      activeSegment.segment[1] + 0.01,
-      this.video.duration,
-      currentTime
-    );
-    if (skipTo !== null) this.video.currentTime = skipTo;
-    this.lastSkipText = `${activeSegment.category} ${activeSegment.segment[0].toFixed(
-      1
-    )}-${activeSegment.segment[1].toFixed(1)}`;
-
-    showNotification(`${text('sponsorBlock', 'skipping')} ${categoryLabel(activeSegment.category)}`, 1600, 'yellow');
   }
 
-  scheduleSkip() {
-    if (this.nextSkipTimeout) {
-      window.clearTimeout(this.nextSkipTimeout);
-      this.nextSkipTimeout = null;
-    }
-
-    if (!this.active || !this.video || this.video.paused) return;
-
-    const nextSegments = this.getNextSkippableSegments();
-    if (!nextSegments.length) return;
-
-    const [segment] = nextSegments;
-    const [start, end] = segment.segment;
-    const delay = Math.max(0, (start - this.video.currentTime) * 1000);
-
-    this.nextSkipTimeout = window.setTimeout(() => {
-      if (!this.active || !this.video || this.video.paused) return;
-
-      const activeSegments = this.getActiveSkippableSegments();
-      if (!activeSegments.length) {
-        this.scheduleSkip();
-        return;
-      }
-
-      const skipEnd = activeSegments.reduce(
-        (latestEnd, activeSegment) => Math.max(latestEnd, activeSegment.segment[1]),
-        end
-      );
-      this.lastSkipText = `${activeSegments[0].category} ${start.toFixed(
-        1
-      )}-${skipEnd.toFixed(1)}`;
-      activeSegments.forEach((activeSegment) => {
-        const key = `${activeSegment.category}:${activeSegment.segment[0]}:${activeSegment.segment[1]}`;
-        this.skipped[key] = true;
-      });
-      const skipTo = getSponsorBlockSkipTarget(
-        skipEnd,
-        this.video.duration,
-        this.video.currentTime
-      );
-      if (skipTo !== null) this.video.currentTime = skipTo;
-      showNotification(`${text('sponsorBlock', 'skipping')} ${categoryLabel(activeSegments[0].category)}`, 1600, 'yellow');
-      this.scheduleSkip();
-    }, delay);
+  showPrompt(segment) {
+    const button = document.createElement('button');
+    button.className = 'ytaf-sponsorblock-prompt';
+    button.tabIndex = -1;
+    button.textContent = text('sponsorBlock', 'askSkip').replace('{category}', categoryLabel(segment.category));
+    button.style.borderLeftColor = categoryColors[segment.category] || '#00d400';
+    button.addEventListener('mousedown', event => event.preventDefault());
+    button.addEventListener('click', event => {
+      event.preventDefault();
+      event.stopPropagation();
+      this.confirmPrompt();
+    });
+    this.pendingPrompt = {segment, token: this.requestToken, video: this.video};
+    this.promptNode = button;
+    this.prompted[segmentKey(segment)] = true;
+    document.body.appendChild(button);
   }
 
-  isSegmentSkippable(segment) {
-    if (!this.skippableCategories.includes(segment.category)) return false;
-    if (segment.actionType && segment.actionType !== 'skip') return false;
+  confirmPrompt() {
+    const pending = this.pendingPrompt;
+    if (!pending) return false;
+    const {segment, token, video} = pending;
+    const time = this.video?.currentTime;
+    this.clearPrompt();
+    if (token !== this.requestToken || video !== this.video || !this.canSkip() ||
+        !this.canPrompt() || actionFor(segment.category) !== 'ask' ||
+        time < segment.segment[0] || time >= segment.segment[1] - 0.15) return false;
+    return this.performSkip([segment]);
+  }
+
+  performSkip(segments) {
+    const currentTime = this.video.currentTime;
+    const end = Math.max(...segments.map(segment => segment.segment[1]));
+    const target = getSponsorBlockSkipTarget(end, this.video.duration, currentTime);
+    if (target === null || target <= currentTime) return false;
+    segments.forEach(segment => { this.skipped[segmentKey(segment)] = true; });
+    this.video.currentTime = target;
+    this.lastSkipText = `${segments[0].category} ${currentTime.toFixed(1)}-${end.toFixed(1)}`;
+    showNotification(`${text('sponsorBlock', 'skipping')} ${categoryLabel(segments[0].category)}`, 1600, 'yellow');
     return true;
   }
 
-  getNextSkippableSegments() {
-    if (!this.video || !this.segments) return [];
-    const currentTime = this.video.currentTime;
-    return this.segments
-      .filter(
-        (segment) =>
-          this.isSegmentSkippable(segment) &&
-          !this.skipped[`${segment.category}:${segment.segment[0]}:${segment.segment[1]}`] &&
-          segment.segment[0] > currentTime - 0.3 &&
-          segment.segment[1] > currentTime - 0.3
-      )
-      .sort((a, b) => a.segment[0] - b.segment[0]);
+  skipCurrentSegment() {
+    if (!this.canSkip()) return false;
+    const {auto} = eligibleSegments(this.segments, this.video.currentTime, actionFor, this.skipped, this.prompted);
+    return auto.length ? this.performSkip(auto) : this.confirmPrompt();
   }
 
-  getActiveSkippableSegments() {
-    if (!this.video || !this.segments) return [];
-    const currentTime = this.video.currentTime;
-    return this.segments
-      .filter(
+  manualSkipOrHighlight() {
+    if (!this.videoID || !this.active || !this.video || this.video.ended ||
+        this.videoID !== getCurrentVideoId()) {
+      return false;
+    }
+    if (this.pendingPrompt && this.confirmPrompt()) {
+      return 'skipped';
+    }
+    const currentTime = Number(this.video.currentTime);
+    if (Number.isFinite(currentTime)) {
+      const matching = this.segments.filter(
         (segment) =>
-          this.isSegmentSkippable(segment) &&
-          !this.skipped[`${segment.category}:${segment.segment[0]}:${segment.segment[1]}`] &&
-          segment.segment[0] <= currentTime + 0.3 &&
-          segment.segment[1] > currentTime - 0.3
-      )
-      .sort((a, b) => a.segment[0] - b.segment[0]);
+          segment &&
+          Array.isArray(segment.segment) &&
+          currentTime >= segment.segment[0] &&
+          currentTime < segment.segment[1] - 0.15
+      );
+      if (matching.length && this.performSkip(matching)) {
+        return 'skipped';
+      }
+      if (Number.isFinite(this.highlightTime) && this.highlightTime >= 0) {
+        const duration = Number(this.video.duration);
+        const target =
+          Number.isFinite(duration) && duration > 0
+            ? Math.max(0, Math.min(duration - 0.1, this.highlightTime))
+            : this.highlightTime;
+        if (Math.abs(currentTime - target) >= 0.5) {
+          this.video.currentTime = target;
+          showNotification(text('sponsorBlock', 'highlightJump'), 1600, 'yellow');
+          return 'highlight';
+        }
+      }
+    }
+    showNotification(text('sponsorBlock', 'noSegmentToSkip'), 1600, 'yellow');
+    return false;
+  }
+
+  cancelSkipTimer() {
+    if (this.nextSkipTimeout !== null) window.clearTimeout(this.nextSkipTimeout);
+    this.nextSkipTimeout = null;
+    this.nextSkipDeadline = null;
+  }
+
+  scheduleSkip() {
+    if (!this.canSkip()) {
+      this.cancelSkipTimer();
+      this.clearPrompt();
+      return;
+    }
+    const time = this.video.currentTime;
+    if (this.pendingPrompt) {
+      const [start, end] = this.pendingPrompt.segment.segment;
+      if (time < start || time >= end - 0.15 || !this.canPrompt()) this.clearPrompt();
+      else return;
+    }
+    const {ask, auto} = eligibleSegments(this.segments, time, actionFor, this.skipped, this.prompted);
+    if (ask && this.canPrompt()) {
+      this.cancelSkipTimer();
+      this.showPrompt(ask);
+      return;
+    }
+    if (auto.length) {
+      this.cancelSkipTimer();
+      if (this.performSkip(auto)) return;
+    }
+
+    const next = this.segments.find(segment =>
+      actionFor(segment.category) === 'auto' && !this.skipped[segmentKey(segment)] &&
+      segment.segment[0] > time);
+    if (!next) { this.cancelSkipTimer(); return; }
+    const delay = (next.segment[0] - time) * 1000 / Math.max(0.1, this.video.playbackRate || 1);
+    const deadline = Date.now() + delay;
+    if (this.nextSkipTimeout !== null && Math.abs(this.nextSkipDeadline - deadline) < 150) return;
+    this.cancelSkipTimer();
+    this.nextSkipDeadline = deadline;
+    const token = this.requestToken;
+    this.nextSkipTimeout = window.setTimeout(() => {
+      this.nextSkipTimeout = null;
+      this.nextSkipDeadline = null;
+      if (token === this.requestToken) this.scheduleSkip();
+    }, delay);
   }
 
   startSkipPoller() {
@@ -881,7 +969,10 @@ class SponsorBlockController {
 
     this.skipPollInterval = window.setInterval(() => {
       try {
-        this.scheduleSkip();
+        if (!configRead('enableSponsorBlock')) return;
+        const id = getCurrentVideoId();
+        if (id !== this.videoID) this.syncVideoState();
+        else if (id) this.scheduleSkip();
       } catch (err) {
         console.warn('[SponsorBlock] skip poll failed:', err);
       }

@@ -39,3 +39,11 @@
   bottom: 24px;
   right: 34px;
 }
+
+.ytaf-on-screen-clock--plain {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.92);
+}
