@@ -45,12 +45,60 @@ class Mock final : public cdm::ContentDecryptionModule_10 {
   }
   void GetStatusForPolicy(uint32_t, const cdm::Policy&) override { std::abort(); }
   void SetServerCertificate(uint32_t, const uint8_t*, uint32_t) override { std::abort(); }
-  void CreateSessionAndGenerateRequest(uint32_t, cdm::SessionType, cdm::InitDataType, const uint8_t*, uint32_t) override { std::abort(); }
+  void CreateSessionAndGenerateRequest(uint32_t promise, cdm::SessionType session,
+      cdm::InitDataType type, const uint8_t* data, uint32_t size) override {
+    assert(promise == 1 && session == cdm::kTemporary && type == cdm::kCenc);
+    assert(data && size > 42);
+    auto be32 = [&](unsigned i) {
+      return (uint32_t(data[i]) << 24) | (uint32_t(data[i + 1]) << 16) |
+             (uint32_t(data[i + 2]) << 8) | data[i + 3];
+    };
+    assert(be32(0) == size && std::memcmp(data + 4, "pssh", 4) == 0);
+    assert(be32(8) == 0 && be32(28) == size - 32);
+    const uint8_t pr[] = {0x9a,0x04,0xf0,0x79,0x98,0x40,0x42,0x86,
+                          0xab,0x92,0xe6,0x5b,0xe0,0x88,0x5f,0x95};
+    assert(std::memcmp(data + 12, pr, sizeof(pr)) == 0);
+    assert((uint32_t(data[32]) | (uint32_t(data[33]) << 8) |
+           (uint32_t(data[34]) << 16) | (uint32_t(data[35]) << 24)) == size - 32);
+    assert(data[36] == 1 && data[37] == 0 && data[38] == 1 && data[39] == 0);
+    assert((unsigned(data[40]) | (unsigned(data[41]) << 8)) == size - 42);
+    assert(data[42] == '<' && data[43] == 0);
+    assert(!session_open_);
+    if (Is("session-reject")) {
+      host_->OnRejectPromise(promise, cdm::kExceptionTypeError, 52,
+                             "private-test-value", 18);
+      return;
+    }
+    if (Is("session-timeout")) return;
+    session_open_ = true;
+    if (Is("session-timer")) { host_->SetTimer(1, this); return; }
+    EmitSessionCallbacks();
+  }
   void LoadSession(uint32_t, cdm::SessionType, const char*, uint32_t) override { std::abort(); }
   void UpdateSession(uint32_t, const char*, uint32_t, const uint8_t*, uint32_t) override { std::abort(); }
-  void CloseSession(uint32_t, const char*, uint32_t) override { std::abort(); }
+  void CloseSession(uint32_t promise, const char* id, uint32_t size) override {
+    assert(promise == 2 && session_open_ && size == sizeof(kSession));
+    assert(std::memcmp(id, kSession, size) == 0);
+    if (Is("session-close-reject")) {
+      host_->OnRejectPromise(promise, cdm::kExceptionTypeError, 53, nullptr, 0);
+      return;
+    }
+    if (Is("session-close-timeout")) return;
+    session_open_ = false;
+    if (Is("session-reversed")) {
+      host_->OnSessionClosed(id, size);
+      host_->OnResolvePromise(promise);
+    } else {
+      host_->OnResolvePromise(promise);
+      host_->OnSessionClosed(id, size);
+    }
+  }
   void RemoveSession(uint32_t, const char*, uint32_t) override { std::abort(); }
-  void TimerExpired(void* context) override { assert(context == this); host_->OnInitialized(true); }
+  void TimerExpired(void* context) override {
+    assert(context == this);
+    if (Is("session-timer") && session_open_) EmitSessionCallbacks();
+    else host_->OnInitialized(true);
+  }
   cdm::Status Decrypt(const cdm::InputBuffer_2&, cdm::DecryptedBlock*, cdm::StreamType) override { std::abort(); }
   cdm::Status InitializeAudioDecoder(const cdm::AudioDecoderConfig_2&) override { std::abort(); }
   cdm::Status InitializeVideoDecoder(const cdm::VideoDecoderConfig_2&) override { std::abort(); }
@@ -72,8 +120,27 @@ class Mock final : public cdm::ContentDecryptionModule_10 {
   }
   void Destroy() override { --instances; delete this; }
  private:
+  // Deliberately include a zero byte: a session ID is not a C string.
+  static constexpr char kSession[] = {'s', '\0', 'i', 'd'};
+  void EmitSessionCallbacks() {
+    auto message = [&] {
+      const auto type = Is("session-individualization")
+                            ? cdm::kIndividualizationRequest : cdm::kLicenseRequest;
+      host_->OnSessionMessage(Is("session-mismatch") ? "oops" : kSession,
+                              sizeof(kSession), type, "private-test-value", 18);
+    };
+    if (Is("session-reversed")) message();
+    host_->OnResolveNewSessionPromise(Is("session-wrong-promise") ? 99 : 1,
+                                      kSession, sizeof(kSession));
+    if (!Is("session-reversed")) message();
+    if (Is("session-duplicate-message")) message();
+    host_->OnExpirationChange(kSession, sizeof(kSession), 0);
+    host_->OnSessionKeysChange(kSession, sizeof(kSession), false, nullptr, 0);
+  }
+  bool session_open_ = false;
   cdm::Host_10* host_;
 };
+constexpr char Mock::kSession[];
 }
 
 extern "C" {

@@ -16,6 +16,7 @@
 #include <cstring>
 #include <mutex>
 #include <new>
+#include <string>
 #include <vector>
 
 namespace starboard {
@@ -116,7 +117,7 @@ class Module {
 class HostBuffer final : public cdm::Buffer {
  public:
   static HostBuffer* Create(uint32_t capacity) {
-    // This is an initialization-only host, not a clear-sample decode path.
+    // This host handles CDM control messages, not clear-sample decoding.
     if (capacity > 16 * 1024 * 1024) return nullptr;
     auto* b = new (std::nothrow) HostBuffer;
     if (!b) return nullptr;
@@ -141,6 +142,86 @@ class HostBuffer final : public cdm::Buffer {
   uint32_t size_ = 0;
 };
 
+// Synthetic, non-content-specific CENC initialization data. The PlayReady
+// Object contains a UTF-16LE WRMHEADER and an arbitrary test KID. No license
+// exists or is requested by this program; the URL cannot name a real server.
+// https://learn.microsoft.com/en-us/playready/specifications/playready-header-specification
+std::vector<uint8_t> PlayReadyTestInitData() {
+  const char header[] =
+      "<WRMHEADER xmlns=\"http://schemas.microsoft.com/DRM/2007/03/PlayReadyHeader\""
+      " version=\"4.1.0.0\"><DATA><PROTECTINFO>"
+      "<KID ALGID=\"AESCTR\" VALUE=\"AQIDBAUGBwgJCgsMDQ4PEA==\"></KID>"
+      "</PROTECTINFO><LA_URL>https://example.invalid/license</LA_URL>"
+      "</DATA></WRMHEADER>";
+  const uint32_t xml_size = 2 * (sizeof(header) - 1);
+  const uint32_t object_size = 10 + xml_size;
+  std::vector<uint8_t> data;
+  auto be32 = [&](uint32_t n) {
+    for (int shift = 24; shift >= 0; shift -= 8)
+      data.push_back(static_cast<uint8_t>(n >> shift));
+  };
+  auto le = [&](uint32_t n, unsigned bytes) {
+    for (unsigned i = 0; i < bytes; ++i)
+      data.push_back(static_cast<uint8_t>(n >> (8 * i)));
+  };
+  be32(32 + object_size);
+  data.insert(data.end(), {'p', 's', 's', 'h'});
+  be32(0);  // PSSH version 0, flags 0.
+  const uint8_t system_id[] = {0x9a, 0x04, 0xf0, 0x79, 0x98, 0x40, 0x42, 0x86,
+                               0xab, 0x92, 0xe6, 0x5b, 0xe0, 0x88, 0x5f, 0x95};
+  data.insert(data.end(), std::begin(system_id), std::end(system_id));
+  be32(object_size);
+  le(object_size, 4);
+  le(1, 2);  // One record.
+  le(1, 2);  // PlayReady Header record.
+  le(xml_size, 2);
+  for (size_t i = 0; i < sizeof(header) - 1; ++i) le(header[i], 2);
+  return data;
+}
+
+// One temporary, explicitly ticketed session exchange. This keeps the opaque
+// CDM message and binary session ID, and validates asynchronous callbacks
+// independently of the order in which the vendor delivers them. It is not a
+// decryption or playback path. All access is under the host mutex.
+struct TemporarySession {
+  enum class Phase { kIdle, kCreating, kClosing };
+  static constexpr uint32_t kCreatePromise = 1;
+  static constexpr uint32_t kClosePromise = 2;
+  Phase phase = Phase::kIdle;
+  std::string id;
+  std::string message_id;
+  std::vector<uint8_t> message;
+  cdm::MessageType message_type = cdm::kLicenseRequest;
+  bool close_resolved = false;
+  bool closed = false;
+
+  bool Matches(const char* candidate, uint32_t size) const {
+    return candidate && !id.empty() && id.size() == size &&
+           std::memcmp(id.data(), candidate, size) == 0;
+  }
+  bool ResolveCreate(uint32_t promise, const char* candidate, uint32_t size) {
+    if (phase != Phase::kCreating || promise != kCreatePromise ||
+        !id.empty() || !candidate || !size || size > 4096) return false;
+    id.assign(candidate, size);
+    return message_id.empty() || id == message_id;
+  }
+  bool ReceiveMessage(const char* candidate, uint32_t size,
+                      cdm::MessageType type, const char* bytes, uint32_t count) {
+    if (phase != Phase::kCreating || !message.empty() || !candidate || !size ||
+        size > 4096 || !bytes || !count || count > 4 * 1024 * 1024 ||
+        (type != cdm::kLicenseRequest && type != cdm::kIndividualizationRequest))
+      return false;
+    message_id.assign(candidate, size);
+    if (!id.empty() && id != message_id) return false;
+    message_type = type;
+    message.assign(bytes, bytes + count);
+    return true;
+  }
+  bool RequestReady() const {
+    return !id.empty() && id == message_id && !message.empty();
+  }
+};
+
 // All calls into the CDM happen on the owning test thread. Host callbacks
 // enqueue work instead of calling back into a CDM while it is on the stack.
 class InitHost final : public cdm::Host_10 {
@@ -159,13 +240,19 @@ class InitHost final : public cdm::Host_10 {
                : nullptr;
   }
 
-  bool Wait(Cdm* instance, FILE* log, int timeout_ms) {
+  enum class WaitFor { kInitialization, kRequest, kClose };
+
+  // Drive the same host/timer loop during initialization and session operations.
+  bool Wait(Cdm* instance, FILE* log, int timeout_ms,
+            WaitFor phase = WaitFor::kInitialization) {
     const auto deadline = Clock::now() +
                           std::chrono::milliseconds(std::max(0, timeout_ms));
     std::unique_lock<std::mutex> lock(mutex_);
     for (;;) {
       if (failed_) {
-        Report(log, tag_, "initialization-rejected (unexpected host callback or queue overflow)");
+        Report(log, tag_, phase == WaitFor::kInitialization
+                              ? "initialization-rejected (unexpected host callback or queue overflow)"
+                              : "session-rejected (unexpected host callback or promise rejection)");
         return false;
       }
       if (initialized_ < 0) {
@@ -174,7 +261,9 @@ class InitHost final : public cdm::Host_10 {
       }
       auto now = Clock::now();
       if (now >= deadline) {
-        Report(log, tag_, "initialization-timeout");
+        Report(log, tag_, phase == WaitFor::kInitialization ? "initialization-timeout"
+                             : phase == WaitFor::kRequest ? "session-request-timeout"
+                                                         : "session-close-timeout");
         return false;
       }
       if (challenge_ || output_query_ || !storage_ids_.empty()) {
@@ -201,10 +290,13 @@ class InitHost final : public cdm::Host_10 {
         lock.lock();
         continue;
       }
-      if (initialized_ > 0) {
+      if (phase == WaitFor::kInitialization && initialized_ > 0) {
         Report(log, tag_, "initialization-accepted (not playback support)");
         return true;
       }
+      if (phase == WaitFor::kRequest && session_.RequestReady()) return true;
+      if (phase == WaitFor::kClose && session_.close_resolved && session_.closed)
+        return true;
       auto timer = std::min_element(timers_.begin(), timers_.end(),
                                     [](const Timer& a, const Timer& b) {
                                       return a.due < b.due;
@@ -224,6 +316,45 @@ class InitHost final : public cdm::Host_10 {
       }
       changed_.wait_until(lock, next);
     }
+  }
+
+  int GenerateAndCloseTestSession(Cdm* instance, int timeout_ms) {
+    const auto init_data = PlayReadyTestInitData();
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      session_.phase = TemporarySession::Phase::kCreating;
+    }
+    Report(log_, tag_, "create-temporary-session (synthetic cenc init data)");
+    instance->CreateSessionAndGenerateRequest(
+        TemporarySession::kCreatePromise, cdm::kTemporary, cdm::kCenc,
+        init_data.data(), static_cast<uint32_t>(init_data.size()));
+    if (!Wait(instance, log_, timeout_ms, WaitFor::kRequest)) return 4;
+
+    std::string session_id;
+    bool license_request;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      session_id = session_.id;
+      license_request = session_.message_type == cdm::kLicenseRequest;
+      std::fprintf(log_, "[YTAF media] %s session-message type=%s bytes=%zu (not sent)\n",
+                   tag_, license_request ? "license-request" : "individualization-request",
+                   session_.message.size());
+      std::fflush(log_);
+      // The next integration stage can forward this opaque message to the
+      // application's EME callback. This isolated test deliberately discards it.
+      session_.message.clear();
+      session_.phase = TemporarySession::Phase::kClosing;
+    }
+    instance->CloseSession(TemporarySession::kClosePromise, session_id.data(),
+                           static_cast<uint32_t>(session_id.size()));
+    if (!Wait(instance, log_, timeout_ms, WaitFor::kClose)) return 5;
+    Report(log_, tag_, "session-close-confirmed");
+    if (!license_request) {
+      Report(log_, tag_, "individualization-required (no license challenge yet)");
+      return 6;
+    }
+    Report(log_, tag_, "license-request-generated (no license or playback tested)");
+    return 0;
   }
 
   cdm::Buffer* Allocate(uint32_t capacity) override {
@@ -254,11 +385,22 @@ class InitHost final : public cdm::Host_10 {
     initialized_ = success ? 1 : -1;
     changed_.notify_all();
   }
-  // No session/promise operations are issued in this test. Any unexpected
-  // callback fails the test instead of silently consuming messages or keys.
   void OnResolveKeyStatusPromise(uint32_t, cdm::KeyStatus) override { Fail("OnResolveKeyStatusPromise"); }
-  void OnResolveNewSessionPromise(uint32_t, const char*, uint32_t) override { Fail("OnResolveNewSessionPromise"); }
-  void OnResolvePromise(uint32_t) override { Fail("OnResolvePromise"); }
+  void OnResolveNewSessionPromise(uint32_t promise, const char* id, uint32_t size) override {
+    Trace("OnResolveNewSessionPromise");
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!session_.ResolveCreate(promise, id, size)) failed_ = true;
+    changed_.notify_all();
+  }
+  void OnResolvePromise(uint32_t promise) override {
+    Trace("OnResolvePromise");
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (session_.phase != TemporarySession::Phase::kClosing ||
+        promise != TemporarySession::kClosePromise || session_.close_resolved)
+      failed_ = true;
+    else session_.close_resolved = true;
+    changed_.notify_all();
+  }
   void OnRejectPromise(uint32_t, cdm::Exception exception, uint32_t system_code,
                        const char*, uint32_t) override {
     // No raw vendor error strings, session IDs, or other private data.
@@ -267,10 +409,42 @@ class InitHost final : public cdm::Host_10 {
     std::fflush(log_);
     Fail("OnRejectPromise");
   }
-  void OnSessionMessage(const char*, uint32_t, cdm::MessageType, const char*, uint32_t) override { Fail("OnSessionMessage"); }
-  void OnSessionKeysChange(const char*, uint32_t, bool, const cdm::KeyInformation*, uint32_t) override { Fail("OnSessionKeysChange"); }
-  void OnExpirationChange(const char*, uint32_t, cdm::Time) override { Fail("OnExpirationChange"); }
-  void OnSessionClosed(const char*, uint32_t) override { Fail("OnSessionClosed"); }
+  void OnSessionMessage(const char* id, uint32_t size, cdm::MessageType type,
+                        const char* message, uint32_t count) override {
+    Trace("OnSessionMessage");
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!session_.ReceiveMessage(id, size, type, message, count)) failed_ = true;
+    changed_.notify_all();
+  }
+  void OnSessionKeysChange(const char* id, uint32_t size, bool usable,
+                           const cdm::KeyInformation* keys, uint32_t count) override {
+    Trace("OnSessionKeysChange");
+    std::lock_guard<std::mutex> lock(mutex_);
+    // This test must never install or use any key. Non-usable status changes
+    // are legitimate when opening/closing an otherwise empty session.
+    if (!session_.Matches(id, size) || usable || count > 256 || (count && !keys)) {
+      failed_ = true;
+    } else {
+      for (uint32_t i = 0; i < count; ++i)
+        if (keys[i].status == cdm::kUsable) failed_ = true;
+    }
+    changed_.notify_all();
+  }
+  void OnExpirationChange(const char* id, uint32_t size, cdm::Time) override {
+    Trace("OnExpirationChange");
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!session_.Matches(id, size)) failed_ = true;
+    changed_.notify_all();
+  }
+  void OnSessionClosed(const char* id, uint32_t size) override {
+    Trace("OnSessionClosed");
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (session_.phase != TemporarySession::Phase::kClosing ||
+        session_.closed || !session_.Matches(id, size))
+      failed_ = true;
+    else session_.closed = true;
+    changed_.notify_all();
+  }
   void SendPlatformChallenge(const char*, uint32_t, const char*, uint32_t) override {
     Trace("SendPlatformChallenge");
     std::lock_guard<std::mutex> lock(mutex_);
@@ -331,6 +505,7 @@ class InitHost final : public cdm::Host_10 {
   std::condition_variable changed_;
   std::vector<Timer> timers_;
   std::vector<uint32_t> storage_ids_;
+  TemporarySession session_;
   int initialized_ = 0;
   bool failed_ = false;
   bool challenge_ = false;
@@ -340,11 +515,11 @@ class InitHost final : public cdm::Host_10 {
 // Both key systems use the LG CDM10 ABI only when the firmware module
 // explicitly accepts that interface. Never substitute a desktop CDM.
 int RunCdmInitTest(FILE* log, const char* library, const char* key_system,
-                   const char* tag, int timeout_ms, bool use_hw_secure_codecs) {
+                   const char* tag, int timeout_ms, bool use_hw_secure_codecs,
+                   bool session_test = false) {
   Report(log, tag, use_hw_secure_codecs ? "begin (hardware-secure requested)"
                                         : "begin (CDM-only; hardware-secure not requested)");
-  // Both modes exercise only initialization. In particular, CDM-only mode
-  // is never a fallback for protected playback.
+  // CDM-only mode is never a fallback for protected playback.
   Report(log, tag, "configuration distinctive-identifier=false persistent-state=false");
   std::fprintf(log, "[YTAF media] %s process pid=%ld euid=%lu egid=%lu\n",
                tag, static_cast<long>(getpid()), static_cast<unsigned long>(geteuid()),
@@ -362,10 +537,13 @@ int RunCdmInitTest(FILE* log, const char* library, const char* key_system,
   Report(log, tag, "create-instance-ok");
   instance->Initialize(false, false, use_hw_secure_codecs);
   Report(log, tag, "initialize-returned");
-  bool ok = host.Wait(instance, log, timeout_ms);
+  const bool initialized = host.Wait(instance, log, timeout_ms);
+  int result = initialized ? 0 : 3;
+  if (initialized && session_test)
+    result = host.GenerateAndCloseTestSession(instance, timeout_ms);
   instance->Destroy();
   Report(log, tag, "instance-destroyed");
-  return ok ? 0 : 3;
+  return result;
 }
 
 }  // namespace
@@ -380,6 +558,11 @@ int RunPlayReadyCdmInitTest(FILE* log, const char* library, int timeout_ms,
                             bool use_hw_secure_codecs) {
   return RunCdmInitTest(log, library, "com.microsoft.playready", "playready-init",
                         timeout_ms, use_hw_secure_codecs);
+}
+
+int RunPlayReadyCdmSessionTest(FILE* log, const char* library, int timeout_ms) {
+  return RunCdmInitTest(log, library, "com.microsoft.playready", "playready-session",
+                        timeout_ms, true, true);
 }
 
 }  // namespace webos

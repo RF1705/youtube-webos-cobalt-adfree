@@ -17,6 +17,12 @@ int RunPlayReadyCdmInitTest(
     FILE* log, const char* library = "/usr/lib/libplayreadycdm.so",
     int timeout_ms = 5000, bool use_hw_secure_codecs = true);
 
+// Explicit, offline temporary-session test with synthetic init data. It does
+// not transmit the generated challenge, install a license or decode media.
+int RunPlayReadyCdmSessionTest(
+    FILE* log, const char* library = "/usr/lib/libplayreadycdm.so",
+    int timeout_ms = 5000);
+
 }  // namespace webos
 }  // namespace shared
 }  // namespace starboard

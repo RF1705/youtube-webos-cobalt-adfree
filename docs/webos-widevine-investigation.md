@@ -179,16 +179,57 @@ References:
 - https://webostv.developer.lge.com/develop/guides/mediaoption-parameter
 - https://www.w3.org/TR/encrypted-media/
 
+## Native PlayReady temporary session test
+
+The maintainer confirmed that PlayReady CDM version 1.0.0.0 returned
+`OnInitialized(true)` in the native Cobalt app context (euid 5198, egid 5000)
+when hardware-secure codecs were requested. The same initialization flag
+failed for Widevine. This establishes that the native PlayReady module
+accepted initialization, not that secure decoding or licensing works.
+
+The next opt-in native stage drives the session creation callbacks and
+the host timer loop, collecting the opaque CDM message and validating its
+session ID and promise before closing the session. It uses a synthetic
+CENC PSSH containing a PlayReady 4.1 header and arbitrary KID, with a
+non-routable example.invalid license URL. No real content, network license
+exchange, certificate, license response, or decryption is used. It logs
+only the message type/size, callback names and outcome, never the challenge
+or session ID.
+
+Quit the regular app before performing a cold launch with the new runtime:
+
+```sh
+luna-send -n 1 luna://com.webos.applicationManager/launch \
+  '{"id":"youtube.leanback.v4","params":{"ytafPlayReadySessionTest":true}}'
+
+grep -F '[YTAF media] playready-session' /tmp/cobalt-starterless.log | tail -n 60
+```
+
+Exit codes: 1 = loader failure; 2 = instance creation failure;
+3 = initialization failure; 4 = request rejection/timeout;
+5 = close rejection/timeout; 6 = individualization request rather than
+a license challenge. A successful test (0) requires a nonempty license
+request for the matching session and both confirmation callbacks for
+closing it. The CDM may reject synthetic init data for reasons unrelated
+to support for real content; in that case preserve its numeric rejection
+code and investigate with authorized test metadata.
+The session adapter is still isolated from Starboard's production EME
+callbacks, and no new DRM capability is advertised.
+
+Reference:
+- https://learn.microsoft.com/en-us/playready/specifications/playready-header-specification
+
 ## Next milestone: standards-compliant native DRM
 
 Before implementing playback, establish a supported or authorized native
 CDM/secure-output interface for each targeted firmware, including the
-Widevine 16.3 CE library reported on the maintainer's TV. Cobalt 25's internal
+PlayReady module and Widevine 16.3 CE library reported on the maintainer's TV. Cobalt 25's internal
 Widevine backend uses private build dependencies and is not directly
-compatible with the vendor library. Validate with authorized Widevine test
-content and the original license server, starting with EME key-system support
-and session lifecycle; preserve license security requirements and secure
-output. Do not copy device credentials, distribute the proprietary library,
+compatible with the vendor library. Validate with authorized PlayReady test content and its original license
+server, then connect Starboard EME session callbacks and implement the
+protected Starfish sample/secure-output contract. Preserve license security
+requirements and secure output; do not advertise support until the complete
+path has been validated. Do not copy device credentials, distribute the proprietary library,
 modify DRM enforcement, or expose clear samples where protected output is
 required.
 

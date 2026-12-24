@@ -162,6 +162,10 @@ DrmInitTestMode WebosGetWidevineInitTestMode(const std::string& payload) {
 DrmInitTestMode WebosGetPlayReadyInitTestMode(const std::string& payload) {
   return GetDrmInitTestMode(payload, "ytafPlayReadyInitTest");
 }
+bool WebosIsPlayReadySessionTest(const std::string& payload) {
+  return GetDrmInitTestMode(payload, "ytafPlayReadySessionTest") ==
+         DrmInitTestMode::kHardwareSecure;
+}
 void WebosAddLaunchSwitches(std::vector<std::string>& argv, bool preload,
                             const std::string& launch_url,
                             bool supports_positional_url) {

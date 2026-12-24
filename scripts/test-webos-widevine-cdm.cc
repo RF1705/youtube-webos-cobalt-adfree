@@ -31,6 +31,26 @@ void Check(const char* library, const char* mode, int expected, const char* mess
     assert(text.find("instance-destroyed") != std::string::npos);
 }
 
+void CheckSession(const char* library, const char* mode, int expected,
+                  const char* message) {
+  setenv("YTAF_WV_MOCK", mode, 1);
+  setenv("YTAF_DRM_MOCK_KEY_SYSTEM", "com.microsoft.playready", 1);
+  FILE* log = tmpfile();
+  assert(log);
+  assert(starboard::shared::webos::RunPlayReadyCdmSessionTest(log, library, 100) ==
+         expected);
+  rewind(log);
+  std::string text;
+  char buffer[256];
+  while (fgets(buffer, sizeof(buffer), log)) text += buffer;
+  fclose(log);
+  assert(text.find(message) != std::string::npos);
+  assert(text.find("[YTAF media] playready-session ") != std::string::npos);
+  assert(text.find("private-test-value") == std::string::npos);
+  assert(text.find("instance-destroyed") != std::string::npos);
+  assert((text.find("license-request-generated") != std::string::npos) ==
+         (expected == 0));
+}
 int main(int argc, char** argv) {
   assert(argc == 4);
   Check(argv[1], "", 0, "initialization-accepted");
@@ -54,5 +74,16 @@ int main(int argc, char** argv) {
   Check(argv[1], "timer", 0, "initialization-accepted", true, true);
   Check(argv[1], "create-rejected", 2, "create-instance-rejected", true, true);
   Check(argv[1], "output", 3, "output-protection-unavailable", true, true);
-  puts("Widevine and PlayReady CDM10 initialization tests passed");
+  CheckSession(argv[1], "", 0, "license-request-generated");
+  CheckSession(argv[1], "session-timer", 0, "callback=TimerExpired");
+  CheckSession(argv[1], "session-reversed", 0, "session-close-confirmed");
+  CheckSession(argv[1], "session-individualization", 6, "individualization-required");
+  CheckSession(argv[1], "session-reject", 4, "system-code=52");
+  CheckSession(argv[1], "session-timeout", 4, "session-request-timeout");
+  CheckSession(argv[1], "session-mismatch", 4, "session-rejected");
+  CheckSession(argv[1], "session-wrong-promise", 4, "session-rejected");
+  CheckSession(argv[1], "session-duplicate-message", 4, "session-rejected");
+  CheckSession(argv[1], "session-close-reject", 5, "system-code=53");
+  CheckSession(argv[1], "session-close-timeout", 5, "session-close-timeout");
+  puts("Widevine and PlayReady CDM10 initialization and session tests passed");
 }
