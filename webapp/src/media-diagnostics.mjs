@@ -2,6 +2,7 @@
 // response bodies, identifiers, cookies, or authentication fields.
 const PREFIX = '[YTAF media]';
 const MAX_LINES = 500;
+const MAX_EME_LINES = 180; // Keep EME evidence even after many format probes.
 const MAX_FORMATS = 100;
 const NUMERIC_FIELDS = ['width', 'height', 'framerate', 'fps', 'bitrate',
   'channels', 'audioSampleRate', 'audioChannels'];
@@ -56,6 +57,45 @@ const ROBUSTNESS = new Set(['', 'SW_SECURE_CRYPTO', 'SW_SECURE_DECODE',
   'HW_SECURE_CRYPTO', 'HW_SECURE_DECODE', 'HW_SECURE_ALL', '150', '2000', '3000']);
 const EME_ERRORS = new Set(['NotSupportedError', 'SecurityError', 'TypeError',
   'InvalidStateError', 'NotAllowedError', 'QuotaExceededError']);
+const INIT_DATA_TYPES = new Set(['cenc', 'keyids', 'webm']);
+const SESSION_TYPES = new Set(['temporary', 'persistent-license', 'persistent-usage-record']);
+const REQUIREMENTS = new Set(['required', 'optional', 'not-allowed']);
+const ENCRYPTION_SCHEMES = new Set(['cenc', 'cbcs', 'cbcs-1-9', 'cens', 'cbc1']);
+
+function allowlistValue(value, allowed) {
+  if (value === undefined || value === null) return null;
+  return allowed.has(value) ? value : 'unknown';
+}
+
+function allowlistArray(value, allowed) {
+  if (!Array.isArray(value)) return null;
+  return value.slice(0, 8).map((item) => allowlistValue(item, allowed));
+}
+
+function describeConfiguration(config) {
+  if (!config || typeof config !== 'object') return null;
+  const capabilities = (value) => Array.isArray(value) ? value.slice(0, 8).map((cap) => ({
+    mime: safeMime(cap?.contentType) || null,
+    robustness: allowlistValue(cap?.robustness, ROBUSTNESS),
+    encryptionScheme: allowlistValue(cap?.encryptionScheme, ENCRYPTION_SCHEMES)
+  })) : null;
+  // null means the member was absent. In particular older Cobalt IDL does
+  // not expose several standard EME configuration dictionary members.
+  return {
+    initDataTypes: allowlistArray(config.initDataTypes, INIT_DATA_TYPES),
+    sessionTypes: allowlistArray(config.sessionTypes, SESSION_TYPES),
+    distinctiveIdentifier: allowlistValue(config.distinctiveIdentifier, REQUIREMENTS),
+    persistentState: allowlistValue(config.persistentState, REQUIREMENTS),
+    audioCapabilities: capabilities(config.audioCapabilities),
+    videoCapabilities: capabilities(config.videoCapabilities)
+  };
+}
+
+function sizeOf(value) {
+  const size = value?.byteLength;
+  return Number.isSafeInteger(size) && size >= 0 ? size : null;
+}
+
 
 function drmMetadata(format) {
   const values = Array.isArray(format.drmFamilies) ? format.drmFamilies : [];
@@ -101,11 +141,17 @@ export function installMediaDiagnostics(win, log = (line) => {
 }) {
   if (!win) return null;
   const seen = new Set();
+  const seenEme = new Set();
   function emit(event, data) {
     try {
       const line = PREFIX + ' ' + event + ' ' + JSON.stringify(data);
-      if (seen.has(line) || seen.size >= MAX_LINES) return;
-      seen.add(line);
+      // The Cobalt Gold native diagnostic bridge rejects lines over 1024
+      // bytes. Configuration details are emitted separately per capability.
+      if (line.length > 1024) return;
+      const isEme = event.indexOf('eme-') === 0;
+      const bucket = isEme ? seenEme : seen;
+      if (bucket.has(line) || bucket.size >= (isEme ? MAX_EME_LINES : MAX_LINES)) return;
+      bucket.add(line);
       log(line);
     } catch (_) {
       // Diagnostics must never affect playback.
@@ -212,13 +258,156 @@ export function installMediaDiagnostics(win, log = (line) => {
       return result;
     });
 
-  // Observe the player's real EME negotiation without making requests,
-  // changing support results, touching licenses or creating a DRM session.
+  // Observe the page's actual EME calls, not synthetic license requests. The
+  // original promises, synchronous returns and exceptions are preserved.
+  // Cobalt bindings can expose methods on an instance or its prototype.
+  const emeSystems = new WeakMap();
+  const emeWrapped = new WeakMap();
+  const selectedReads = new WeakSet();
+
+  function logConfiguration(event, system, config, index = 0) {
+    const described = describeConfiguration(config);
+    if (!described) {
+      emit(event, { keySystem: system, index, configuration: null });
+      return;
+    }
+    const { audioCapabilities, videoCapabilities, ...summary } = described;
+    emit(event, { keySystem: system, index, configuration: {
+      ...summary, audioCapabilityCount: audioCapabilities?.length ?? null,
+      videoCapabilityCount: videoCapabilities?.length ?? null
+    } });
+    for (const [kind, capabilities] of [['audio', audioCapabilities], ['video', videoCapabilities]]) {
+      for (const [capabilityIndex, capability] of (capabilities || []).entries()) {
+        emit(event + '-capability', { keySystem: system, index, kind, capabilityIndex, ...capability });
+      }
+    }
+  }
+
+  function systemFor(object) {
+    try {
+      return emeSystems.get(object) || 'unknown';
+    } catch (_) { return 'unknown'; }
+  }
+
+  function rememberSystem(object, system) {
+    if (object && (typeof object === 'object' || typeof object === 'function')) {
+      emeSystems.set(object, system);
+    }
+  }
+
+  function wrapEmeMethod(object, name, makeWrapper) {
+    try {
+      if (!object || typeof object[name] !== 'function') return false;
+      let owner = object;
+      while (owner && !Object.prototype.hasOwnProperty.call(owner, name)) {
+        owner = Object.getPrototypeOf(owner);
+      }
+      for (const target of [owner, object]) {
+        if (!target || target === Object.prototype) continue;
+        let names = emeWrapped.get(target);
+        if (names?.has(name)) return true;
+        if (!wrap(target, name, makeWrapper)) continue;
+        if (!names) {
+          names = new Set();
+          emeWrapped.set(target, names);
+        }
+        names.add(name);
+        return true;
+      }
+    } catch (_) { /* Diagnostics are best effort. */ }
+    return false;
+  }
+
+  function observeMethod(object, name, event, details, onValue, getSystem) {
+    return wrapEmeMethod(object, name, (original) => function (...args) {
+      let system = 'unknown';
+      try {
+        system = getSystem ? getSystem(args) : systemFor(this);
+        emit(event, { keySystem: system, phase: 'call', ...(details ? details(args) : {}) });
+      } catch (_) { /* Never prevent the call. */ }
+
+      const failed = (error) => emit(event, {
+        keySystem: system, phase: 'result', accepted: false,
+        error: EME_ERRORS.has(error?.name) ? error.name : 'unknown'
+      });
+      const fulfilled = (value) => {
+        try {
+          const info = onValue ? onValue(value, system) : undefined;
+          emit(event, { keySystem: system, phase: 'result', accepted: true, ...info });
+        } catch (_) { /* Do not alter promise results. */ }
+      };
+
+      let result;
+      try {
+        result = original.apply(this, args);
+      } catch (error) {
+        try { failed(error); } catch (_) { /* Preserve original exception. */ }
+        throw error;
+      }
+      try {
+        if (result && typeof result.then === 'function') {
+          result.then(fulfilled, (error) => {
+            try { failed(error); } catch (_) { /* Preserve original exception. */ }
+          });
+        } else fulfilled(result);
+      } catch (_) { /* Preserve original result. */ }
+      return result;
+    });
+  }
+
+  function observeSession(session, system) {
+    rememberSystem(session, system);
+    const generateRequest = observeMethod(session, 'generateRequest', 'eme-generate-request',
+      (args) => ({ initDataType: allowlistValue(args[0], INIT_DATA_TYPES), bytes: sizeOf(args[1]) }));
+    const update = observeMethod(session, 'update', 'eme-update',
+      (args) => ({ bytes: sizeOf(args[0]) }));
+    return { generateRequest, update };
+  }
+
+  function observeKeys(keys, system) {
+    rememberSystem(keys, system);
+    const createSession = observeMethod(keys, 'createSession', 'eme-create-session',
+      (args) => ({ sessionType: allowlistValue(args[0] ?? 'temporary', SESSION_TYPES) }),
+      (session, selectedSystem) => ({ hooks: observeSession(session, selectedSystem) }));
+    const setServerCertificate = observeMethod(keys, 'setServerCertificate', 'eme-certificate',
+      (args) => ({ bytes: sizeOf(args[0]) }));
+    return { createSession, setServerCertificate };
+  }
+
+  function observeAccess(access, system) {
+    rememberSystem(access, system);
+    // Read the selected configuration once, before hooking the page's method.
+    // This is a read-only EME operation and logs only known enums/MIME fields.
+    try {
+      if (typeof access?.getConfiguration === 'function' && !selectedReads.has(access)) {
+        selectedReads.add(access);
+        logConfiguration('eme-selected-configuration', system, access.getConfiguration());
+      }
+    } catch (_) { /* No selected configuration available. */ }
+    const getConfiguration = observeMethod(access, 'getConfiguration', 'eme-get-configuration',
+      null, (config, selectedSystem) => {
+        logConfiguration('eme-get-configuration-detail', selectedSystem, config);
+      });
+    const createMediaKeys = observeMethod(access, 'createMediaKeys', 'eme-create-keys',
+      null, (keys, selectedSystem) => ({ hooks: observeKeys(keys, selectedSystem) }));
+    emit('eme-access-hooks', { keySystem: system, getConfiguration, createMediaKeys });
+  }
+
+  const setMediaKeys = observeMethod(win.HTMLMediaElement?.prototype, 'setMediaKeys',
+    'eme-set-keys', (args) => ({ attached: args[0] !== null }), null,
+    (args) => systemFor(args[0]));
+
+  // Do not change support results or request licenses ourselves.
   const keySystemAccess = wrap(win.navigator, 'requestMediaKeySystemAccess', (original) =>
     function (keySystem, configurations) {
       const system = KEY_SYSTEMS.has(keySystem) ? keySystem : 'unknown';
       try {
         emit('eme-request', { keySystem: system, robustness: emeConfiguration(configurations) });
+        if (Array.isArray(configurations)) {
+          for (const [index, config] of configurations.slice(0, 8).entries()) {
+            logConfiguration('eme-request-configuration', system, config, index);
+          }
+        }
       } catch (_) { /* Diagnostics are best effort. */ }
       let result;
       try {
@@ -232,7 +421,10 @@ export function installMediaDiagnostics(win, log = (line) => {
       }
       try {
         if (result && typeof result.then === 'function') {
-          result.then(() => emit('eme-result', { keySystem: system, accepted: true }),
+          result.then((access) => {
+            emit('eme-result', { keySystem: system, accepted: true });
+            try { observeAccess(access, system); } catch (_) { /* Preserve original result. */ }
+          },
             (error) => emit('eme-result', { keySystem: system, accepted: false,
               error: EME_ERRORS.has(error?.name) ? error.name : 'unknown' }));
         }
@@ -241,7 +433,7 @@ export function installMediaDiagnostics(win, log = (line) => {
     });
 
   emit('Diagnostics initialized', { isTypeSupported, canPlayType, addSourceBuffer, decodingInfo,
-    keySystemAccess, mediaKeysAvailable: typeof win.MediaKeys === 'function' });
+    keySystemAccess, setMediaKeys, mediaKeysAvailable: typeof win.MediaKeys === 'function' });
 
   // Fallback for player responses parsed internally instead of via JSON.parse.
   function inspectPlayer() {

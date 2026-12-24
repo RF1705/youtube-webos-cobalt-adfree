@@ -133,3 +133,101 @@ test('EME observer preserves synchronous exceptions', () => {
   assert.match(lines.join('\n'), /eme-result.*"accepted":false,"error":"TypeError"/);
   assert.doesNotMatch(lines.join('\n'), /PRIVATE_ERROR/);
 });
+
+test('observes the real EME session calls without changing arguments or promise identity', async () => {
+  const lines = [];
+  const calls = [];
+  const initData = new Uint8Array([9, 8, 7, 6]);
+  const response = new Uint8Array([1, 2, 3]);
+  const selectedConfig = {
+    initDataTypes: ['cenc'],
+    audioCapabilities: [{ contentType: 'audio/mp4; codecs="mp4a.40.2"', privateKey: 'PRIVATE_KEY' }],
+    videoCapabilities: [{ contentType: 'video/mp4; codecs="avc1.640028"', encryptionScheme: 'cenc' }]
+  };
+  class Session {
+    generateRequest(type, data) { calls.push(['generate', this, type, data]); return generated; }
+    update(data) { calls.push(['update', this, data]); return updated; }
+  }
+  class Keys {
+    createSession(type) { calls.push(['session', this, type]); return session; }
+  }
+  class Access {
+    getConfiguration() { return selectedConfig; }
+    createMediaKeys() { calls.push(['keys', this]); return keysPromise; }
+  }
+  class Video {
+    setMediaKeys(value) { calls.push(['attach', this, value]); return attached; }
+  }
+  const session = new Session();
+  const keys = new Keys();
+  const access = new Access();
+  const video = new Video();
+  const generated = Promise.resolve();
+  const updated = Promise.reject(Object.assign(new Error('PRIVATE_RESPONSE'), { name: 'InvalidStateError' }));
+  const attached = Promise.resolve();
+  const keysPromise = Promise.resolve(keys);
+  const accessPromise = Promise.resolve(access);
+  const win = {
+    navigator: { requestMediaKeySystemAccess() { calls.push(['access']); return accessPromise; } },
+    HTMLMediaElement: Video
+  };
+  installMediaDiagnostics(win, (line) => lines.push(line));
+  assert.equal(calls.length, 0);
+  assert.equal(win.navigator.requestMediaKeySystemAccess('com.microsoft.playready', [{
+    ...selectedConfig, sessionTypes: ['temporary'], persistentState: 'not-allowed',
+    distinctiveIdentifier: 'PRIVATE_IDENTIFIER'
+  }]), accessPromise);
+  assert.equal(await accessPromise, access);
+  assert.equal(access.getConfiguration(), selectedConfig);
+  assert.equal(access.createMediaKeys(), keysPromise);
+  assert.equal(await keysPromise, keys);
+  assert.equal(video.setMediaKeys(keys), attached);
+  await attached;
+  assert.equal(keys.createSession('temporary'), session);
+  assert.equal(session.generateRequest('cenc', initData), generated);
+  await generated;
+  assert.equal(session.update(response), updated);
+  await assert.rejects(updated, (error) => error.name === 'InvalidStateError');
+  assert.deepEqual(calls, [
+    ['access'], ['keys', access], ['attach', video, keys], ['session', keys, 'temporary'],
+    ['generate', session, 'cenc', initData], ['update', session, response]
+  ]);
+  const output = lines.join('\n');
+  assert.match(output, /eme-selected-configuration.*"sessionTypes":null/);
+  assert.match(output, /eme-get-configuration.*"phase":"result".*"accepted":true/);
+  assert.match(output, /eme-create-keys.*"keySystem":"com.microsoft.playready".*"phase":"result".*"accepted":true/);
+  assert.match(output, /eme-set-keys.*"keySystem":"com.microsoft.playready".*"attached":true/);
+  assert.match(output, /eme-create-session.*"sessionType":"temporary"/);
+  assert.match(output, /eme-generate-request.*"initDataType":"cenc","bytes":4/);
+  assert.match(output, /eme-update.*"accepted":false,"error":"InvalidStateError"/);
+  assert.doesNotMatch(output, /PRIVATE_|privateKey/);
+});
+
+test('EME events have a separate budget after ordinary format logs are exhausted', async () => {
+  const lines = [];
+  class Source { static isTypeSupported() { return true; } }
+  const win = { MediaSource: Source, navigator: {
+    requestMediaKeySystemAccess() { return Promise.resolve({}); }
+  } };
+  installMediaDiagnostics(win, (line) => lines.push(line));
+  for (let i = 0; i < 600; i++) Source.isTypeSupported('video/mp4; codecs="avc1.640028"; bitrate=' + i);
+  await win.navigator.requestMediaKeySystemAccess('com.microsoft.playready', []);
+  assert.ok(lines.some((line) => line.includes('eme-result') && line.includes('"accepted":true')));
+});
+
+test('configuration logging fits the existing native 1024-byte line limit', async () => {
+  const lines = [];
+  const capabilities = Array.from({ length: 8 }, (_, i) => ({
+    contentType: 'video/mp4; codecs="avc1.640028"; bitrate=' + (1000000 + i),
+    encryptionScheme: 'cenc'
+  }));
+  const config = { videoCapabilities: capabilities, audioCapabilities: capabilities };
+  const nav = { requestMediaKeySystemAccess() {
+    return Promise.resolve({ getConfiguration() { return config; } });
+  } };
+  installMediaDiagnostics({ navigator: nav }, (line) => lines.push(line));
+  await nav.requestMediaKeySystemAccess('com.microsoft.playready', [config]);
+  assert.equal(lines.filter((line) => line.includes('eme-request-configuration-capability')).length, 16);
+  assert.equal(lines.filter((line) => line.includes('eme-selected-configuration-capability')).length, 16);
+  assert.ok(lines.every((line) => Buffer.byteLength(line) <= 1024));
+});
