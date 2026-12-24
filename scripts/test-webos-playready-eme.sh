@@ -71,6 +71,7 @@ platform=cobalt-platform/webos/arm
 flags=(-std=c++14 -Wall -Wextra -Werror -fno-exceptions -fno-rtti "-I$include" "-I$platform/widevine_cdm/include" "-I$platform")
 "${CXX:-c++}" "${flags[@]}" -fPIC -shared scripts/test-webos-widevine-cdm-mock.cc -o "$build/mock.so"
 "${CXX:-c++}" "${flags[@]}" "-DYTAF_PLAYREADY_TEST_LIBRARY=\"$build/mock.so\"" \
+  "-DYTAF_WV_TEST_LIBRARY=\"$build/mock.so\"" \
   scripts/test-webos-playready-eme.cc "$platform/playready_drm_system.cc" "$platform/widevine_ce/backend.cc" -pthread -ldl -o "$build/test"
 "$build/test"
 
