@@ -11,8 +11,10 @@ namespace webos {
 std::string WebosLaunchUrl(const std::string& payload);
 bool WebosIsPreload(const std::string& payload);
 // Explicit native CDM self-test, never triggered by ordinary preloads.
-enum class WidevineInitTestMode { kNone, kHardwareSecure, kCdmOnly };
-WidevineInitTestMode WebosGetWidevineInitTestMode(const std::string& payload);
+enum class DrmInitTestMode { kNone, kHardwareSecure, kCdmOnly };
+using WidevineInitTestMode = DrmInitTestMode;
+DrmInitTestMode WebosGetWidevineInitTestMode(const std::string& payload);
+DrmInitTestMode WebosGetPlayReadyInitTestMode(const std::string& payload);
 inline bool WebosIsWidevineInitTest(const std::string& payload) {
   return WebosGetWidevineInitTestMode(payload) != WidevineInitTestMode::kNone;
 }

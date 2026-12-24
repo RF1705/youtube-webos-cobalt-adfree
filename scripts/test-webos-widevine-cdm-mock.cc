@@ -91,7 +91,9 @@ const char* GetCdmVersion() { return "v16.3.0.0-LGE"; }
 void* CreateCdmInstance(int version, const char* key_system, uint32_t size,
                         GetCdmHostFunc get_host, void* context) {
   assert(module_initialized && version == 10);
-  assert(size == 18 && std::memcmp(key_system, "com.widevine.alpha", size) == 0);
+  const char* expected = std::getenv("YTAF_DRM_MOCK_KEY_SYSTEM");
+  if (!expected) expected = "com.widevine.alpha";
+  assert(size == std::strlen(expected) && std::memcmp(key_system, expected, size) == 0);
   assert(get_host(999, context) == nullptr);
   auto* host = static_cast<cdm::Host_10*>(get_host(10, context));
   assert(host);

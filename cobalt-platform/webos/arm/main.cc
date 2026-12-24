@@ -90,19 +90,38 @@ extern "C" SB_EXPORT_PLATFORM int main(int argc, char** argv) {
   // then exits without starting Cobalt or changing playback capabilities.
   for (int i = 1; i < argc; ++i) {
     if (!argv[i]) continue;
-    using starboard::shared::webos::WidevineInitTestMode;
-    auto mode = starboard::shared::webos::WebosGetWidevineInitTestMode(argv[i]);
+    using starboard::shared::webos::DrmInitTestMode;
+    auto widevine = starboard::shared::webos::WebosGetWidevineInitTestMode(argv[i]);
+    auto playready = starboard::shared::webos::WebosGetPlayReadyInitTestMode(argv[i]);
     if (std::strcmp(argv[i], "--ytaf-widevine-init-test") == 0)
-      mode = WidevineInitTestMode::kHardwareSecure;
+      widevine = DrmInitTestMode::kHardwareSecure;
     else if (std::strcmp(argv[i], "--ytaf-widevine-init-test=cdm-only") == 0)
-      mode = WidevineInitTestMode::kCdmOnly;
-    if (mode != WidevineInitTestMode::kNone) {
+      widevine = DrmInitTestMode::kCdmOnly;
+    else if (std::strcmp(argv[i], "--ytaf-playready-init-test") == 0)
+      playready = DrmInitTestMode::kHardwareSecure;
+    else if (std::strcmp(argv[i], "--ytaf-playready-init-test=cdm-only") == 0)
+      playready = DrmInitTestMode::kCdmOnly;
+    if (widevine != DrmInitTestMode::kNone &&
+        playready != DrmInitTestMode::kNone) {
+      std::fprintf(stderr, "[YTAF media] drm-init ambiguous-test-request\n");
+      std::fflush(stderr);
+      return 4;
+    }
+    if (widevine != DrmInitTestMode::kNone ||
+        playready != DrmInitTestMode::kNone) {
+      const bool use_playready = playready != DrmInitTestMode::kNone;
+      const auto mode = use_playready ? playready : widevine;
       // Also bound the test if a synchronous vendor call becomes stuck.
       alarm(20);
-      int result = starboard::shared::webos::RunWidevineCdmInitTest(
-          stderr, "/usr/lib/libwvcdm_shared.so", 5000,
-          mode == WidevineInitTestMode::kHardwareSecure);
-      std::fprintf(stderr, "[YTAF media] widevine-init exit-code=%d\n", result);
+      int result = use_playready
+          ? starboard::shared::webos::RunPlayReadyCdmInitTest(
+                stderr, "/usr/lib/libplayreadycdm.so", 5000,
+                mode == DrmInitTestMode::kHardwareSecure)
+          : starboard::shared::webos::RunWidevineCdmInitTest(
+                stderr, "/usr/lib/libwvcdm_shared.so", 5000,
+                mode == DrmInitTestMode::kHardwareSecure);
+      std::fprintf(stderr, "[YTAF media] %s exit-code=%d\n",
+                   use_playready ? "playready-init" : "widevine-init", result);
       std::fflush(stderr);
       alarm(0);
       return result;

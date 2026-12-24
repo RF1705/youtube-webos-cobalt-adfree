@@ -7,18 +7,24 @@
 #include <string>
 
 using starboard::shared::webos::RunWidevineCdmInitTest;
+using starboard::shared::webos::RunPlayReadyCdmInitTest;
 void Check(const char* library, const char* mode, int expected, const char* message,
-           bool secure = true) {
+           bool secure = true, bool playready = false) {
   setenv("YTAF_WV_MOCK", mode, 1);
+  setenv("YTAF_DRM_MOCK_KEY_SYSTEM", playready ? "com.microsoft.playready" : "com.widevine.alpha", 1);
   FILE* log = tmpfile();
   assert(log);
-  assert(RunWidevineCdmInitTest(log, library, 100, secure) == expected);
+  const int result = playready ? RunPlayReadyCdmInitTest(log, library, 100, secure)
+                               : RunWidevineCdmInitTest(log, library, 100, secure);
+  assert(result == expected);
   rewind(log);
   std::string text;
   char buffer[256];
   while (fgets(buffer, sizeof(buffer), log)) text += buffer;
   fclose(log);
   assert(text.find(message) != std::string::npos);
+  assert(text.find(playready ? "[YTAF media] playready-init " : "[YTAF media] widevine-init ") != std::string::npos);
+  assert(text.find(playready ? "[YTAF media] widevine-init " : "[YTAF media] playready-init ") == std::string::npos);
   assert(text.find("private-test-value") == std::string::npos);
   if (expected != 1) assert(text.find("version=v16.3.0.0-LGE") != std::string::npos);
   if (expected >= 2 && std::strcmp(mode, "create-rejected") != 0)
@@ -42,5 +48,11 @@ int main(int argc, char** argv) {
   Check(argv[2], "", 0, "entrypoint=InitializeCdmModule\n");
   Check(argv[3], "", 1, "required-export-missing");
   Check("/nonexistent/ytaf-widevine-test.so", "", 1, "dlopen-failed");
-  puts("Widevine CDM10 initialization tests passed");
+  Check(argv[1], "", 0, "initialization-accepted", true, true);
+  Check(argv[1], "rejected", 3, "callback=OnInitialized success=false", true, true);
+  Check(argv[1], "cdm-only", 0, "begin (CDM-only;", false, true);
+  Check(argv[1], "timer", 0, "initialization-accepted", true, true);
+  Check(argv[1], "create-rejected", 2, "create-instance-rejected", true, true);
+  Check(argv[1], "output", 3, "output-protection-unavailable", true, true);
+  puts("Widevine and PlayReady CDM10 initialization tests passed");
 }

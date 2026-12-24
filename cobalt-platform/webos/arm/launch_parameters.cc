@@ -104,26 +104,26 @@ std::string Find(json_object* object, int depth) {
   }
   return {};
 }
-WidevineInitTestMode FindWidevineInitTest(json_object* object, int depth) {
-  if (!object || depth > 6) return WidevineInitTestMode::kNone;
-  json_object* flag = Field(object, "ytafWidevineInitTest");
+DrmInitTestMode FindDrmInitTest(json_object* object, int depth, const char* flag_name) {
+  if (!object || depth > 6) return DrmInitTestMode::kNone;
+  json_object* flag = Field(object, flag_name);
   if (flag && json_object_is_type(flag, json_type_boolean) &&
-      json_object_get_boolean(flag)) return WidevineInitTestMode::kHardwareSecure;
-  if (String(flag) == "cdm-only") return WidevineInitTestMode::kCdmOnly;
+      json_object_get_boolean(flag)) return DrmInitTestMode::kHardwareSecure;
+  if (String(flag) == "cdm-only") return DrmInitTestMode::kCdmOnly;
   for (const char* key : {"parameters", "params", "payload", "@system_native_app"}) {
     json_object* child = Field(object, key);
     if (!child) continue;
     if (json_object_is_type(child, json_type_string)) {
       json_object* parsed = json_tokener_parse(json_object_get_string(child));
-      auto found = FindWidevineInitTest(parsed, depth + 1);
+      auto found = FindDrmInitTest(parsed, depth + 1, flag_name);
       if (parsed) json_object_put(parsed);
-      if (found != WidevineInitTestMode::kNone) return found;
+      if (found != DrmInitTestMode::kNone) return found;
     } else {
-      auto found = FindWidevineInitTest(child, depth + 1);
-      if (found != WidevineInitTestMode::kNone) return found;
+      auto found = FindDrmInitTest(child, depth + 1, flag_name);
+      if (found != DrmInitTestMode::kNone) return found;
     }
   }
-  return WidevineInitTestMode::kNone;
+  return DrmInitTestMode::kNone;
 }
 }  // namespace
 
@@ -147,14 +147,20 @@ bool WebosIsPreload(const std::string& payload) {
   return event == "preload" || reason == "preload" ||
          preload == "partial" || preload == "semi-full";
 }
-WidevineInitTestMode WebosGetWidevineInitTestMode(const std::string& payload) {
+static DrmInitTestMode GetDrmInitTestMode(const std::string& payload, const char* flag_name) {
   if (payload.size() > 65536 || WebosIsPreload(payload))
-    return WidevineInitTestMode::kNone;
+    return DrmInitTestMode::kNone;
   json_object* object = json_tokener_parse(payload.c_str());
-  if (!object) return WidevineInitTestMode::kNone;
-  auto result = FindWidevineInitTest(object, 0);
+  if (!object) return DrmInitTestMode::kNone;
+  auto result = FindDrmInitTest(object, 0, flag_name);
   json_object_put(object);
   return result;
+}
+DrmInitTestMode WebosGetWidevineInitTestMode(const std::string& payload) {
+  return GetDrmInitTestMode(payload, "ytafWidevineInitTest");
+}
+DrmInitTestMode WebosGetPlayReadyInitTestMode(const std::string& payload) {
+  return GetDrmInitTestMode(payload, "ytafPlayReadyInitTest");
 }
 void WebosAddLaunchSwitches(std::vector<std::string>& argv, bool preload,
                             const std::string& launch_url,

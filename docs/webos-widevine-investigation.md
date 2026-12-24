@@ -126,6 +126,59 @@ system-browser EME and the PlayReady DRM service. It does not replace the
 Cobalt or YouTube app. The native CDM result is not a test of these other
 platform interfaces.
 
+## Architecture decision: documented PlayReady service vs. EME
+
+The maintainer's standalone DRM Probe succeeded in all cases: system-browser
+Widevine default, HW_SECURE_ALL, HW_SECURE_DECODE, and PlayReady EME accepted
+access, created MediaKeys and attached them to a video element. Its own
+PlayReady system-service client was also loaded and unloaded. This confirms
+that ordinary web applications on the device can initialize LG's DRM stack;
+it is not a license or actual playback test. MediaKeys belong to the system
+browser's media element and cannot be transferred into Cobalt.
+
+LG's documented service supports PlayReady pre/post-acquisition and passes a
+DRM client ID to its URL-based media pipeline through `option.drm`. It
+does not expose the generic CDM operation set needed by EME:
+generateRequest, opaque message callback, update, key-status callback,
+temporary sessions and the encrypted-sample/secure-output contract.
+The LG guide specifically directs MSE players to EME. Our Starfish path uses
+BUFFERSTREAM (demuxed audio/video samples), and currently rejects any
+encrypted buffers. Setting only `option.drm.clientId` would not provide
+license exchange or establish a protected sample handoff. Do not treat
+service-load success as evidence of Cobalt DRM playback.
+
+The device's `libplayreadycdm.so` contains the same CDM10 entry point names
+as the Widevine module. This makes its actual EME-compatible native CDM the
+next candidate to validate, rather than trying to translate EME into the
+documented URL-playback DRM service. The same initialization-only loader
+now supports PlayReady, using the fixed firmware library and actual key
+system `com.microsoft.playready`. The loader checks real exports and the
+module must accept interface version 10. Run only on an explicit cold launch:
+
+```sh
+luna-send -n 1 luna://com.webos.applicationManager/launch \
+  '{"id":"youtube.leanback.v4","params":{"ytafPlayReadyInitTest":true}}'
+
+grep -F '[YTAF media] playready-init' /tmp/cobalt-starterless.log | tail -n 40
+```
+
+As a distinct opt-in comparison, `"ytafPlayReadyInitTest":"cdm-only"`
+requests initialization without hardware-secure codecs, not a playback
+fallback. No key system support is advertised, no license session starts
+and no encrypted input is accepted by Starfish. A successful CDM
+initialization is necessary but not sufficient for native DRM playback.
+If neither direct CDM can initialize in the native sandbox, the supported
+alternative is a system-browser playback backend that owns the full
+protected video element and original license exchange, rather than
+transferring keys between processes.
+
+References:
+- https://webostv.developer.lge.com/develop/guides/drm-content-playback
+- https://webostv.developer.lge.com/develop/references/drm
+- https://webostv.developer.lge.com/develop/references/drm-message
+- https://webostv.developer.lge.com/develop/guides/mediaoption-parameter
+- https://www.w3.org/TR/encrypted-media/
+
 ## Next milestone: standards-compliant native DRM
 
 Before implementing playback, establish a supported or authorized native

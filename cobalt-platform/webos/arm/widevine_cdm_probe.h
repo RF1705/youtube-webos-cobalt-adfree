@@ -13,6 +13,10 @@ int RunWidevineCdmInitTest(
     FILE* log, const char* library = "/usr/lib/libwvcdm_shared.so",
     int timeout_ms = 5000, bool use_hw_secure_codecs = true);
 
+int RunPlayReadyCdmInitTest(
+    FILE* log, const char* library = "/usr/lib/libplayreadycdm.so",
+    int timeout_ms = 5000, bool use_hw_secure_codecs = true);
+
 }  // namespace webos
 }  // namespace shared
 }  // namespace starboard

@@ -26,14 +26,15 @@ namespace {
 using Clock = std::chrono::steady_clock;
 using Cdm = cdm::ContentDecryptionModule_10;
 
-void Report(FILE* log, const char* stage) {
-  std::fprintf(log, "[YTAF media] widevine-init %s\n", stage);
+void Report(FILE* log, const char* tag, const char* stage) {
+  std::fprintf(log, "[YTAF media] %s %s\n", tag, stage);
   std::fflush(log);
 }
 
 class Module {
  public:
-  explicit Module(const char* path) : handle_(dlopen(path, RTLD_NOW | RTLD_LOCAL)) {}
+  Module(const char* path, const char* tag)
+      : tag_(tag), handle_(dlopen(path, RTLD_NOW | RTLD_LOCAL)) {}
   ~Module() {
     if (initialized_) deinitialize_();
     if (handle_) dlclose(handle_);
@@ -43,61 +44,60 @@ class Module {
 
   bool Load(FILE* log) {
     if (!handle_) {
-      Report(log, "dlopen-failed");
+      Report(log, tag_, "dlopen-failed");
       // dlerror contains loader diagnostics (e.g. a missing dependency).
       const char* error = dlerror();
       if (error) {
-        std::fprintf(log, "[YTAF media] widevine-init loader-error=%.512s\n", error);
+        std::fprintf(log, "[YTAF media] %s loader-error=%.512s\n", tag_, error);
         std::fflush(log);
       }
       return false;
     }
-    Report(log, "dlopen-ok");
+    Report(log, tag_, "dlopen-ok");
     // Match LG's documented entry point, or its versioned CDM10 spelling.
     // Never use the desktop Chromium module-version-4 entry point.
     auto initialize = Symbol<void (*)()>("InitializeCdmModule_10");
     if (initialize) {
-      Report(log, "entrypoint=InitializeCdmModule_10");
+      Report(log, tag_, "entrypoint=InitializeCdmModule_10");
     } else {
       initialize = Symbol<void (*)()>("InitializeCdmModule");
-      if (initialize) Report(log, "entrypoint=InitializeCdmModule");
+      if (initialize) Report(log, tag_, "entrypoint=InitializeCdmModule");
     }
     deinitialize_ = Symbol<decltype(&DeinitializeCdmModule)>("DeinitializeCdmModule");
     create_ = Symbol<decltype(&CreateCdmInstance)>("CreateCdmInstance");
     auto version = Symbol<decltype(&GetCdmVersion)>("GetCdmVersion");
     if (!initialize || !deinitialize_ || !create_ || !version) {
-      Report(log, "required-export-missing");
-      if (!initialize) Report(log, "missing-module-initializer");
-      if (!deinitialize_) Report(log, "missing-DeinitializeCdmModule");
-      if (!create_) Report(log, "missing-CreateCdmInstance");
-      if (!version) Report(log, "missing-GetCdmVersion");
+      Report(log, tag_, "required-export-missing");
+      if (!initialize) Report(log, tag_, "missing-module-initializer");
+      if (!deinitialize_) Report(log, tag_, "missing-DeinitializeCdmModule");
+      if (!create_) Report(log, tag_, "missing-CreateCdmInstance");
+      if (!version) Report(log, tag_, "missing-GetCdmVersion");
       return false;
     }
 
     initialize();
     initialized_ = true;
-    Report(log, "module-initialized");
+    Report(log, tag_, "module-initialized");
     // Only print a conventional version string, never arbitrary vendor data.
     const char* v = version();
     if (v) {
       size_t n = strnlen(v, 128);
       if (n && n < 128 &&
           strspn(v, "0123456789.ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_-") == n) {
-        std::fprintf(log, "[YTAF media] widevine-init version=%s\n", v);
+        std::fprintf(log, "[YTAF media] %s version=%s\n", tag_, v);
       } else {
-        Report(log, "version-unavailable-or-nonstandard");
+        Report(log, tag_, "version-unavailable-or-nonstandard");
       }
     } else {
-      Report(log, "version-unavailable");
+      Report(log, tag_, "version-unavailable");
     }
     std::fflush(log);
     return true;
   }
 
-  Cdm* Create(GetCdmHostFunc host, void* context) {
-    constexpr char kKeySystem[] = "com.widevine.alpha";
-    return static_cast<Cdm*>(create_(Cdm::kVersion, kKeySystem,
-                                     sizeof(kKeySystem) - 1, host, context));
+  Cdm* Create(const char* key_system, GetCdmHostFunc host, void* context) {
+    return static_cast<Cdm*>(create_(Cdm::kVersion, key_system,
+        static_cast<uint32_t>(std::strlen(key_system)), host, context));
   }
 
  private:
@@ -106,6 +106,7 @@ class Module {
     return reinterpret_cast<T>(dlsym(handle_, name));
   }
 
+  const char* const tag_;
   void* handle_;
   bool initialized_ = false;
   void (*deinitialize_)() = nullptr;
@@ -144,13 +145,13 @@ class HostBuffer final : public cdm::Buffer {
 // enqueue work instead of calling back into a CDM while it is on the stack.
 class InitHost final : public cdm::Host_10 {
  public:
-  explicit InitHost(FILE* log) : log_(log) {}
+  InitHost(FILE* log, const char* tag) : log_(log), tag_(tag) {}
   static void* GetHost(int version, void* context) {
     auto* host = static_cast<InitHost*>(context);
     if (!host) return nullptr;
     if (host->ShouldTrace()) {
-      std::fprintf(host->log_, "[YTAF media] widevine-init callback=GetHost version=%d\n",
-                   version);
+      std::fprintf(host->log_, "[YTAF media] %s callback=GetHost version=%d\n",
+                   host->tag_, version);
       std::fflush(host->log_);
     }
     return version == cdm::Host_10::kVersion
@@ -164,16 +165,16 @@ class InitHost final : public cdm::Host_10 {
     std::unique_lock<std::mutex> lock(mutex_);
     for (;;) {
       if (failed_) {
-        Report(log, "initialization-rejected (unexpected host callback or queue overflow)");
+        Report(log, tag_, "initialization-rejected (unexpected host callback or queue overflow)");
         return false;
       }
       if (initialized_ < 0) {
-        Report(log, "initialization-rejected (CDM OnInitialized=false)");
+        Report(log, tag_, "initialization-rejected (CDM OnInitialized=false)");
         return false;
       }
       auto now = Clock::now();
       if (now >= deadline) {
-        Report(log, "initialization-timeout");
+        Report(log, tag_, "initialization-timeout");
         return false;
       }
       if (challenge_ || output_query_ || !storage_ids_.empty()) {
@@ -186,22 +187,22 @@ class InitHost final : public cdm::Host_10 {
         // These capabilities have not yet been integrated. Report their
         // actual unavailability. Never fabricate attestation, HDCP or IDs.
         if (challenge) {
-          Report(log, "platform-challenge-unavailable");
+          Report(log, tag_, "platform-challenge-unavailable");
           instance->OnPlatformChallengeResponse(cdm::PlatformChallengeResponse{});
         }
         if (output) {
-          Report(log, "output-protection-unavailable");
+          Report(log, tag_, "output-protection-unavailable");
           instance->OnQueryOutputProtectionStatus(cdm::kQueryFailed, 0, 0);
         }
         for (auto v : storage) {
-          Report(log, "storage-id-unavailable");
+          Report(log, tag_, "storage-id-unavailable");
           instance->OnStorageId(v, nullptr, 0);
         }
         lock.lock();
         continue;
       }
       if (initialized_ > 0) {
-        Report(log, "initialization-accepted (not playback support)");
+        Report(log, tag_, "initialization-accepted (not playback support)");
         return true;
       }
       auto timer = std::min_element(timers_.begin(), timers_.end(),
@@ -228,7 +229,7 @@ class InitHost final : public cdm::Host_10 {
   cdm::Buffer* Allocate(uint32_t capacity) override {
     Trace("Allocate");
     auto* buffer = HostBuffer::Create(capacity);
-    if (!buffer) Report(log_, "host-allocation-failed");
+    if (!buffer) Report(log_, tag_, "host-allocation-failed");
     return buffer;
   }
   void SetTimer(int64_t delay_ms, void* context) override {
@@ -247,7 +248,7 @@ class InitHost final : public cdm::Host_10 {
         std::chrono::system_clock::now().time_since_epoch()).count();
   }
   void OnInitialized(bool success) override {
-    Report(log_, success ? "callback=OnInitialized success=true"
+    Report(log_, tag_, success ? "callback=OnInitialized success=true"
                          : "callback=OnInitialized success=false");
     std::lock_guard<std::mutex> lock(mutex_);
     initialized_ = success ? 1 : -1;
@@ -261,8 +262,8 @@ class InitHost final : public cdm::Host_10 {
   void OnRejectPromise(uint32_t, cdm::Exception exception, uint32_t system_code,
                        const char*, uint32_t) override {
     // No raw vendor error strings, session IDs, or other private data.
-    std::fprintf(log_, "[YTAF media] widevine-init callback=OnRejectPromise exception=%u system-code=%u\n",
-                 static_cast<unsigned>(exception), static_cast<unsigned>(system_code));
+    std::fprintf(log_, "[YTAF media] %s callback=OnRejectPromise exception=%u system-code=%u\n",
+                 tag_, static_cast<unsigned>(exception), static_cast<unsigned>(system_code));
     std::fflush(log_);
     Fail("OnRejectPromise");
   }
@@ -290,7 +291,7 @@ class InitHost final : public cdm::Host_10 {
   void OnDeferredInitializationDone(cdm::StreamType, cdm::Status) override { Fail("OnDeferredInitializationDone"); }
   cdm::FileIO* CreateFileIO(cdm::FileIOClient*) override {
     Trace("CreateFileIO");
-    Report(log_, "file-io-unavailable (persistent state not requested)");
+    Report(log_, tag_, "file-io-unavailable (persistent state not requested)");
     return nullptr;
   }
   void RequestStorageId(uint32_t version) override {
@@ -309,7 +310,7 @@ class InitHost final : public cdm::Host_10 {
   }
   void Trace(const char* callback) {
     if (ShouldTrace()) {
-      std::fprintf(log_, "[YTAF media] widevine-init callback=%s\n", callback);
+      std::fprintf(log_, "[YTAF media] %s callback=%s\n", tag_, callback);
       std::fflush(log_);
     }
   }
@@ -324,6 +325,7 @@ class InitHost final : public cdm::Host_10 {
     void* context;
   };
   FILE* const log_;
+  const char* const tag_;
   std::atomic<unsigned> callback_count_{0};
   std::mutex mutex_;
   std::condition_variable changed_;
@@ -335,35 +337,49 @@ class InitHost final : public cdm::Host_10 {
   bool output_query_ = false;
 };
 
+// Both key systems use the LG CDM10 ABI only when the firmware module
+// explicitly accepts that interface. Never substitute a desktop CDM.
+int RunCdmInitTest(FILE* log, const char* library, const char* key_system,
+                   const char* tag, int timeout_ms, bool use_hw_secure_codecs) {
+  Report(log, tag, use_hw_secure_codecs ? "begin (hardware-secure requested)"
+                                        : "begin (CDM-only; hardware-secure not requested)");
+  // Both modes exercise only initialization. In particular, CDM-only mode
+  // is never a fallback for protected playback.
+  Report(log, tag, "configuration distinctive-identifier=false persistent-state=false");
+  std::fprintf(log, "[YTAF media] %s process pid=%ld euid=%lu egid=%lu\n",
+               tag, static_cast<long>(getpid()), static_cast<unsigned long>(geteuid()),
+               static_cast<unsigned long>(getegid()));
+  std::fflush(log);
+  // Keep the host alive through Destroy and the module deinitializer.
+  InitHost host(log, tag);
+  Module module(library, tag);
+  if (!module.Load(log)) return 1;
+  Cdm* instance = module.Create(key_system, &InitHost::GetHost, &host);
+  if (!instance) {
+    Report(log, tag, "create-instance-rejected");
+    return 2;
+  }
+  Report(log, tag, "create-instance-ok");
+  instance->Initialize(false, false, use_hw_secure_codecs);
+  Report(log, tag, "initialize-returned");
+  bool ok = host.Wait(instance, log, timeout_ms);
+  instance->Destroy();
+  Report(log, tag, "instance-destroyed");
+  return ok ? 0 : 3;
+}
+
 }  // namespace
 
 int RunWidevineCdmInitTest(FILE* log, const char* library, int timeout_ms,
                            bool use_hw_secure_codecs) {
-  Report(log, use_hw_secure_codecs ? "begin (hardware-secure requested)"
-                                   : "begin (CDM-only; hardware-secure not requested)");
-  // Both modes exercise only initialization. In particular, CDM-only mode
-  // is never a fallback for protected playback.
-  Report(log, "configuration distinctive-identifier=false persistent-state=false");
-  std::fprintf(log, "[YTAF media] widevine-init process pid=%ld euid=%lu egid=%lu\n",
-               static_cast<long>(getpid()), static_cast<unsigned long>(geteuid()),
-               static_cast<unsigned long>(getegid()));
-  std::fflush(log);
-  // Keep the host alive through Destroy and the module deinitializer.
-  InitHost host(log);
-  Module module(library);
-  if (!module.Load(log)) return 1;
-  Cdm* instance = module.Create(&InitHost::GetHost, &host);
-  if (!instance) {
-    Report(log, "create-instance-rejected");
-    return 2;
-  }
-  Report(log, "create-instance-ok");
-  instance->Initialize(false, false, use_hw_secure_codecs);
-  Report(log, "initialize-returned");
-  bool ok = host.Wait(instance, log, timeout_ms);
-  instance->Destroy();
-  Report(log, "instance-destroyed");
-  return ok ? 0 : 3;
+  return RunCdmInitTest(log, library, "com.widevine.alpha", "widevine-init",
+                        timeout_ms, use_hw_secure_codecs);
+}
+
+int RunPlayReadyCdmInitTest(FILE* log, const char* library, int timeout_ms,
+                            bool use_hw_secure_codecs) {
+  return RunCdmInitTest(log, library, "com.microsoft.playready", "playready-init",
+                        timeout_ms, use_hw_secure_codecs);
 }
 
 }  // namespace webos

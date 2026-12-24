@@ -71,6 +71,19 @@ int main() {
          WidevineInitTestMode::kNone);
   assert(WebosGetWidevineInitTestMode(R"({"ytafWidevineInitTest":"unknown"})") ==
          WidevineInitTestMode::kNone);
+  using ::starboard::shared::webos::WebosGetPlayReadyInitTestMode;
+  assert(WebosGetPlayReadyInitTestMode(R"({"params":{"ytafPlayReadyInitTest":true}})") ==
+         WidevineInitTestMode::kHardwareSecure);
+  assert(WebosGetPlayReadyInitTestMode(R"({"params":{"ytafPlayReadyInitTest":"cdm-only"}})") ==
+         WidevineInitTestMode::kCdmOnly);
+  assert(WebosGetPlayReadyInitTestMode(R"({"reason":"preload","parameters":{"ytafPlayReadyInitTest":true}})") ==
+         WidevineInitTestMode::kNone);
+  assert(WebosGetWidevineInitTestMode(R"({"ytafPlayReadyInitTest":true})") ==
+         WidevineInitTestMode::kNone);
+  assert(WebosGetPlayReadyInitTestMode(R"({"ytafWidevineInitTest":true})") ==
+         WidevineInitTestMode::kNone);
+  assert(WebosGetPlayReadyInitTestMode(R"({"ytafPlayReadyInitTest":"unknown"})") ==
+         WidevineInitTestMode::kNone);
   using ::starboard::shared::webos::WebosAddLaunchSwitches;
   using Args = std::vector<std::string>;
   const std::string dial = "additionalDataUrl=http%3A%2F%2Flocalhost%3A"
