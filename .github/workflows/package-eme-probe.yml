@@ -1,0 +1,39 @@
+name: Package webOS DRM Probe
+on:
+  workflow_dispatch:
+  push:
+    branches: [feature/webos-widevine]
+    paths:
+      - 'webos-eme-probe/**'
+      - 'scripts/test-webos-eme-probe.cjs'
+      - '.github/workflows/package-eme-probe.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - name: Test probe logic
+        run: |
+          node --check webos-eme-probe/app.js
+          node --test scripts/test-webos-eme-probe.cjs
+      - name: Install existing packaging tools
+        run: npm ci --no-audit --no-fund
+      - name: Create standalone probe IPK
+        run: |
+          mkdir -p dist-eme-probe
+          ./node_modules/.bin/ares-package --no-minify --outdir dist-eme-probe webos-eme-probe
+          ls -l dist-eme-probe/*.ipk
+      - uses: actions/upload-artifact@v7
+        with:
+          name: webos-drm-probe-ipk
+          path: dist-eme-probe/*.ipk
+          if-no-files-found: error

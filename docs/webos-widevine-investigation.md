@@ -110,6 +110,22 @@ security-level fallback, or a request for a license. Both modes deny
 persistent-state and distinctive-identifier use and report unavailable host
 services truthfully. Neither enables EME or starts playback.
 
+## Native initialization blocked on the tested TV
+
+Both explicit initialization modes rejected through CDM's
+`OnInitialized(false)` without additional host service requests. The
+running Cobalt process's app sandbox did not expose the OP-TEE device nodes
+that exist on the host. This is a concrete platform limitation for the
+secure path on this device; no change to the CDM configuration can provide
+a missing authorized platform interface. Kodi issue #1951 reports a similar
+limitation for older webOS versions using the same CDM version.
+
+The standalone [webOS DRM Probe](../webos-eme-probe/README.md) tests the two
+documented platform interfaces from a separate normal web application:
+system-browser EME and the PlayReady DRM service. It does not replace the
+Cobalt or YouTube app. The native CDM result is not a test of these other
+platform interfaces.
+
 ## Next milestone: standards-compliant native DRM
 
 Before implementing playback, establish a supported or authorized native
