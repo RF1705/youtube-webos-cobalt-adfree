@@ -1,5 +1,4 @@
-// Experimental native PlayReady EME adapter for Cobalt 25. This implements
-// the CDM control plane only; protected video output is not implemented.
+// Shared LG CDM10 EME sessions. SVP output requires a dedicated renderer.
 #include "starboard/drm.h"
 #include "widevine_ce/backend.h"
 #include "starboard/media.h"
@@ -8,6 +7,8 @@
 #define USE_NEVA_MEDIA
 #include "media/cdm/neva/webos/content_decryption_module_webos.h"
 #undef USE_NEVA_MEDIA
+#include "widevine_cdm/secure_session.h"
+#include <future>
 
 #include <dlfcn.h>
 #include <atomic>
@@ -34,7 +35,7 @@ constexpr size_t kMaxSessionId = 4096;
 std::atomic<bool> in_use{false};
 
 void Log(const char* stage) {
-  std::fprintf(stderr, "[YTAF media] playready-eme %s\n", stage);
+  std::fprintf(stderr, "[YTAF media] lg-cdm-eme %s\n", stage);
   std::fflush(stderr);
 }
 bool Enabled(const char* key_system) {
@@ -98,14 +99,14 @@ class Buffer final : public cdm::Buffer {
   uint32_t cap_ = 0, size_ = 0;
 };
 
-class PlayReady final : public SbDrmSystemPrivate, public cdm::Host_10 {
+class LgSession final : public ytaf::svp::SecureSession, public cdm::Host_10 {
  public:
-  PlayReady(void* ctx, SbDrmSessionUpdateRequestFunc request,
+  LgSession(bool widevine, void* ctx, SbDrmSessionUpdateRequestFunc request,
             SbDrmSessionUpdatedFunc updated, SbDrmSessionKeyStatusesChangedFunc keys,
             SbDrmServerCertificateUpdatedFunc cert, SbDrmSessionClosedFunc closed)
-      : context_(ctx), request_(request), updated_(updated), keys_(keys),
+      : widevine_(widevine), context_(ctx), request_(request), updated_(updated), keys_(keys),
         cert_(cert), closed_(closed) {}
-  ~PlayReady() override {
+  ~LgSession() override {
     {
       std::lock_guard<std::mutex> lock(mutex_);
       stop_ = true;
@@ -161,6 +162,32 @@ class PlayReady final : public SbDrmSystemPrivate, public cdm::Host_10 {
       cdm_->CloseSession(Next({Kind::kClose, 0, sid}), sid.data(), sid.size());
     });
   }
+  DecryptStatus SubmitProtectedVideo(const cdm::InputBuffer_2& sample,
+                                      cdm::DecryptedBlock& output) override {
+    if (!widevine_ || worker_.get_id() == std::this_thread::get_id() ||
+        !sample.key_id || sample.key_id_size != 16) return kFailure;
+    std::promise<DecryptStatus> result;
+    auto done = result.get_future();
+    Post([this, &sample, &output, &result] {
+      const std::string kid(reinterpret_cast<const char*>(sample.key_id), 16);
+      for (const auto& entry : key_states_) {
+        if (closing_.count(entry.first)) continue;
+        auto found = entry.second.find(kid);
+        if (found == entry.second.end() || found->second == kSbDrmKeyStatusPending) continue;
+        if (found->second != kSbDrmKeyStatusUsable) {
+          result.set_value(kFailure);
+          return;
+        }
+        const auto status = ytaf::svp::SubmitVideo(*cdm_, sample, output);
+        result.set_value(status == cdm::kSuccess ? kSuccess :
+                         status == cdm::kNoKey ? kRetry : kFailure);
+        return;
+      }
+      result.set_value(kRetry);
+    });
+    return done.get();
+  }
+
   DecryptStatus Decrypt(InputBuffer*) override {
     if (!decrypt_logged_.exchange(true))
       Log("encrypted playback blocked (protected Starfish handoff not implemented)");
@@ -226,7 +253,7 @@ class PlayReady final : public SbDrmSystemPrivate, public cdm::Host_10 {
   }
   void OnRejectPromise(uint32_t promise, cdm::Exception error, uint32_t code,
                        const char*, uint32_t) override {
-    std::fprintf(stderr, "[YTAF media] playready-eme promise-rejected exception=%u system-code=0x%08x\n",
+    std::fprintf(stderr, "[YTAF media] lg-cdm-eme promise-rejected exception=%u system-code=0x%08x\n",
                  static_cast<unsigned>(error), static_cast<unsigned>(code));
     std::fflush(stderr);
     Post([this, promise, error] { Finish(promise, Status(error)); });
@@ -257,6 +284,12 @@ class PlayReady final : public SbDrmSystemPrivate, public cdm::Host_10 {
     }
     Post([this, sid, ids, statuses] {
       if (!sessions_.count(sid)) return;
+      if (widevine_) {
+        auto& current = key_states_[sid];
+        current.clear();
+        for (size_t i = 0; i < ids.size(); ++i)
+          current[Bytes(ids[i].identifier, ids[i].identifier_size, 16)] = statuses[i];
+      }
       Log("key-statuses-changed (no key material logged)");
       keys_(this, context_, sid.data(), sid.size(), ids.size(), ids.data(), statuses.data());
     });
@@ -266,6 +299,7 @@ class PlayReady final : public SbDrmSystemPrivate, public cdm::Host_10 {
     const auto sid = Bytes(id, size, kMaxSessionId);
     Post([this, sid] {
       if (!sessions_.erase(sid)) return;
+      key_states_.erase(sid);
       closing_.erase(sid);
       auto ticket = initial_tickets_.find(sid);
       if (ticket != initial_tickets_.end()) {
@@ -336,7 +370,7 @@ class PlayReady final : public SbDrmSystemPrivate, public cdm::Host_10 {
       ticket = it->second;
       initial_tickets_.erase(it);
     }
-    std::fprintf(stderr, "[YTAF media] playready-eme session-message type=%u bytes=%zu\n",
+    std::fprintf(stderr, "[YTAF media] lg-cdm-eme session-message type=%u bytes=%zu\n",
                  static_cast<unsigned>(type), data.size());
     std::fflush(stderr);
     if (data.empty() && ticket != kSbDrmTicketInvalid) {
@@ -360,13 +394,21 @@ class PlayReady final : public SbDrmSystemPrivate, public cdm::Host_10 {
   }
   static void* GetHost(int version, void* context) {
     return version == cdm::Host_10::kVersion ?
-        static_cast<cdm::Host_10*>(static_cast<PlayReady*>(context)) : nullptr;
+        static_cast<cdm::Host_10*>(static_cast<LgSession*>(context)) : nullptr;
   }
   void Run() {
 #ifndef YTAF_PLAYREADY_TEST_LIBRARY
 #define YTAF_PLAYREADY_TEST_LIBRARY "/usr/lib/libplayreadycdm.so"
 #endif
-    void* lib = dlopen(YTAF_PLAYREADY_TEST_LIBRARY, RTLD_NOW | RTLD_LOCAL);
+    const char* path = YTAF_PLAYREADY_TEST_LIBRARY;
+    if (widevine_) {
+#ifdef YTAF_WV_TEST_LIBRARY
+      path = YTAF_WV_TEST_LIBRARY;
+#else
+      path = "/usr/lib/libwvcdm_shared.so";
+#endif
+    }
+    void* lib = dlopen(path, RTLD_NOW | RTLD_LOCAL);
     if (!lib) { Log("dlopen-failed"); SetInitialized(-1); return; }
     auto init = reinterpret_cast<void (*)()>(dlsym(lib, "InitializeCdmModule_10"));
     if (!init) init = reinterpret_cast<void (*)()>(dlsym(lib, "InitializeCdmModule"));
@@ -380,7 +422,8 @@ class PlayReady final : public SbDrmSystemPrivate, public cdm::Host_10 {
       return;
     }
     init();
-    cdm_ = static_cast<Cdm*>(create(Cdm::kVersion, kKeySystem, sizeof(kKeySystem) - 1, &GetHost, this));
+    const char* system = widevine_ ? "com.widevine.alpha" : kKeySystem;
+    cdm_ = static_cast<Cdm*>(create(Cdm::kVersion, system, std::strlen(system), &GetHost, this));
     if (cdm_) {
       cdm_->Initialize(false, false, true);
       std::unique_lock<std::mutex> lock(mutex_);
@@ -402,6 +445,7 @@ class PlayReady final : public SbDrmSystemPrivate, public cdm::Host_10 {
     dlclose(lib);
   }
 
+  const bool widevine_;
   void* const context_;
   const SbDrmSessionUpdateRequestFunc request_;
   const SbDrmSessionUpdatedFunc updated_;
@@ -417,6 +461,7 @@ class PlayReady final : public SbDrmSystemPrivate, public cdm::Host_10 {
   Cdm* cdm_ = nullptr;
   uint32_t last_promise_ = 0;
   std::map<uint32_t, Promise> pending_;
+  std::map<std::string, std::map<std::string, SbDrmKeyStatus>> key_states_;
   std::set<std::string> sessions_, closing_;
   std::map<std::string, int> initial_tickets_;
   std::map<std::string, std::pair<cdm::MessageType, std::string>> early_messages_;
@@ -441,8 +486,21 @@ SbDrmSystem SbDrmCreateSystem(const char* key_system, void* context,
     return ytaf_ce::Create(key_system, context, request, updated, keys, cert, closed);
   if (!Enabled(key_system) || !request || !updated || !keys || !cert || !closed ||
       in_use.exchange(true)) return kSbDrmSystemInvalid;
-  auto* drm = new (std::nothrow) PlayReady(context, request, updated, keys, cert, closed);
+  auto* drm = new (std::nothrow) LgSession(false, context, request, updated, keys, cert, closed);
   if (!drm) { in_use.store(false); return kSbDrmSystemInvalid; }
   if (!drm->Start()) { delete drm; return kSbDrmSystemInvalid; }
+  return drm;
+}
+
+
+ytaf::svp::SecureSession* ytaf::svp::CreateWidevineSession(void* context,
+    SbDrmSessionUpdateRequestFunc request, SbDrmSessionUpdatedFunc updated,
+    SbDrmSessionKeyStatusesChangedFunc keys, SbDrmServerCertificateUpdatedFunc cert,
+    SbDrmSessionClosedFunc closed) {
+  if (!request || !updated || !keys || !cert || !closed || in_use.exchange(true))
+    return nullptr;
+  auto* drm = new (std::nothrow) LgSession(true, context, request, updated, keys, cert, closed);
+  if (!drm) { in_use.store(false); return nullptr; }
+  if (!drm->Start()) { delete drm; return nullptr; }
   return drm;
 }
