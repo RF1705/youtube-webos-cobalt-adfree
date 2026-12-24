@@ -98,6 +98,9 @@ int main() {
   assert(!WebosIsPlayReadyEmeTest(R"({"reason":"preload","parameters":{"ytafPlayReadyEmeTest":true}})"));
   assert(!WebosIsPlayReadyEmeTest(R"({"ytafPlayReadyEmeTest":"cdm-only"})"));
   assert(!WebosIsPlayReadyEmeTest(R"({"ytafPlayReadyEmeTest":false})"));
+  assert(WebosIsWidevineCeEme(R"({"params":{"ytafWidevineCeEme":true}})"));
+  assert(!WebosIsWidevineCeEme(R"({"reason":"preload","params":{"ytafWidevineCeEme":true}})"));
+  assert(!WebosIsWidevineCeEme(R"({"ytafWidevineCeEme":false})"));
   assert(!WebosIsPlayReadyEmeTest(R"({"ytafPlayReadySessionTest":true})"));
   using ::starboard::shared::webos::WebosAddLaunchSwitches;
   using Args = std::vector<std::string>;

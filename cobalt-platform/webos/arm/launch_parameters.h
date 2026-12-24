@@ -17,6 +17,7 @@ DrmInitTestMode WebosGetWidevineInitTestMode(const std::string& payload);
 DrmInitTestMode WebosGetPlayReadyInitTestMode(const std::string& payload);
 bool WebosIsPlayReadySessionTest(const std::string& payload);
 bool WebosIsPlayReadyEmeTest(const std::string& payload);
+bool WebosIsWidevineCeEme(const std::string& payload);
 inline bool WebosIsWidevineInitTest(const std::string& payload) {
   return WebosGetWidevineInitTestMode(payload) != WidevineInitTestMode::kNone;
 }

@@ -57,7 +57,7 @@ index 0e64ca9e8..ce2e0947b 100644
 diff --git a/starboard/linux/shared/BUILD.gn b/starboard/linux/shared/BUILD.gn
 --- a/starboard/linux/shared/BUILD.gn
 +++ b/starboard/linux/shared/BUILD.gn
-@@ -426,17 +426,18 @@
+@@ -426,17 +426,19 @@
        "//third_party/internal/ce_cdm/cdm:widevine_ce_cdm_static",
      ]
    } else {
@@ -74,6 +74,7 @@ diff --git a/starboard/linux/shared/BUILD.gn b/starboard/linux/shared/BUILD.gn
 -      "//starboard/shared/stub/media_is_supported.cc",
 -    ]
 +      "//starboard/webos/arm/playready_drm_system.cc",
++      "//starboard/webos/arm/widevine_ce/backend.cc",
 +      "//starboard/shared/starboard/drm/drm_close_session.cc",
 +      "//starboard/shared/starboard/drm/drm_destroy_system.cc",
 +      "//starboard/shared/starboard/drm/drm_generate_session_update_request.cc",
@@ -86,3 +87,43 @@ diff --git a/starboard/linux/shared/BUILD.gn b/starboard/linux/shared/BUILD.gn
    }
  
    defines = []
+
+diff --git a/cobalt/dom/eme/media_key_system_media_capability.idl b/cobalt/dom/eme/media_key_system_media_capability.idl
+--- a/cobalt/dom/eme/media_key_system_media_capability.idl
++++ b/cobalt/dom/eme/media_key_system_media_capability.idl
+@@ -19,7 +19,7 @@
+ 
+   // TODO: Implement robustness as per
+   //       https://www.w3.org/TR/encrypted-media/#dom-mediakeysystemmediacapability-robustness.
+-  // DOMString robustness = "";
++  DOMString robustness = "";
+ 
+   // https://wicg.github.io/encrypted-media-encryption-scheme/
+   DOMString? encryptionScheme = null;
+
+diff --git a/cobalt/dom/navigator.cc b/cobalt/dom/navigator.cc
+--- a/cobalt/dom/navigator.cc
++++ b/cobalt/dom/navigator.cc
+@@ -422,6 +422,22 @@
+     const eme::MediaKeySystemMediaCapability& media_capability) {
+   const std::string& content_type = media_capability.content_type();
+ 
++  // The webOS CE adapter only provides CDM-authorized software output.
++  // Do not discard robustness requests or accept hardware requirements.
++  if (key_system == "com.widevine.alpha" &&
++      !media_capability.robustness().empty() &&
++      media_capability.robustness() != "SW_SECURE_CRYPTO") {
++    return false;
++  }
++
++  // The CE adapter only supports CENC/AES-CTR; other encryption schemes
++  // must not be reported as playable.
++  if (key_system == "com.widevine.alpha" &&
++      media_capability.encryption_scheme().has_value() &&
++      media_capability.encryption_scheme().value() != "cenc") {
++    return false;
++  }
++
+   // There is no encryption scheme specified, check directly.
+   if (!media_capability.encryption_scheme().has_value()) {
+     if (CanPlay(can_play_type_handler, content_type, key_system)) {

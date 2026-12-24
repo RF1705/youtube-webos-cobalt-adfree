@@ -1,6 +1,7 @@
 // Experimental native PlayReady EME adapter for Cobalt 25. This implements
 // the CDM control plane only; protected video output is not implemented.
 #include "starboard/drm.h"
+#include "widevine_ce/backend.h"
 #include "starboard/media.h"
 #include "starboard/shared/starboard/drm/drm_system_internal.h"
 
@@ -427,15 +428,17 @@ class PlayReady final : public SbDrmSystemPrivate, public cdm::Host_10 {
 // application EME session, not a claim of working protected playback.
 extern "C" SB_EXPORT bool SbMediaIsSupported(SbMediaVideoCodec video, SbMediaAudioCodec audio,
                         const char* key_system) {
-  return Enabled(key_system) &&
+  return ytaf_ce::Supports(video, audio, key_system) || (Enabled(key_system) &&
          (video == kSbMediaVideoCodecNone || video == kSbMediaVideoCodecH264) &&
-         (audio == kSbMediaAudioCodecNone || audio == kSbMediaAudioCodecAac);
+         (audio == kSbMediaAudioCodecNone || audio == kSbMediaAudioCodecAac));
 }
 
 SbDrmSystem SbDrmCreateSystem(const char* key_system, void* context,
     SbDrmSessionUpdateRequestFunc request, SbDrmSessionUpdatedFunc updated,
     SbDrmSessionKeyStatusesChangedFunc keys, SbDrmServerCertificateUpdatedFunc cert,
     SbDrmSessionClosedFunc closed) {
+  if (ytaf_ce::Supports(kSbMediaVideoCodecNone, kSbMediaAudioCodecNone, key_system))
+    return ytaf_ce::Create(key_system, context, request, updated, keys, cert, closed);
   if (!Enabled(key_system) || !request || !updated || !keys || !cert || !closed ||
       in_use.exchange(true)) return kSbDrmSystemInvalid;
   auto* drm = new (std::nothrow) PlayReady(context, request, updated, keys, cert, closed);

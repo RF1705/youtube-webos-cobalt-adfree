@@ -170,6 +170,10 @@ bool WebosIsPlayReadyEmeTest(const std::string& payload) {
   return GetDrmInitTestMode(payload, "ytafPlayReadyEmeTest") ==
          DrmInitTestMode::kHardwareSecure;
 }
+bool WebosIsWidevineCeEme(const std::string& payload) {
+  return GetDrmInitTestMode(payload, "ytafWidevineCeEme") ==
+         DrmInitTestMode::kHardwareSecure;
+}
 void WebosAddLaunchSwitches(std::vector<std::string>& argv, bool preload,
                             const std::string& launch_url,
                             bool supports_positional_url) {

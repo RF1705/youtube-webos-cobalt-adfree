@@ -90,8 +90,17 @@ extern "C" SB_EXPORT_PLATFORM int main(int argc, char** argv) {
   // content. No ordinary launch reports the experimental PlayReady capability.
   // Never enable it in inherited environment or ordinary preload.
   unsetenv("YTAF_PLAYREADY_EME_TEST");
+  unsetenv("YTAF_WIDEVINE_CE_EME");
   for (int i = 1; i < argc; ++i) {
-    if (argv[i] && starboard::shared::webos::WebosIsPlayReadyEmeTest(argv[i])) {
+    if (argv[i] && starboard::shared::webos::WebosIsWidevineCeEme(argv[i])) {
+      setenv("YTAF_WIDEVINE_CE_EME", "1", 1);
+      std::fprintf(stderr, "[YTAF media] widevine-ce software-output EME enabled; hardware-secure output unavailable\n");
+      std::fflush(stderr);
+      break;
+    }
+  }
+  for (int i = 1; i < argc; ++i) {
+    if (!std::getenv("YTAF_WIDEVINE_CE_EME") && argv[i] && starboard::shared::webos::WebosIsPlayReadyEmeTest(argv[i])) {
       setenv("YTAF_PLAYREADY_EME_TEST", "1", 1);
       std::fprintf(stderr, "[YTAF media] playready-eme explicit session integration test; protected playback unavailable\n");
       std::fflush(stderr);

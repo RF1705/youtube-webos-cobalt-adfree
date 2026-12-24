@@ -282,3 +282,65 @@ References:
 - https://github.com/RF1705/youtube-webos-cobalt-adfree/issues/202
 - https://github.com/yt-dlp/yt-dlp/issues/12563
 - https://webostv.developer.lge.com/develop/specifications/streaming-protocol-drm
+
+## Widevine CE software-output integration (experimental, real EME path)
+
+The inspected LG stock Cobalt 23.lts.6 starter imports the six-argument
+`widevine::Cdm::initialize`, three-argument `widevine::Cdm::create`,
+and `widevine::Cdm::version` from `libwidevine_ce_cdm_shared.so`.
+The maintainer's device has the same symbols and the SVP serializer.
+This is a different API from the earlier CDM10 probes.
+
+The optional native Starboard CE backend uses the matching v16.3.0
+ABI declaration published in
+[sostk/webos-wpe-browser](https://github.com/sostk/webos-wpe-browser/tree/742fc141a1b27b9abd3b6e73fd4e2312cf129b46/drm/ocdm-widevine).
+It retains the original GPL-3.0-only licensing and provenance; do not
+publish an IPK from this experimental branch without reviewing combined
+runtime/third-party licensing and authorized device integration terms.
+The upstream project also warns about risks of using the TV's provisioned
+DRM outside its intended application context.
+
+This mode integrates the real EME session flow rather than a synthetic test:
+- CDM version check, initialization with software output, real MediaKeys
+  creation, temporary CENC sessions, license requests/responses, callbacks,
+  key status changes, session close and timers.
+- Per-app private storage, separate from the original application. If the
+  CDM needs a device certificate, the opaque individualization request is
+  returned through the application's EME callback. No direct provisioning
+  HTTP request, hardcoded provisioning URL, foreign certificate, app identity
+  override, or privileged service access is introduced.
+- Only default or SW_SECURE_CRYPTO robustness and CENC/AES-CTR are negotiated.
+  Hardware robustness, unknown CDM versions, unsupported encryption,
+  invalid sample metadata and CDM output-policy rejections are not bypassed.
+- When the CDM authorizes software output for a usable key, samples are
+  passed to the existing Starboard player. No raw DRM payload, key material
+  or decoded content is written to diagnostic logs or exported.
+- Hardware-secure output, SVP serialization and other firmware versions are
+  **not** implemented. A license may refuse software output; do not
+  advertise L1 or lower the requested protection to obtain playback.
+  EME individualization compatibility and CE server-certificate callback
+  behavior are unverified on this TV. Vendor SDK/authorization requirements
+  remain applicable.
+
+Build Cobalt once from this branch (25.lts.60), then package/install that
+runtime. Explicitly cold-launch the actual YouTube app with the CE backend:
+
+```sh
+killall cobalt 2>/dev/null || true
+sleep 2
+luna-send -n 1 luna://com.webos.applicationManager/launch \
+  '{"id":"youtube.leanback.v4","params":{"ytafWidevineCeEme":true}}'
+```
+
+Open the real problem video as a guest. Collect:
+```sh
+grep -E 'widevine-ce|eme-.*com.widevine.alpha|player-response' \
+  /tmp/cobalt-starterless.log | tail -n 80
+```
+
+Host tests exercise the CE ABI linkage and lifecycle, normal EME
+individualization and license message forwarding, key statuses and the
+player-facing decoder contract with synthetic mock bytes. They verify that
+a CDM policy rejection never clears DRM metadata or submits a sample, and
+that successful mock decryption reaches the existing player. None of these
+host tests verifies actual LG firmware playback or a real license response.

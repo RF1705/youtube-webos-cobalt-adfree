@@ -31,16 +31,50 @@ cat > "$include/starboard/shared/internal_only.h" <<'HEADER'
 HEADER
 cat > "$include/starboard/shared/starboard/player/input_buffer_internal.h" <<'HEADER'
 #pragma once
-namespace starboard { namespace shared { namespace starboard { namespace player { class InputBuffer; } } } }
+#include "starboard/drm.h"
+#include "starboard/media.h"
+#include <vector>
+namespace starboard { namespace shared { namespace starboard { namespace player {
+class InputBuffer {
+ public:
+  explicit InputBuffer(const SbDrmSampleInfo* info) : info_(info) {}
+  const SbDrmSampleInfo* drm_info() const { return info_; }
+  const uint8_t* data() const { return data_.data(); }
+  int size() const { return data_.size(); }
+  SbMediaType sample_type() const { return kSbMediaTypeVideo; }
+  void SetDecryptedContent(std::vector<uint8_t> v) { data_ = v; info_ = nullptr; }
+ private:
+  const SbDrmSampleInfo* info_;
+  std::vector<uint8_t> data_{1,2,3,4};
+};
+} } } }
 HEADER
 cat > "$include/starboard/media.h" <<'HEADER'
 #pragma once
 enum SbMediaVideoCodec { kSbMediaVideoCodecNone, kSbMediaVideoCodecH264, kSbMediaVideoCodecVp9 };
 enum SbMediaAudioCodec { kSbMediaAudioCodecNone, kSbMediaAudioCodecAac };
+enum SbMediaType { kSbMediaTypeVideo, kSbMediaTypeAudio };
+HEADER
+cat > "$include/starboard/system.h" <<'HEADER'
+#pragma once
+#include <cstring>
+enum SbSystemPropertyId { kSbSystemPropertyModelName, kSbSystemPropertyBrandName };
+enum SbSystemPathId { kSbSystemPathStorageDirectory };
+inline bool SbSystemGetPath(SbSystemPathId, char*, int) { return false; }
+inline bool SbSystemGetProperty(SbSystemPropertyId, char* b, int n) {
+  if (n < 5) return false;
+  std::memcpy(b, "mock", 5);
+  return true;
+}
 HEADER
 platform=cobalt-platform/webos/arm
-flags=(-std=c++14 -Wall -Wextra -Werror -fno-exceptions -fno-rtti "-I$include" "-I$platform/widevine_cdm/include")
+flags=(-std=c++14 -Wall -Wextra -Werror -fno-exceptions -fno-rtti "-I$include" "-I$platform/widevine_cdm/include" "-I$platform")
 "${CXX:-c++}" "${flags[@]}" -fPIC -shared scripts/test-webos-widevine-cdm-mock.cc -o "$build/mock.so"
 "${CXX:-c++}" "${flags[@]}" "-DYTAF_PLAYREADY_TEST_LIBRARY=\"$build/mock.so\"" \
-  scripts/test-webos-playready-eme.cc "$platform/playready_drm_system.cc" -pthread -ldl -o "$build/test"
+  scripts/test-webos-playready-eme.cc "$platform/playready_drm_system.cc" "$platform/widevine_ce/backend.cc" -pthread -ldl -o "$build/test"
 "$build/test"
+
+"${CXX:-c++}" "${flags[@]}" -fPIC -shared scripts/test-webos-widevine-ce-mock.cc -o "$build/ce-mock.so"
+"${CXX:-c++}" "${flags[@]}" "-DYTAF_CE_TEST_LIBRARY=\"$build/ce-mock.so\"" \
+  scripts/test-webos-widevine-ce.cc "$platform/widevine_ce/backend.cc" -pthread -ldl -o "$build/ce-test"
+"$build/ce-test"
