@@ -93,6 +93,12 @@ int main() {
   assert(!WebosIsPlayReadySessionTest(R"({"ytafPlayReadySessionTest":false})"));
   assert(!WebosIsPlayReadySessionTest(R"({"ytafPlayReadyInitTest":true})"));
   assert(!WebosIsPlayReadySessionTest("garbage"));
+  using ::starboard::shared::webos::WebosIsPlayReadyEmeTest;
+  assert(WebosIsPlayReadyEmeTest(R"({"params":{"ytafPlayReadyEmeTest":true}})"));
+  assert(!WebosIsPlayReadyEmeTest(R"({"reason":"preload","parameters":{"ytafPlayReadyEmeTest":true}})"));
+  assert(!WebosIsPlayReadyEmeTest(R"({"ytafPlayReadyEmeTest":"cdm-only"})"));
+  assert(!WebosIsPlayReadyEmeTest(R"({"ytafPlayReadyEmeTest":false})"));
+  assert(!WebosIsPlayReadyEmeTest(R"({"ytafPlayReadySessionTest":true})"));
   using ::starboard::shared::webos::WebosAddLaunchSwitches;
   using Args = std::vector<std::string>;
   const std::string dial = "additionalDataUrl=http%3A%2F%2Flocalhost%3A"

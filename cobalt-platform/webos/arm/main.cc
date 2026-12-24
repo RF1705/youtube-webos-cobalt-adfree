@@ -86,6 +86,18 @@ extern "C" SB_EXPORT_PLATFORM int main(int argc, char** argv) {
   const starboard::shared::webos::ProcessLogStreamResult stream_result =
       starboard::shared::webos::ConfigureProcessLogStreams(log_path,
                                                            capture_stdout);
+  // Explicit cold-launch switch for testing the genuine EME path with real
+  // content. No ordinary launch reports the experimental PlayReady capability.
+  // Never enable it in inherited environment or ordinary preload.
+  unsetenv("YTAF_PLAYREADY_EME_TEST");
+  for (int i = 1; i < argc; ++i) {
+    if (argv[i] && starboard::shared::webos::WebosIsPlayReadyEmeTest(argv[i])) {
+      setenv("YTAF_PLAYREADY_EME_TEST", "1", 1);
+      std::fprintf(stderr, "[YTAF media] playready-eme explicit session integration test; protected playback unavailable\n");
+      std::fflush(stderr);
+      break;
+    }
+  }
   // A deliberate cold launch runs the vendor CDM in the actual app process,
   // then exits without starting Cobalt or changing playback capabilities.
   for (int i = 1; i < argc; ++i) {

@@ -1,0 +1,445 @@
+// Experimental native PlayReady EME adapter for Cobalt 25. This implements
+// the CDM control plane only; protected video output is not implemented.
+#include "starboard/drm.h"
+#include "starboard/media.h"
+#include "starboard/shared/starboard/drm/drm_system_internal.h"
+
+#define USE_NEVA_MEDIA
+#include "media/cdm/neva/webos/content_decryption_module_webos.h"
+#undef USE_NEVA_MEDIA
+
+#include <dlfcn.h>
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <functional>
+#include <map>
+#include <mutex>
+#include <new>
+#include <set>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace {
+using Cdm = cdm::ContentDecryptionModule_10;
+using Clock = std::chrono::steady_clock;
+constexpr char kKeySystem[] = "com.microsoft.playready";
+constexpr size_t kMaxData = 4 * 1024 * 1024;
+constexpr size_t kMaxSessionId = 4096;
+std::atomic<bool> in_use{false};
+
+void Log(const char* stage) {
+  std::fprintf(stderr, "[YTAF media] playready-eme %s\n", stage);
+  std::fflush(stderr);
+}
+bool Enabled(const char* key_system) {
+  const char* flag = std::getenv("YTAF_PLAYREADY_EME_TEST");
+  return flag && std::strcmp(flag, "1") == 0 && key_system &&
+         std::strcmp(key_system, kKeySystem) == 0;
+}
+std::string Bytes(const void* ptr, size_t size, size_t limit) {
+  if (!ptr || !size || size > limit) return {};
+  return std::string(static_cast<const char*>(ptr), size);
+}
+SbDrmStatus Status(cdm::Exception x) {
+  switch (x) {
+    case cdm::kExceptionTypeError: return kSbDrmStatusTypeError;
+    case cdm::kExceptionNotSupportedError: return kSbDrmStatusNotSupportedError;
+    case cdm::kExceptionInvalidStateError: return kSbDrmStatusInvalidStateError;
+    case cdm::kExceptionQuotaExceededError: return kSbDrmStatusQuotaExceededError;
+    default: return kSbDrmStatusUnknownError;
+  }
+}
+SbDrmSessionRequestType MessageType(cdm::MessageType t) {
+  switch (t) {
+    case cdm::kLicenseRenewal: return kSbDrmSessionRequestTypeLicenseRenewal;
+    case cdm::kLicenseRelease: return kSbDrmSessionRequestTypeLicenseRelease;
+    case cdm::kIndividualizationRequest: return kSbDrmSessionRequestTypeIndividualizationRequest;
+    default: return kSbDrmSessionRequestTypeLicenseRequest;
+  }
+}
+SbDrmKeyStatus KeyStatus(cdm::KeyStatus s) {
+  switch (s) {
+    case cdm::kUsable: return kSbDrmKeyStatusUsable;
+    case cdm::kExpired: return kSbDrmKeyStatusExpired;
+    case cdm::kReleased: return kSbDrmKeyStatusReleased;
+    case cdm::kOutputRestricted: return kSbDrmKeyStatusRestricted;
+    case cdm::kOutputDownscaled: return kSbDrmKeyStatusDownscaled;
+    case cdm::kStatusPending: return kSbDrmKeyStatusPending;
+    default: return kSbDrmKeyStatusError;
+  }
+}
+
+// Memory for CDM control messages; no decrypt method will be called.
+class Buffer final : public cdm::Buffer {
+ public:
+  static Buffer* Make(uint32_t cap) {
+    if (cap > 16 * 1024 * 1024) return nullptr;
+    auto* p = new (std::nothrow) Buffer;
+    if (!p) return nullptr;
+    p->data_ = new (std::nothrow) uint8_t[cap]();
+    if (!p->data_) { delete p; return nullptr; }
+    p->cap_ = cap;
+    return p;
+  }
+  void Destroy() override { delete this; }
+  uint32_t Capacity() const override { return cap_; }
+  uint8_t* Data() override { return data_; }
+  void SetSize(uint32_t size) override { size_ = size <= cap_ ? size : 0; }
+  uint32_t Size() const override { return size_; }
+ private:
+  ~Buffer() override { delete[] data_; }
+  uint8_t* data_ = nullptr;
+  uint32_t cap_ = 0, size_ = 0;
+};
+
+class PlayReady final : public SbDrmSystemPrivate, public cdm::Host_10 {
+ public:
+  PlayReady(void* ctx, SbDrmSessionUpdateRequestFunc request,
+            SbDrmSessionUpdatedFunc updated, SbDrmSessionKeyStatusesChangedFunc keys,
+            SbDrmServerCertificateUpdatedFunc cert, SbDrmSessionClosedFunc closed)
+      : context_(ctx), request_(request), updated_(updated), keys_(keys),
+        cert_(cert), closed_(closed) {}
+  ~PlayReady() override {
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      stop_ = true;
+      queue_.clear();
+      changed_.notify_all();
+    }
+    if (worker_.joinable()) worker_.join();
+    in_use.store(false);
+  }
+
+  bool Start() {
+    worker_ = std::thread([this] { Run(); });
+    std::unique_lock<std::mutex> lock(mutex_);
+    return changed_.wait_for(lock, std::chrono::seconds(5),
+                              [this] { return initialized_ != 0; }) &&
+           initialized_ == 1;
+  }
+  void GenerateSessionUpdateRequest(int ticket, const char* type,
+                                    const void* data, int size) override {
+    const auto init = size > 0 ? Bytes(data, size, kMaxData) : std::string();
+    const bool cenc = type && std::strcmp(type, "cenc") == 0;
+    Post([this, ticket, init, cenc] {
+      if (!cenc || init.empty()) {
+        RequestError(ticket, kSbDrmStatusNotSupportedError);
+        return;
+      }
+      const uint32_t promise = Next({Kind::kCreate, ticket, {}});
+      Log("generate-request (real application init data)");
+      cdm_->CreateSessionAndGenerateRequest(promise, cdm::kTemporary, cdm::kCenc,
+          reinterpret_cast<const uint8_t*>(init.data()), init.size());
+    });
+  }
+  void UpdateSession(int ticket, const void* key, int size,
+                     const void* id, int id_size) override {
+    const auto data = size > 0 ? Bytes(key, size, kMaxData) : std::string();
+    const auto sid = id_size > 0 ? Bytes(id, id_size, kMaxSessionId) : std::string();
+    Post([this, ticket, sid, data] {
+      if (!sessions_.count(sid) || data.empty()) {
+        updated_(this, context_, ticket, kSbDrmStatusInvalidStateError, nullptr,
+                 sid.data(), sid.size());
+        return;
+      }
+      Log("update-session (application license response)");
+      const uint32_t promise = Next({Kind::kUpdate, ticket, sid});
+      cdm_->UpdateSession(promise, sid.data(), sid.size(),
+                          reinterpret_cast<const uint8_t*>(data.data()), data.size());
+    });
+  }
+  void CloseSession(const void* id, int size) override {
+    const auto sid = size > 0 ? Bytes(id, size, kMaxSessionId) : std::string();
+    Post([this, sid] {
+      if (!sessions_.count(sid) || !closing_.insert(sid).second) return;
+      cdm_->CloseSession(Next({Kind::kClose, 0, sid}), sid.data(), sid.size());
+    });
+  }
+  DecryptStatus Decrypt(InputBuffer*) override {
+    if (!decrypt_logged_.exchange(true))
+      Log("encrypted playback blocked (protected Starfish handoff not implemented)");
+    return kFailure;  // Never decrypt protected samples into ordinary memory.
+  }
+  bool IsServerCertificateUpdatable() override { return true; }
+  void UpdateServerCertificate(int ticket, const void* data, int size) override {
+    const auto cert = size > 0 ? Bytes(data, size, kMaxData) : std::string();
+    Post([this, ticket, cert] {
+      if (cert.empty()) {
+        cert_(this, context_, ticket, kSbDrmStatusTypeError, nullptr);
+        return;
+      }
+      cdm_->SetServerCertificate(Next({Kind::kCertificate, ticket, {}}),
+          reinterpret_cast<const uint8_t*>(cert.data()), cert.size());
+    });
+  }
+  const void* GetMetrics(int* size) override { if (size) *size = 0; return nullptr; }
+
+  cdm::Buffer* Allocate(uint32_t cap) override { return Buffer::Make(cap); }
+  void SetTimer(int64_t delay, void* context) override {
+    if (delay < 0) delay = 0;
+    if (delay > 86400000) delay = 86400000;  // bounded arithmetic
+    Post([this, context] { cdm_->TimerExpired(context); }, delay);
+  }
+  cdm::Time GetCurrentWallTime() override {
+    return std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
+  }
+  void OnInitialized(bool success) override {
+    Log(success ? "initialization-accepted" : "initialization-rejected");
+    SetInitialized(success ? 1 : -1);
+  }
+  void OnResolveKeyStatusPromise(uint32_t, cdm::KeyStatus) override {}
+  void OnResolveNewSessionPromise(uint32_t promise, const char* id, uint32_t size) override {
+    const auto sid = Bytes(id, size, kMaxSessionId);
+    Post([this, promise, sid] {
+      auto it = pending_.find(promise);
+      if (it == pending_.end() || it->second.kind != Kind::kCreate) return;
+      const int ticket = it->second.ticket;
+      pending_.erase(it);
+      if (sid.empty() || !sessions_.insert(sid).second) {
+        RequestError(ticket, kSbDrmStatusUnknownError);
+        return;
+      }
+      initial_tickets_[sid] = ticket;
+      Post([this, sid] {
+        auto waiting = initial_tickets_.find(sid);
+        if (waiting == initial_tickets_.end()) return;
+        RequestError(waiting->second, kSbDrmStatusUnknownError);
+        initial_tickets_.erase(waiting);
+        Log("session-message-timeout");
+      }, 15000);
+      auto early = early_messages_.find(sid);
+      if (early != early_messages_.end()) {
+        auto msg = std::move(early->second);
+        early_messages_.erase(early);
+        Deliver(sid, msg.first, msg.second);
+      }
+    });
+  }
+  void OnResolvePromise(uint32_t promise) override {
+    Post([this, promise] { Finish(promise, kSbDrmStatusSuccess); });
+  }
+  void OnRejectPromise(uint32_t promise, cdm::Exception error, uint32_t code,
+                       const char*, uint32_t) override {
+    std::fprintf(stderr, "[YTAF media] playready-eme promise-rejected exception=%u system-code=0x%08x\n",
+                 static_cast<unsigned>(error), static_cast<unsigned>(code));
+    std::fflush(stderr);
+    Post([this, promise, error] { Finish(promise, Status(error)); });
+  }
+  void OnSessionMessage(const char* id, uint32_t size, cdm::MessageType type,
+                        const char* data, uint32_t count) override {
+    const auto sid = Bytes(id, size, kMaxSessionId);
+    const auto message = Bytes(data, count, kMaxData);
+    Post([this, sid, message, type] {
+      if (sid.empty() || type > cdm::kIndividualizationRequest) return;
+      if (sessions_.count(sid)) Deliver(sid, type, message);
+      else if (early_messages_.size() < 8)
+        early_messages_.emplace(sid, std::make_pair(type, message));
+    });
+  }
+  void OnSessionKeysChange(const char* id, uint32_t size, bool,
+                          const cdm::KeyInformation* keys, uint32_t count) override {
+    const auto sid = Bytes(id, size, kMaxSessionId);
+    if (sid.empty() || count > 256 || (count && !keys)) return;
+    std::vector<SbDrmKeyId> ids(count);
+    std::vector<SbDrmKeyStatus> statuses(count);
+    for (uint32_t i = 0; i < count; ++i) {
+      if (!keys[i].key_id || !keys[i].key_id_size ||
+          keys[i].key_id_size > sizeof(ids[i].identifier)) return;
+      ids[i].identifier_size = keys[i].key_id_size;
+      std::memcpy(ids[i].identifier, keys[i].key_id, keys[i].key_id_size);
+      statuses[i] = KeyStatus(keys[i].status);
+    }
+    Post([this, sid, ids, statuses] {
+      if (!sessions_.count(sid)) return;
+      Log("key-statuses-changed (no key material logged)");
+      keys_(this, context_, sid.data(), sid.size(), ids.size(), ids.data(), statuses.data());
+    });
+  }
+  void OnExpirationChange(const char*, uint32_t, cdm::Time) override {}
+  void OnSessionClosed(const char* id, uint32_t size) override {
+    const auto sid = Bytes(id, size, kMaxSessionId);
+    Post([this, sid] {
+      if (!sessions_.erase(sid)) return;
+      closing_.erase(sid);
+      auto ticket = initial_tickets_.find(sid);
+      if (ticket != initial_tickets_.end()) {
+        RequestError(ticket->second, kSbDrmStatusInvalidStateError);
+        initial_tickets_.erase(ticket);
+      }
+      closed_(this, context_, sid.data(), sid.size());
+    });
+  }
+  void SendPlatformChallenge(const char*, uint32_t, const char*, uint32_t) override {
+    Post([this] { cdm_->OnPlatformChallengeResponse(cdm::PlatformChallengeResponse{}); });
+  }
+  void EnableOutputProtection(uint32_t) override { QueryOutputProtectionStatus(); }
+  void QueryOutputProtectionStatus() override {
+    // No protected output has been configured. Never claim HDCP or attestation.
+    Post([this] { cdm_->OnQueryOutputProtectionStatus(cdm::kQueryFailed, 0, 0); });
+  }
+  void OnDeferredInitializationDone(cdm::StreamType, cdm::Status) override {}
+  cdm::FileIO* CreateFileIO(cdm::FileIOClient*) override { return nullptr; }
+  void RequestStorageId(uint32_t version) override {
+    Post([this, version] { cdm_->OnStorageId(version, nullptr, 0); });
+  }
+
+ private:
+  enum class Kind { kCreate, kUpdate, kCertificate, kClose };
+  struct Promise { Kind kind; int ticket; std::string sid; };
+  uint32_t Next(Promise p) {
+    do { ++last_promise_; } while (!last_promise_ || pending_.count(last_promise_));
+    const uint32_t promise = last_promise_;
+    pending_.emplace(promise, std::move(p));
+    Post([this, promise] {
+      if (!pending_.count(promise)) return;
+      Log("promise-timeout");
+      Finish(promise, kSbDrmStatusUnknownError);
+    }, 15000);
+    return promise;
+  }
+  void RequestError(int ticket, SbDrmStatus status) {
+    request_(this, context_, ticket, status, kSbDrmSessionRequestTypeLicenseRequest,
+             nullptr, nullptr, 0, nullptr, 0, nullptr);
+  }
+  void Finish(uint32_t promise, SbDrmStatus status) {
+    auto it = pending_.find(promise);
+    if (it == pending_.end()) return;
+    Promise p = std::move(it->second);
+    pending_.erase(it);
+    switch (p.kind) {
+      case Kind::kCreate:
+        RequestError(p.ticket, status == kSbDrmStatusSuccess ? kSbDrmStatusUnknownError : status);
+        break;
+      case Kind::kUpdate:
+        Log(status == kSbDrmStatusSuccess ? "license-update-accepted" : "license-update-rejected");
+        updated_(this, context_, p.ticket, status, nullptr, p.sid.data(), p.sid.size());
+        break;
+      case Kind::kCertificate:
+        cert_(this, context_, p.ticket, status, nullptr);
+        break;
+      case Kind::kClose:
+        // Starboard has no close-rejection callback. Do not claim closure.
+        if (status != kSbDrmStatusSuccess) { closing_.erase(p.sid); Log("session-close-rejected"); }
+        break;
+    }
+  }
+  void Deliver(const std::string& sid, cdm::MessageType type, const std::string& data) {
+    int ticket = kSbDrmTicketInvalid;
+    auto it = initial_tickets_.find(sid);
+    if (it != initial_tickets_.end()) {
+      ticket = it->second;
+      initial_tickets_.erase(it);
+    }
+    std::fprintf(stderr, "[YTAF media] playready-eme session-message type=%u bytes=%zu\n",
+                 static_cast<unsigned>(type), data.size());
+    std::fflush(stderr);
+    if (data.empty() && ticket != kSbDrmTicketInvalid) {
+      RequestError(ticket, kSbDrmStatusUnknownError);
+      return;
+    }
+    request_(this, context_, ticket, data.empty() ? kSbDrmStatusUnknownError : kSbDrmStatusSuccess,
+             MessageType(type), nullptr, sid.data(), sid.size(), data.data(), data.size(), nullptr);
+  }
+
+  void Post(std::function<void()> task, int64_t delay = 0) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (stop_) return;
+    queue_.emplace(Clock::now() + std::chrono::milliseconds(delay), std::move(task));
+    changed_.notify_all();
+  }
+  void SetInitialized(int state) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!initialized_) initialized_ = state;
+    changed_.notify_all();
+  }
+  static void* GetHost(int version, void* context) {
+    return version == cdm::Host_10::kVersion ?
+        static_cast<cdm::Host_10*>(static_cast<PlayReady*>(context)) : nullptr;
+  }
+  void Run() {
+#ifndef YTAF_PLAYREADY_TEST_LIBRARY
+#define YTAF_PLAYREADY_TEST_LIBRARY "/usr/lib/libplayreadycdm.so"
+#endif
+    void* lib = dlopen(YTAF_PLAYREADY_TEST_LIBRARY, RTLD_NOW | RTLD_LOCAL);
+    if (!lib) { Log("dlopen-failed"); SetInitialized(-1); return; }
+    auto init = reinterpret_cast<void (*)()>(dlsym(lib, "InitializeCdmModule_10"));
+    if (!init) init = reinterpret_cast<void (*)()>(dlsym(lib, "InitializeCdmModule"));
+    auto deinit = reinterpret_cast<decltype(&DeinitializeCdmModule)>(dlsym(lib, "DeinitializeCdmModule"));
+    auto create = reinterpret_cast<decltype(&CreateCdmInstance)>(dlsym(lib, "CreateCdmInstance"));
+    auto version = reinterpret_cast<decltype(&GetCdmVersion)>(dlsym(lib, "GetCdmVersion"));
+    if (!init || !deinit || !create || !version) {
+      Log("required-export-missing");
+      SetInitialized(-1);
+      dlclose(lib);
+      return;
+    }
+    init();
+    cdm_ = static_cast<Cdm*>(create(Cdm::kVersion, kKeySystem, sizeof(kKeySystem) - 1, &GetHost, this));
+    if (cdm_) {
+      cdm_->Initialize(false, false, true);
+      std::unique_lock<std::mutex> lock(mutex_);
+      while (!stop_) {
+        if (queue_.empty()) { changed_.wait(lock); continue; }
+        auto it = queue_.begin();
+        const auto due = it->first;
+        if (due > Clock::now()) { changed_.wait_until(lock, due); continue; }
+        auto task = std::move(it->second);
+        queue_.erase(it);
+        lock.unlock();
+        task();
+        lock.lock();
+      }
+      lock.unlock();
+      cdm_->Destroy();
+    } else { Log("create-instance-rejected"); SetInitialized(-1); }
+    deinit();
+    dlclose(lib);
+  }
+
+  void* const context_;
+  const SbDrmSessionUpdateRequestFunc request_;
+  const SbDrmSessionUpdatedFunc updated_;
+  const SbDrmSessionKeyStatusesChangedFunc keys_;
+  const SbDrmServerCertificateUpdatedFunc cert_;
+  const SbDrmSessionClosedFunc closed_;
+  std::mutex mutex_;
+  std::condition_variable changed_;
+  std::multimap<Clock::time_point, std::function<void()>> queue_;
+  bool stop_ = false;
+  int initialized_ = 0;
+  std::thread worker_;
+  Cdm* cdm_ = nullptr;
+  uint32_t last_promise_ = 0;
+  std::map<uint32_t, Promise> pending_;
+  std::set<std::string> sessions_, closing_;
+  std::map<std::string, int> initial_tickets_;
+  std::map<std::string, std::pair<cdm::MessageType, std::string>> early_messages_;
+  std::atomic<bool> decrypt_logged_{false};
+};
+}  // namespace
+
+// Only in the explicitly enabled development mode: this negotiates the
+// application EME session, not a claim of working protected playback.
+extern "C" SB_EXPORT bool SbMediaIsSupported(SbMediaVideoCodec video, SbMediaAudioCodec audio,
+                        const char* key_system) {
+  return Enabled(key_system) &&
+         (video == kSbMediaVideoCodecNone || video == kSbMediaVideoCodecH264) &&
+         (audio == kSbMediaAudioCodecNone || audio == kSbMediaAudioCodecAac);
+}
+
+SbDrmSystem SbDrmCreateSystem(const char* key_system, void* context,
+    SbDrmSessionUpdateRequestFunc request, SbDrmSessionUpdatedFunc updated,
+    SbDrmSessionKeyStatusesChangedFunc keys, SbDrmServerCertificateUpdatedFunc cert,
+    SbDrmSessionClosedFunc closed) {
+  if (!Enabled(key_system) || !request || !updated || !keys || !cert || !closed ||
+      in_use.exchange(true)) return kSbDrmSystemInvalid;
+  auto* drm = new (std::nothrow) PlayReady(context, request, updated, keys, cert, closed);
+  if (!drm) { in_use.store(false); return kSbDrmSystemInvalid; }
+  if (!drm->Start()) { delete drm; return kSbDrmSystemInvalid; }
+  return drm;
+}

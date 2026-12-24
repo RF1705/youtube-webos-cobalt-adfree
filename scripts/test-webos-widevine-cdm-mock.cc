@@ -44,10 +44,23 @@ class Mock final : public cdm::ContentDecryptionModule_10 {
     else host_->OnInitialized(true);
   }
   void GetStatusForPolicy(uint32_t, const cdm::Policy&) override { std::abort(); }
-  void SetServerCertificate(uint32_t, const uint8_t*, uint32_t) override { std::abort(); }
+  void SetServerCertificate(uint32_t promise, const uint8_t* cert, uint32_t size) override {
+    assert(Is("eme") && promise == 3 && size == 4 && std::memcmp(cert, "cert", 4) == 0);
+    host_->OnResolvePromise(promise);
+  }
   void CreateSessionAndGenerateRequest(uint32_t promise, cdm::SessionType session,
       cdm::InitDataType type, const uint8_t* data, uint32_t size) override {
     assert(promise == 1 && session == cdm::kTemporary && type == cdm::kCenc);
+    if (Is("eme") || Is("eme-rejected")) {
+      assert(size == 9 && std::memcmp(data, "real-init", 9) == 0);
+      if (Is("eme-rejected")) {
+        host_->OnRejectPromise(promise, cdm::kExceptionTypeError, 0x8004dd01, nullptr, 0);
+      } else {
+        session_open_ = true;
+        EmitSessionCallbacks();
+      }
+      return;
+    }
     assert(data && size > 42);
     auto be32 = [&](unsigned i) {
       return (uint32_t(data[i]) << 24) | (uint32_t(data[i + 1]) << 16) |
@@ -75,9 +88,18 @@ class Mock final : public cdm::ContentDecryptionModule_10 {
     EmitSessionCallbacks();
   }
   void LoadSession(uint32_t, cdm::SessionType, const char*, uint32_t) override { std::abort(); }
-  void UpdateSession(uint32_t, const char*, uint32_t, const uint8_t*, uint32_t) override { std::abort(); }
+  void UpdateSession(uint32_t promise, const char* id, uint32_t id_size,
+                     const uint8_t* data, uint32_t size) override {
+    assert(Is("eme") && promise == 2 && id_size == sizeof(kSession));
+    assert(std::memcmp(id, kSession, id_size) == 0 && size == 14);
+    assert(std::memcmp(data, "mock-response!", 14) == 0);
+    const uint8_t kid[] = {1, 2, 3};
+    cdm::KeyInformation info{kid, sizeof(kid), cdm::kUsable, 0};
+    host_->OnSessionKeysChange(id, id_size, true, &info, 1);
+    host_->OnResolvePromise(promise);
+  }
   void CloseSession(uint32_t promise, const char* id, uint32_t size) override {
-    assert(promise == 2 && session_open_ && size == sizeof(kSession));
+    assert(promise == (Is("eme") ? 4u : 2u) && session_open_ && size == sizeof(kSession));
     assert(std::memcmp(id, kSession, size) == 0);
     if (Is("session-close-reject")) {
       host_->OnRejectPromise(promise, cdm::kExceptionTypeError, 53, nullptr, 0);

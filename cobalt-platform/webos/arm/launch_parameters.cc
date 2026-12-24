@@ -166,6 +166,10 @@ bool WebosIsPlayReadySessionTest(const std::string& payload) {
   return GetDrmInitTestMode(payload, "ytafPlayReadySessionTest") ==
          DrmInitTestMode::kHardwareSecure;
 }
+bool WebosIsPlayReadyEmeTest(const std::string& payload) {
+  return GetDrmInitTestMode(payload, "ytafPlayReadyEmeTest") ==
+         DrmInitTestMode::kHardwareSecure;
+}
 void WebosAddLaunchSwitches(std::vector<std::string>& argv, bool preload,
                             const std::string& launch_url,
                             bool supports_positional_url) {

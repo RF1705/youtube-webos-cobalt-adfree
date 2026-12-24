@@ -219,6 +219,50 @@ callbacks, and no new DRM capability is advertised.
 Reference:
 - https://learn.microsoft.com/en-us/playready/specifications/playready-header-specification
 
+## Real-video EME integration test (Cobalt 25 only)
+
+The synthetic temporary-session probe returned OEM-specific PlayReady
+error 0x8004DD01 (2147802369). This does not distinguish an unsupported
+test header from a firmware authorization or runtime restriction.
+Instead of adding more synthetic probes, this development build provides
+an opt-in real application EME adapter in Starboard. It passes the
+application's CENC initialization data, license requests, license
+responses, and key-status events between Cobalt and the firmware CDM.
+No test media, license endpoint or credentials are substituted. The app
+uses its own normal license exchange.
+
+Build the Cobalt **25.lts.60** native runtime on this branch, install it,
+quit the regular app and cold-launch with:
+
+```sh
+luna-send -n 1 luna://com.webos.applicationManager/launch \
+  '{"id":"youtube.leanback.v4","params":{"ytafPlayReadyEmeTest":true}}'
+```
+
+Open the real problem video as a guest. Collect only diagnostic events:
+
+```sh
+grep -F '[YTAF media] playready-eme' /tmp/cobalt-starterless.log | tail -n 80
+```
+
+Expected stages: initialization, generate-request with real init data,
+session-message, update-session, license-update-accepted, key-status
+changes. A firmware rejection will log its numeric error, not the
+license, challenge, content identifiers or credentials. The Cobalt
+adaptation is for the MP4 H.264/AAC PlayReady path only, is opt-in and
+returns normal unsupported results outside this explicit cold-launch
+mode. Only one CDM instance is supported during this experiment.
+
+**Not a playback implementation:** encrypted samples are rejected;
+the adapter never calls Decrypt, requests device IDs or claims that
+output protection was enabled. LG's secure decoder handoff is not
+implemented. A real license session success is the milestone; the actual
+protected media output must still be implemented and validated before
+advertising DRM support in ordinary launches. The adapter requests
+hardware-secure codecs, without persistent state or distinctive ID.
+A CDM initialization rejection, license rejection or output protection
+failure is honored.
+
 ## Next milestone: standards-compliant native DRM
 
 Before implementing playback, establish a supported or authorized native
