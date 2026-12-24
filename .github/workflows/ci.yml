@@ -253,6 +253,15 @@ jobs:
           npm run lint
           npm run build -- --env production --optimization-minimize
 
+      - name: Test read-only DRM library inventory
+        run: |
+          g++ -std=c++14 -Wall -Wextra -Werror -fsanitize=undefined \
+            -Icobalt-platform/webos/arm scripts/test-drm-library-probe.cc \
+            -o "$RUNNER_TEMP/drm-library-probe"
+          "$RUNNER_TEMP/drm-library-probe"
+
+      - name: Test native webOS Widevine CDM initialization and failure paths
+        run: bash scripts/test-webos-widevine-cdm.sh
       - name: Run webapp tests
         working-directory: webapp
         run: npm test

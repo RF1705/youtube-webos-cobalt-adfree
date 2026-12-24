@@ -104,6 +104,27 @@ std::string Find(json_object* object, int depth) {
   }
   return {};
 }
+DrmInitTestMode FindDrmInitTest(json_object* object, int depth, const char* flag_name) {
+  if (!object || depth > 6) return DrmInitTestMode::kNone;
+  json_object* flag = Field(object, flag_name);
+  if (flag && json_object_is_type(flag, json_type_boolean) &&
+      json_object_get_boolean(flag)) return DrmInitTestMode::kHardwareSecure;
+  if (String(flag) == "cdm-only") return DrmInitTestMode::kCdmOnly;
+  for (const char* key : {"parameters", "params", "payload", "@system_native_app"}) {
+    json_object* child = Field(object, key);
+    if (!child) continue;
+    if (json_object_is_type(child, json_type_string)) {
+      json_object* parsed = json_tokener_parse(json_object_get_string(child));
+      auto found = FindDrmInitTest(parsed, depth + 1, flag_name);
+      if (parsed) json_object_put(parsed);
+      if (found != DrmInitTestMode::kNone) return found;
+    } else {
+      auto found = FindDrmInitTest(child, depth + 1, flag_name);
+      if (found != DrmInitTestMode::kNone) return found;
+    }
+  }
+  return DrmInitTestMode::kNone;
+}
 }  // namespace
 
 std::string WebosLaunchUrl(const std::string& payload) {
@@ -125,6 +146,33 @@ bool WebosIsPreload(const std::string& payload) {
   json_object_put(object);
   return event == "preload" || reason == "preload" ||
          preload == "partial" || preload == "semi-full";
+}
+static DrmInitTestMode GetDrmInitTestMode(const std::string& payload, const char* flag_name) {
+  if (payload.size() > 65536 || WebosIsPreload(payload))
+    return DrmInitTestMode::kNone;
+  json_object* object = json_tokener_parse(payload.c_str());
+  if (!object) return DrmInitTestMode::kNone;
+  auto result = FindDrmInitTest(object, 0, flag_name);
+  json_object_put(object);
+  return result;
+}
+DrmInitTestMode WebosGetWidevineInitTestMode(const std::string& payload) {
+  return GetDrmInitTestMode(payload, "ytafWidevineInitTest");
+}
+DrmInitTestMode WebosGetPlayReadyInitTestMode(const std::string& payload) {
+  return GetDrmInitTestMode(payload, "ytafPlayReadyInitTest");
+}
+bool WebosIsPlayReadySessionTest(const std::string& payload) {
+  return GetDrmInitTestMode(payload, "ytafPlayReadySessionTest") ==
+         DrmInitTestMode::kHardwareSecure;
+}
+bool WebosIsPlayReadyEmeTest(const std::string& payload) {
+  return GetDrmInitTestMode(payload, "ytafPlayReadyEmeTest") ==
+         DrmInitTestMode::kHardwareSecure;
+}
+bool WebosIsWidevineCeEme(const std::string& payload) {
+  return GetDrmInitTestMode(payload, "ytafWidevineCeEme") ==
+         DrmInitTestMode::kHardwareSecure;
 }
 void WebosAddLaunchSwitches(std::vector<std::string>& argv, bool preload,
                             const std::string& launch_url,

@@ -19,8 +19,10 @@
 #include "starboard/shared/signal/suspend_signals.h"
 #include "starboard/shared/starboard/link_receiver.h"
 #include "starboard/webos/arm/application_sdl.h"
+#include "starboard/webos/arm/drm_library_probe.h"
 #include "starboard/webos/arm/launch_parameters.h"
 #include "starboard/webos/arm/stdout_log_config.h"
+#include "starboard/webos/arm/widevine_cdm_probe.h"
 
 namespace {
 
@@ -97,6 +99,81 @@ extern "C" SB_EXPORT_PLATFORM int main(int argc, char** argv) {
   const starboard::shared::webos::ProcessLogStreamResult stream_result =
       starboard::shared::webos::ConfigureProcessLogStreams(log_path,
                                                            capture_stdout);
+  // Explicit cold-launch switch for testing the genuine EME path with real
+  // content. No ordinary launch reports the experimental PlayReady capability.
+  // Never enable it in inherited environment or ordinary preload.
+  unsetenv("YTAF_PLAYREADY_EME_TEST");
+  unsetenv("YTAF_WIDEVINE_CE_EME");
+  for (int i = 1; i < argc; ++i) {
+    if (argv[i] && starboard::shared::webos::WebosIsWidevineCeEme(argv[i])) {
+      setenv("YTAF_WIDEVINE_CE_EME", "1", 1);
+      std::fprintf(stderr, "[YTAF media] widevine-ce software-output EME enabled; hardware-secure output unavailable\n");
+      std::fflush(stderr);
+      break;
+    }
+  }
+  for (int i = 1; i < argc; ++i) {
+    if (!std::getenv("YTAF_WIDEVINE_CE_EME") && argv[i] && starboard::shared::webos::WebosIsPlayReadyEmeTest(argv[i])) {
+      setenv("YTAF_PLAYREADY_EME_TEST", "1", 1);
+      std::fprintf(stderr, "[YTAF media] playready-eme explicit session integration test; protected playback unavailable\n");
+      std::fflush(stderr);
+      break;
+    }
+  }
+  // A deliberate cold launch runs the vendor CDM in the actual app process,
+  // then exits without starting Cobalt or changing playback capabilities.
+  for (int i = 1; i < argc; ++i) {
+    if (!argv[i]) continue;
+    using starboard::shared::webos::DrmInitTestMode;
+    auto widevine = starboard::shared::webos::WebosGetWidevineInitTestMode(argv[i]);
+    auto playready = starboard::shared::webos::WebosGetPlayReadyInitTestMode(argv[i]);
+    bool playready_session =
+        starboard::shared::webos::WebosIsPlayReadySessionTest(argv[i]);
+    if (std::strcmp(argv[i], "--ytaf-playready-session-test") == 0)
+      playready_session = true;
+    else if (std::strcmp(argv[i], "--ytaf-widevine-init-test") == 0)
+      widevine = DrmInitTestMode::kHardwareSecure;
+    else if (std::strcmp(argv[i], "--ytaf-widevine-init-test=cdm-only") == 0)
+      widevine = DrmInitTestMode::kCdmOnly;
+    else if (std::strcmp(argv[i], "--ytaf-playready-init-test") == 0)
+      playready = DrmInitTestMode::kHardwareSecure;
+    else if (std::strcmp(argv[i], "--ytaf-playready-init-test=cdm-only") == 0)
+      playready = DrmInitTestMode::kCdmOnly;
+    if ((widevine != DrmInitTestMode::kNone && playready != DrmInitTestMode::kNone) ||
+        (playready_session && (widevine != DrmInitTestMode::kNone ||
+                               playready != DrmInitTestMode::kNone))) {
+      std::fprintf(stderr, "[YTAF media] drm-init ambiguous-test-request\n");
+      std::fflush(stderr);
+      return 4;
+    }
+    if (playready_session || widevine != DrmInitTestMode::kNone ||
+        playready != DrmInitTestMode::kNone) {
+      const bool use_playready = playready != DrmInitTestMode::kNone;
+      const auto mode = use_playready ? playready : widevine;
+      // Also bound the test if a synchronous vendor call becomes stuck.
+      alarm(20);
+      int result;
+      const char* tag;
+      if (playready_session) {
+        tag = "playready-session";
+        result = starboard::shared::webos::RunPlayReadyCdmSessionTest(stderr);
+      } else if (use_playready) {
+        tag = "playready-init";
+        result = starboard::shared::webos::RunPlayReadyCdmInitTest(
+            stderr, "/usr/lib/libplayreadycdm.so", 5000,
+            mode == DrmInitTestMode::kHardwareSecure);
+      } else {
+        tag = "widevine-init";
+        result = starboard::shared::webos::RunWidevineCdmInitTest(
+            stderr, "/usr/lib/libwvcdm_shared.so", 5000,
+            mode == DrmInitTestMode::kHardwareSecure);
+      }
+      std::fprintf(stderr, "[YTAF media] %s exit-code=%d\n", tag, result);
+      std::fflush(stderr);
+      alarm(0);
+      return result;
+    }
+  }
   const bool flush_stdout = capture_stdout && stream_result.stdout_ok;
   const bool flush_stderr = stream_result.stderr_ok;
 
@@ -145,6 +222,17 @@ extern "C" SB_EXPORT_PLATFORM int main(int argc, char** argv) {
     std::fprintf(stderr, "[YTAF log] stdout %s (%s)\n",
                  capture_stdout ? "captured" : "discarded",
                  stdout_source ? stdout_source : "default");
+    // Read-only, from the actual application jail (not the SSH root shell).
+    // Do not load the CDM, create sessions or advertise support here.
+    using starboard::shared::webos::ProbeDrmLibrary;
+    for (const char* path : {
+             "/usr/lib/libwidevine_ce_cdm_shared.so",
+             "/usr/lib/libwvcdm_shared.so",
+             "/usr/lib/svp/libwidevine-modular_decryptor.so"}) {
+      std::fprintf(stderr, "[YTAF media] drm-library %s %s\n", path,
+                   ProbeDrmLibrary(path));
+    }
+    std::fflush(stderr);
     if (!stream_result.stdout_ok) {
       std::fprintf(stderr,
                    "[YTAF log] warning: failed to redirect stdout (errno=%d)\n",

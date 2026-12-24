@@ -1,4 +1,5 @@
 import { rememberChannel } from './sponsorblock-policy.mjs';
+import { installMediaDiagnostics } from './media-diagnostics.mjs';
 import { installDeArrowPreload } from './dearrow-preload.js';
 import { configRead } from './config.js';
 import { applyNonDolbyGain, NON_DOLBY_GAIN_KEY } from './non-dolby-gain.mjs';
@@ -42,6 +43,7 @@ installDeArrowPreload();
 
 if (!window.__ytafPreloadExecuted) {
   window.__ytafPreloadExecuted = true;
+  const mediaDiagnostics = installMediaDiagnostics(window);
 
   if (!window.__ytafResponseFilterInstalled) {
     window.__ytafResponseFilterInstalled = true;
@@ -247,6 +249,7 @@ if (!window.__ytafPreloadExecuted) {
 
       try {
         const value = downstreamParse.apply(this, arguments);
+        if (mediaDiagnostics) mediaDiagnostics.captureResponse(value);
         const guideResponse = isGuideResponse(value);
 
         rememberChannel(window, value);

@@ -1,0 +1,37 @@
+name: Test native webOS DRM probes
+on:
+  workflow_dispatch:
+  push:
+    branches: [feature/webos-widevine]
+    paths:
+      - 'cobalt-platform/webos/arm/widevine_cdm_probe.*'
+      - 'cobalt-platform/webos/arm/playready_drm_system.cc'
+      - 'cobalt-platform/cobalt-25.lts.60-webos-starfish.patch'
+      - 'scripts/test-webos-playready-eme*'
+      - 'cobalt-platform/webos/arm/widevine_cdm/**'
+      - 'cobalt-platform/webos/arm/widevine_ce/**'
+      - 'scripts/test-webos-widevine-ce*'
+      - 'cobalt-platform/webos/arm/launch_parameters.*'
+      - 'cobalt-platform/webos/arm/main.cc'
+      - 'scripts/test-webos-widevine-cdm*'
+      - 'scripts/test-webos-launch-parameters*'
+      - '.github/workflows/test-webos-drm-probes.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  native-probe-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install host dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++ libjson-c-dev pkg-config
+      - name: Test CDM10 loader and both key systems
+        run: bash scripts/test-webos-widevine-cdm.sh
+      - name: Test PlayReady and Widevine CE Starboard EME adapters
+        run: bash scripts/test-webos-playready-eme.sh
+      - name: Test launch parameter parsing
+        run: bash scripts/test-webos-launch-parameters.sh

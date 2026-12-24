@@ -9,6 +9,10 @@ license texts below are shipped alongside the executable at content/licenses/.
   (BSD-3-Clause.txt), only for code owned by the project.
 * Cobalt/Chromium-derived runtime: upstream BSD-3-Clause notice
   (BSD-3-Clause-Cobalt.txt) and any included Cobalt dependency notices.
+* webOS CDM interface declarations from LG webOS OSE Chromium 108:
+  BSD-style Chromium license (BSD-Chromium-webOS-CDM.txt) and Apache-2.0
+  (Apache-2.0-webOS-CDM.txt). No proprietary CDM is distributed.
+  Source: https://github.com/webosose/chromium108/tree/431ed1c647b24f2337a5883e8011a0c4da73e710/src/media/cdm
 * Statically linked SDL-webOS 2.30.12: zlib license (Zlib-SDL.txt).
   Copyright (C) 1997-2025 Sam Lantinga.
 * libstdc++.so.6, libgcc_s.so.1 and optional libatomic.so.1:

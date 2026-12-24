@@ -403,15 +403,17 @@ diff --git a/cobalt/script/v8c/v8c_global_environment.cc b/cobalt/script/v8c/v8c
 index f7a868443..de1da67c8 100644
 --- a/cobalt/script/v8c/v8c_global_environment.cc
 +++ b/cobalt/script/v8c/v8c_global_environment.cc
-@@ -12,6 +12,7 @@
+@@ -12,6 +12,9 @@
  // See the License for the specific language governing permissions and
  // limitations under the License.
  
 +#include "starboard/file.h"
++#include <atomic>
++#include <cstdio>
  #include "cobalt/script/v8c/v8c_global_environment.h"
  
  #include <algorithm>
-@@ -46,6 +47,44 @@ std::string ToStringOrNull(v8::Isolate* isolate, v8::Local<v8::Value> value) {
+@@ -46,6 +49,58 @@ std::string ToStringOrNull(v8::Isolate* isolate, v8::Local<v8::Value> value) {
    return *v8::String::Utf8Value(isolate, value.As<v8::String>());
  }
  
@@ -432,6 +434,20 @@ index f7a868443..de1da67c8 100644
 +#else
 +  (void)message;
 +#endif
++}
++
++// Diagnostic branch only: bypass Gold's disabled console logging and stdout.
++void YtafMediaDiagnosticLog(const v8::FunctionCallbackInfo<v8::Value>& args) {
++  if (args.Length() != 1 || !args[0]->IsString()) return;
++  v8::String::Utf8Value value(args.GetIsolate(), args[0]);
++  if (!*value || value.length() > 1024) return;
++  const std::string line(*value, value.length());
++  if (line.compare(0, 13, "[YTAF media] ") != 0 ||
++      line.find_first_of("\r\n") != std::string::npos) return;
++  static std::atomic<unsigned> lines(0);
++  if (lines.fetch_add(1, std::memory_order_relaxed) >= 4096) return;
++  std::fprintf(stderr, "%s\n", line.c_str());
++  std::fflush(stderr);
 +}
 +
 +void YtafLogCallback(const v8::FunctionCallbackInfo<v8::Value>& args) {
@@ -456,7 +472,7 @@ index f7a868443..de1da67c8 100644
  uint32_t CreateJavaScriptCacheKey(const std::string& javascript_engine_version,
                                    uint32_t cached_data_version_tag,
                                    const std::string& source,
-@@ -134,6 +173,13 @@ void V8cGlobalEnvironment::CreateGlobalObject() {
+@@ -134,6 +189,32 @@ void V8cGlobalEnvironment::CreateGlobalObject() {
    context_.Reset(isolate_, context);
    v8::Context::Scope context_scope(context);
  
@@ -469,7 +485,50 @@ index f7a868443..de1da67c8 100644
 +
    EvaluateAutomatics();
  }
++
++void V8cGlobalEnvironment::InstallYtafMediaDiagnosticLog() {
++  DCHECK_CALLED_ON_VALID_THREAD(thread_checker_);
++  EntryScope entry_scope(isolate_);
++  v8::Local<v8::Context> context = isolate_->GetCurrentContext();
++  v8::TryCatch try_catch(isolate_);
++  v8::Local<v8::Function> function;
++  const bool registered =
++      v8::Function::New(context, YtafMediaDiagnosticLog).ToLocal(&function) &&
++      context->Global()->Set(
++          context,
++          v8::String::NewFromUtf8(isolate_, "ytafMediaDiagnosticLog",
++                                  v8::NewStringType::kNormal).ToLocalChecked(),
++          function).FromMaybe(false);
++  std::fputs(registered ? "[YTAF media] Native bridge registered\n"
++                        : "[YTAF media] Native bridge registration failed\n",
++             stderr);
++  std::fflush(stderr);
++}
  
+diff --git a/cobalt/script/global_environment.h b/cobalt/script/global_environment.h
+--- a/cobalt/script/global_environment.h
++++ b/cobalt/script/global_environment.h
+@@ -55,6 +55,9 @@
+       EnvironmentSettings* environment_settings);
+ 
+   // Create a new global object with no bindings.
+   virtual void CreateGlobalObject() = 0;
++
++  // Diagnostic branch: register in the actual Window context before preload.
++  virtual void InstallYtafMediaDiagnosticLog() {}
+ 
+   // Returns the global object if it is a wrappable.
+diff --git a/cobalt/script/v8c/v8c_global_environment.h b/cobalt/script/v8c/v8c_global_environment.h
+--- a/cobalt/script/v8c/v8c_global_environment.h
++++ b/cobalt/script/v8c/v8c_global_environment.h
+@@ -59,6 +59,7 @@
+   explicit V8cGlobalEnvironment(v8::Isolate* isolate);
+   ~V8cGlobalEnvironment() override;
+ 
+   void CreateGlobalObject() override;
++  void InstallYtafMediaDiagnosticLog() override;
+   template <typename GlobalInterface>
+   void CreateGlobalObject(
 diff --git a/cobalt/script/v8c/v8c_script_debugger.cc b/cobalt/script/v8c/v8c_script_debugger.cc
 index ff06e6c89..cb55e62eb 100644
 --- a/cobalt/script/v8c/v8c_script_debugger.cc
