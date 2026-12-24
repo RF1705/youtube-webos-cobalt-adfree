@@ -30,7 +30,7 @@ index 0e64ca9e8..ce2e0947b 100644
 +           creation_parameters.video_codec() == kSbMediaVideoCodecAv1)) {
 +        SB_LOG(INFO) << "Playing video using webOS Starfish hardware decoder.";
 +        video_decoder->reset(
-+            new StarfishVideoDecoderImpl(creation_parameters.video_codec()));
++            new StarfishVideoDecoderImpl(creation_parameters.video_codec(), creation_parameters.drm_system()));
 +      } else if (creation_parameters.video_codec() == kSbMediaVideoCodecVp9) {
          video_decoder->reset(new VpxVideoDecoderImpl(
              creation_parameters.video_codec(),

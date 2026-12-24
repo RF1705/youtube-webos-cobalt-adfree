@@ -33,6 +33,32 @@ constexpr char kKeySystem[] = "com.microsoft.playready";
 constexpr size_t kMaxData = 4 * 1024 * 1024;
 constexpr size_t kMaxSessionId = 4096;
 std::atomic<bool> in_use{false};
+std::atomic<SbDrmSystem> active_svp{nullptr};
+bool SvpEnabled(const char* key_system) {
+  const char* flag = std::getenv("YTAF_WIDEVINE_SVP40");
+  return flag && std::strcmp(flag, "1") == 0 && key_system &&
+         std::strcmp(key_system, "com.widevine.alpha") == 0;
+}
+
+// A fresh output descriptor per encrypted video sample. Only the SVP
+// renderer receives the system CDM's opaque packet.
+class SvpBlock final : public cdm::DecryptedBlock {
+ public:
+  explicit SvpBlock(cdm::Buffer* buffer) : buffer_(buffer) {}
+  ~SvpBlock() { if (buffer_) buffer_->Destroy(); }
+  SvpBlock(const SvpBlock&) = delete;
+  SvpBlock& operator=(const SvpBlock&) = delete;
+  void SetDecryptedBuffer(cdm::Buffer* buffer) override {
+    if (buffer_ && buffer_ != buffer) buffer_->Destroy();
+    buffer_ = buffer;
+  }
+  cdm::Buffer* DecryptedBuffer() override { return buffer_; }
+  void SetTimestamp(int64_t value) override { timestamp_ = value; }
+  int64_t Timestamp() const override { return timestamp_; }
+ private:
+  cdm::Buffer* buffer_;
+  int64_t timestamp_ = 0;
+};
 
 void Log(const char* stage) {
   std::fprintf(stderr, "[YTAF media] lg-cdm-eme %s\n", stage);
@@ -107,6 +133,7 @@ class LgSession final : public ytaf::svp::SecureSession, public cdm::Host_10 {
       : widevine_(widevine), context_(ctx), request_(request), updated_(updated), keys_(keys),
         cert_(cert), closed_(closed) {}
   ~LgSession() override {
+    if (widevine_) active_svp.store(nullptr);
     {
       std::lock_guard<std::mutex> lock(mutex_);
       stop_ = true;
@@ -188,10 +215,46 @@ class LgSession final : public ytaf::svp::SecureSession, public cdm::Host_10 {
     return done.get();
   }
 
-  DecryptStatus Decrypt(InputBuffer*) override {
-    if (!decrypt_logged_.exchange(true))
-      Log("encrypted playback blocked (protected Starfish handoff not implemented)");
-    return kFailure;  // Never decrypt protected samples into ordinary memory.
+  DecryptStatus Decrypt(InputBuffer* input) override {
+    if (!widevine_ || !input || input->sample_type() != kSbMediaTypeVideo ||
+        !input->data() || input->size() <= 0 || input->size() > 16 * 1024 * 1024 - 64)
+      return kFailure;
+    const auto* info = input->drm_info();
+    if (!info || info->encryption_scheme != kSbDrmEncryptionSchemeAesCtr ||
+        info->encryption_pattern.crypt_byte_block || info->encryption_pattern.skip_byte_block ||
+        info->identifier_size != 16 || (info->initialization_vector_size != 8 &&
+        info->initialization_vector_size != 16) || !info->subsample_mapping ||
+        info->subsample_count <= 0 || info->subsample_count > 65536) return kFailure;
+    auto& packet = input->webos_svp();
+    if (!packet.empty()) return kSuccess;
+    std::vector<cdm::SubsampleEntry> parts;
+    parts.reserve(info->subsample_count);
+    for (int i = 0; i < info->subsample_count; ++i) {
+      const auto& m = info->subsample_mapping[i];
+      if (m.clear_byte_count < 0 || m.encrypted_byte_count < 0) return kFailure;
+      parts.push_back({static_cast<uint32_t>(m.clear_byte_count),
+                       static_cast<uint32_t>(m.encrypted_byte_count)});
+    }
+    cdm::InputBuffer_2 sample{};
+    sample.data = input->data();
+    sample.data_size = input->size();
+    sample.timestamp = input->timestamp();
+    sample.key_id = info->identifier;
+    sample.key_id_size = info->identifier_size;
+    sample.encryption_scheme = cdm::EncryptionScheme::kCenc;
+    sample.iv = info->initialization_vector;
+    sample.iv_size = info->initialization_vector_size;
+    sample.num_subsamples = parts.size();
+    sample.subsamples = parts.data();
+    SvpBlock output(Buffer::Make(sample.data_size + 64));
+    if (!output.DecryptedBuffer()) return kFailure;
+    const auto status = SubmitProtectedVideo(sample, output);
+    if (status != kSuccess) return status;
+    auto* result = output.DecryptedBuffer();
+    if (!result->Data() || result->Size() > sample.data_size + 64) return kFailure;
+    packet.assign(result->Data(), result->Data() + result->Size());
+    if (!decrypt_logged_.exchange(true)) Log("first protected video packet ready");
+    return kSuccess;
   }
   bool IsServerCertificateUpdatable() override { return true; }
   void UpdateServerCertificate(int ticket, const void* data, int size) override {
@@ -473,6 +536,9 @@ class LgSession final : public ytaf::svp::SecureSession, public cdm::Host_10 {
 // application EME session, not a claim of working protected playback.
 extern "C" SB_EXPORT bool SbMediaIsSupported(SbMediaVideoCodec video, SbMediaAudioCodec audio,
                         const char* key_system) {
+  if (SvpEnabled(key_system))
+    return (video == kSbMediaVideoCodecNone || video == kSbMediaVideoCodecH264 ||
+            video == kSbMediaVideoCodecVp9) && audio == kSbMediaAudioCodecNone;
   return ytaf_ce::Supports(video, audio, key_system) || (Enabled(key_system) &&
          (video == kSbMediaVideoCodecNone || video == kSbMediaVideoCodecH264) &&
          (audio == kSbMediaAudioCodecNone || audio == kSbMediaAudioCodecAac));
@@ -482,6 +548,8 @@ SbDrmSystem SbDrmCreateSystem(const char* key_system, void* context,
     SbDrmSessionUpdateRequestFunc request, SbDrmSessionUpdatedFunc updated,
     SbDrmSessionKeyStatusesChangedFunc keys, SbDrmServerCertificateUpdatedFunc cert,
     SbDrmSessionClosedFunc closed) {
+  if (SvpEnabled(key_system))
+    return ytaf::svp::CreateWidevineSession(context, request, updated, keys, cert, closed);
   if (ytaf_ce::Supports(kSbMediaVideoCodecNone, kSbMediaAudioCodecNone, key_system))
     return ytaf_ce::Create(key_system, context, request, updated, keys, cert, closed);
   if (!Enabled(key_system) || !request || !updated || !keys || !cert || !closed ||
@@ -502,5 +570,17 @@ ytaf::svp::SecureSession* ytaf::svp::CreateWidevineSession(void* context,
   auto* drm = new (std::nothrow) LgSession(true, context, request, updated, keys, cert, closed);
   if (!drm) { in_use.store(false); return nullptr; }
   if (!drm->Start()) { delete drm; return nullptr; }
+  active_svp.store(drm);
   return drm;
 }
+
+
+namespace starboard {
+namespace shared {
+namespace webos {
+bool IsWidevineSvpSession(SbDrmSystem drm) {
+  return drm && active_svp.load() == drm;
+}
+}  // namespace webos
+}  // namespace shared
+}  // namespace starboard

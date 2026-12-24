@@ -41,6 +41,9 @@ class InputBuffer {
   const SbDrmSampleInfo* drm_info() const { return info_; }
   const uint8_t* data() const { return data_.data(); }
   int size() const { return data_.size(); }
+  int64_t timestamp() const { return 19000; }
+  std::vector<uint8_t>& webos_svp() { return packet_; }
+  std::vector<uint8_t> packet_;
   SbMediaType sample_type() const { return kSbMediaTypeVideo; }
   void SetDecryptedContent(std::vector<uint8_t> v) { data_ = v; info_ = nullptr; }
  private:

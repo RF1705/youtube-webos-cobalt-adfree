@@ -170,6 +170,10 @@ bool WebosIsPlayReadyEmeTest(const std::string& payload) {
   return GetDrmInitTestMode(payload, "ytafPlayReadyEmeTest") ==
          DrmInitTestMode::kHardwareSecure;
 }
+bool WebosIsWidevineSvp40(const std::string& payload) {
+  return GetDrmInitTestMode(payload, "ytafWidevineSvp40") ==
+         DrmInitTestMode::kHardwareSecure;
+}
 bool WebosIsWidevineCeEme(const std::string& payload) {
   return GetDrmInitTestMode(payload, "ytafWidevineCeEme") ==
          DrmInitTestMode::kHardwareSecure;

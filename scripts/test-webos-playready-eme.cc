@@ -108,8 +108,11 @@ int main() {
   setenv("YTAF_DRM_MOCK_KEY_SYSTEM", "com.widevine.alpha", 1);
   setenv("YTAF_WV_MOCK", "eme", 1);
   State state;
-  auto* secure = ytaf::svp::CreateWidevineSession(&state, Request, Updated,
-                                                 Keys, Certificate, Closed);
+  setenv("YTAF_WIDEVINE_SVP40", "1", 1);
+  assert(SbMediaIsSupported(kSbMediaVideoCodecVp9, kSbMediaAudioCodecNone, "com.widevine.alpha"));
+  assert(!SbMediaIsSupported(kSbMediaVideoCodecNone, kSbMediaAudioCodecAac, "com.widevine.alpha"));
+  auto* secure = static_cast<ytaf::svp::SecureSession*>(SbDrmCreateSystem(
+      "com.widevine.alpha", &state, Request, Updated, Keys, Certificate, Closed));
   assert(secure);
   uint8_t bytes[16] = {1, 2, 3};
   cdm::InputBuffer_2 sample{};
@@ -135,6 +138,19 @@ int main() {
   assert(submit() == SbDrmSystemPrivate::kRetry && !block.size);
   unsetenv("YTAF_MOCK_NO_KEY");
   assert(submit() == SbDrmSystemPrivate::kSuccess && block.size == 8);
+  SbDrmSampleInfo info{};
+  info.encryption_scheme = kSbDrmEncryptionSchemeAesCtr;
+  info.initialization_vector_size = info.identifier_size = 16;
+  std::memcpy(info.identifier, bytes, 16);
+  SbDrmSubSampleMapping mapping{1, 3};
+  info.subsample_count = 1;
+  info.subsample_mapping = &mapping;
+  SbDrmSystemPrivate::InputBuffer input(&info);
+  assert(secure->Decrypt(&input) == SbDrmSystemPrivate::kSuccess);
+  assert(input.webos_svp().size() == 8 && input.drm_info() == &info && input.size() == 4);
+  setenv("YTAF_MOCK_NO_KEY", "1", 1);
+  assert(secure->Decrypt(&input) == SbDrmSystemPrivate::kSuccess);
+  unsetenv("YTAF_MOCK_NO_KEY");
   block.size = 0;
   secure->CloseSession(state.sid.data(), state.sid.size());
   state.Wait(5);

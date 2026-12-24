@@ -1,6 +1,7 @@
 #include "starboard/webos/arm/starfish_video_decoder.h"
 
 #include <inttypes.h>
+#include "starboard/shared/starboard/player/input_buffer_internal.h"
 
 #include <algorithm>
 #include <cmath>
@@ -189,10 +190,20 @@ std::string BuildHdrInfoPayload(const SbMediaColorMetadata& metadata) {
 
 }  // namespace
 
-StarfishVideoDecoder::StarfishVideoDecoder(SbMediaVideoCodec codec)
-    : codec_(codec),
+#ifdef YTAF_WEBOS_SVP_INPUT
+extern bool IsWidevineSvpSession(SbDrmSystem);
+#endif
+
+StarfishVideoDecoder::StarfishVideoDecoder(SbMediaVideoCodec codec, SbDrmSystem drm)
+#ifdef YTAF_WEBOS_SVP_INPUT
+    : svp_(IsWidevineSvpSession(drm)),
+#else
+    : svp_(false),
+#endif
+      codec_(codec),
       media_api_(new StarfishMediaAPIs()),
       pipeline_state_condition_(pipeline_state_mutex_) {
+  (void)drm;
   SB_DCHECK(CodecName(codec));
 }
 
@@ -293,9 +304,9 @@ void StarfishVideoDecoder::InitializePipeline(
       GetAdaptiveVideoCapabilities(codec_, sample_info);
   std::string payload = FormatString(
       "{\"args\":[{\"mediaTransportType\":\"BUFFERSTREAM\","
-      "\"option\":{%s\"appId\":\"%s\","
+      "\"option\":{%s%s\"appId\":\"%s\","
       "\"queryPosition\":false,"
-      "\"externalStreamingInfo\":{\"contents\":{\"codec\":{"
+      "\"externalStreamingInfo\":{%s\"contents\":{\"codec\":{"
       "\"video\":\"%s\"},\"esInfo\":{\"pauseAtDecodeTime\":true,"
       "\"seperatedPTS\":true,\"ptsToDecode\":%" PRId64
       ",\"videoWidth\":%d,"
@@ -313,7 +324,8 @@ void StarfishVideoDecoder::InitializePipeline(
       "\"adaptiveResolution\":true,\"maxWidth\":%d,"
       "\"maxHeight\":%d,\"maxFrameRate\":%d},"
       "\"forcedPrerollOnPause\":true,\"seekMode\":\"keep-rate\"}}]}",
-      window_field.c_str(), app_id, codec_name, target_pts_ns, width, height,
+      window_field.c_str(), svp_ ? "\"drm\":{\"type\":\"WIDEVINE_MODULAR\"}," : "",
+      app_id, svp_ ? "\"svpVersion\":40," : "", codec_name, target_pts_ns, width, height,
       capabilities.width, capabilities.height, capabilities.frame_rate);
 
   SB_LOG(INFO) << "Loading Starfish hardware decoder for " << codec_name
@@ -376,12 +388,24 @@ void StarfishVideoDecoder::FeedBuffer(
     return;
   }
 
-  const uintptr_t address =
-      reinterpret_cast<uintptr_t>(input_buffer->data());
+  const uint8_t* data = input_buffer->data();
+  int size = input_buffer->size();
+#ifdef YTAF_WEBOS_SVP_INPUT
+  const auto& packet = input_buffer->webos_svp();
+  if (input_buffer->drm_info() || !packet.empty()) {
+    if (!svp_ || packet.empty() || !input_buffer->drm_info()) {
+      ReportError("Starfish protected packet/session mismatch");
+      return;
+    }
+    data = packet.data();
+    size = static_cast<int>(packet.size());
+  }
+#endif
+  const uintptr_t address = reinterpret_cast<uintptr_t>(data);
   std::string feed_payload = FormatString(
       "{\"bufferAddr\":\"0x%" PRIxPTR "\",\"bufferSize\":%d,"
       "\"pts\":%" PRId64 ",\"esData\":1}",
-      address, input_buffer->size(),
+      address, size,
       static_cast<int64_t>(input_buffer->timestamp()) * 1000);
   std::string result = media_api_->Feed(feed_payload.c_str());
   if (result.find("Ok") != std::string::npos) {

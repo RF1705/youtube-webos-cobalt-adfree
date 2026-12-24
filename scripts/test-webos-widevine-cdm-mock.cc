@@ -124,7 +124,7 @@ class Mock final : public cdm::ContentDecryptionModule_10 {
   cdm::Status Decrypt(const cdm::InputBuffer_2& sample, cdm::DecryptedBlock* block,
                       cdm::StreamType type) override {
     assert(Is("eme") && session_open_ && type == cdm::kStreamTypeVideo);
-    assert(sample.timestamp == 19000 && sample.data_size == 16);
+    assert(sample.timestamp == 19000 && (sample.data_size == 16 || sample.data_size == 4));
     if (std::getenv("YTAF_MOCK_NO_KEY")) return cdm::kNoKey;
     block->DecryptedBuffer()->SetSize(8);
     return cdm::kSuccess;

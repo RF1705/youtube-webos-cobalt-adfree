@@ -1,6 +1,6 @@
 #pragma once
 #include "starboard/shared/starboard/drm/drm_system_internal.h"
-#include "widevine_cdm/svp_video.h"
+#include "svp_video.h"
 
 namespace ytaf {
 namespace svp {

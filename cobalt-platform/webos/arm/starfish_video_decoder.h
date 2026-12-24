@@ -2,6 +2,7 @@
 #define STARBOARD_WEBOS_ARM_STARFISH_VIDEO_DECODER_H_
 
 #include <atomic>
+#include "starboard/drm.h"
 #include <string>
 
 #include <starfish-media-pipeline/StarfishMediaAPIs.h>
@@ -22,7 +23,8 @@ class StarfishVideoDecoder
     : public starboard::player::filter::VideoDecoder,
       private starboard::player::JobQueue::JobOwner {
  public:
-  explicit StarfishVideoDecoder(SbMediaVideoCodec codec);
+  explicit StarfishVideoDecoder(SbMediaVideoCodec codec,
+                                 SbDrmSystem drm = kSbDrmSystemInvalid);
   ~StarfishVideoDecoder() override;
 
   void Initialize(const DecoderStatusCB& decoder_status_cb,
@@ -56,6 +58,7 @@ class StarfishVideoDecoder
   void SignalUnloadCompleted();
   void ReportError(const std::string& message);
   void HandlePlayerEvent(int type, int64_t num_value, const char* str_value);
+  const bool svp_;
   static void PlayerCallback(int type,
                              int64_t num_value,
                              const char* str_value,
