@@ -93,7 +93,7 @@ class Mock final : public cdm::ContentDecryptionModule_10 {
     assert(Is("eme") && promise == 2 && id_size == sizeof(kSession));
     assert(std::memcmp(id, kSession, id_size) == 0 && size == 14);
     assert(std::memcmp(data, "mock-response!", 14) == 0);
-    const uint8_t kid[] = {1, 2, 3};
+    const uint8_t kid[16] = {1, 2, 3};
     cdm::KeyInformation info{kid, sizeof(kid), cdm::kUsable, 0};
     host_->OnSessionKeysChange(id, id_size, true, &info, 1);
     host_->OnResolvePromise(promise);
@@ -121,7 +121,14 @@ class Mock final : public cdm::ContentDecryptionModule_10 {
     if (Is("session-timer") && session_open_) EmitSessionCallbacks();
     else host_->OnInitialized(true);
   }
-  cdm::Status Decrypt(const cdm::InputBuffer_2&, cdm::DecryptedBlock*, cdm::StreamType) override { std::abort(); }
+  cdm::Status Decrypt(const cdm::InputBuffer_2& sample, cdm::DecryptedBlock* block,
+                      cdm::StreamType type) override {
+    assert(Is("eme") && session_open_ && type == cdm::kStreamTypeVideo);
+    assert(sample.timestamp == 19000 && sample.data_size == 16);
+    if (std::getenv("YTAF_MOCK_NO_KEY")) return cdm::kNoKey;
+    block->DecryptedBuffer()->SetSize(8);
+    return cdm::kSuccess;
+  }
   cdm::Status InitializeAudioDecoder(const cdm::AudioDecoderConfig_2&) override { std::abort(); }
   cdm::Status InitializeVideoDecoder(const cdm::VideoDecoderConfig_2&) override { std::abort(); }
   void DeinitializeDecoder(cdm::StreamType) override { std::abort(); }
