@@ -1,3 +1,4 @@
+#include "widevine_cdm/secure_session.h"
 #include "starboard/drm.h"
 #include "starboard/media.h"
 #include "starboard/shared/starboard/drm/drm_system_internal.h"
@@ -91,4 +92,52 @@ int main() {
     }
     delete drm;
   }
+
+  struct Block final : cdm::Buffer, cdm::DecryptedBlock {
+    uint32_t size = 0;
+    void Destroy() override { std::abort(); }
+    uint32_t Capacity() const override { return 64; }
+    uint8_t* Data() override { std::abort(); }
+    void SetSize(uint32_t value) override { size = value; }
+    uint32_t Size() const override { return size; }
+    void SetDecryptedBuffer(cdm::Buffer*) override { std::abort(); }
+    cdm::Buffer* DecryptedBuffer() override { return this; }
+    void SetTimestamp(int64_t) override {}
+    int64_t Timestamp() const override { return 19000; }
+  } block;
+  setenv("YTAF_DRM_MOCK_KEY_SYSTEM", "com.widevine.alpha", 1);
+  setenv("YTAF_WV_MOCK", "eme", 1);
+  State state;
+  auto* secure = ytaf::svp::CreateWidevineSession(&state, Request, Updated,
+                                                 Keys, Certificate, Closed);
+  assert(secure);
+  uint8_t bytes[16] = {1, 2, 3};
+  cdm::InputBuffer_2 sample{};
+  sample.timestamp = 19000;
+  sample.data = sample.iv = sample.key_id = bytes;
+  sample.data_size = sample.iv_size = sample.key_id_size = 16;
+  sample.encryption_scheme = cdm::EncryptionScheme::kCenc;
+  cdm::SubsampleEntry sub{1, 15};
+  sample.subsamples = &sub;
+  sample.num_subsamples = 1;
+  auto submit = [&] { return secure->SubmitProtectedVideo(sample, block); };
+  assert(submit() == SbDrmSystemPrivate::kRetry);
+  secure->GenerateSessionUpdateRequest(17, "cenc", "real-init", 9);
+  state.Wait(1);
+  secure->UpdateSession(18, "mock-response!", 14, state.sid.data(), state.sid.size());
+  state.Wait(3);
+  secure->UpdateServerCertificate(19, "cert", 4);
+  state.Wait(4);
+  sub.clear_bytes = UINT32_MAX;
+  assert(submit() == SbDrmSystemPrivate::kFailure);
+  sub.clear_bytes = 1;
+  setenv("YTAF_MOCK_NO_KEY", "1", 1);
+  assert(submit() == SbDrmSystemPrivate::kRetry && !block.size);
+  unsetenv("YTAF_MOCK_NO_KEY");
+  assert(submit() == SbDrmSystemPrivate::kSuccess && block.size == 8);
+  block.size = 0;
+  secure->CloseSession(state.sid.data(), state.sid.size());
+  state.Wait(5);
+  assert(submit() == SbDrmSystemPrivate::kRetry && !block.size);
+  delete secure;
 }
