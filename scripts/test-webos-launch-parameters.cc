@@ -98,6 +98,7 @@ int main() {
   assert(!WebosIsPlayReadyEmeTest(R"({"reason":"preload","parameters":{"ytafPlayReadyEmeTest":true}})"));
   assert(!WebosIsPlayReadyEmeTest(R"({"ytafPlayReadyEmeTest":"cdm-only"})"));
   assert(!WebosIsPlayReadyEmeTest(R"({"ytafPlayReadyEmeTest":false})"));
+  using ::starboard::shared::webos::WebosIsWidevineCeEme;
   assert(WebosIsWidevineCeEme(R"({"params":{"ytafWidevineCeEme":true}})"));
   assert(!WebosIsWidevineCeEme(R"({"reason":"preload","params":{"ytafWidevineCeEme":true}})"));
   assert(!WebosIsWidevineCeEme(R"({"ytafWidevineCeEme":false})"));
