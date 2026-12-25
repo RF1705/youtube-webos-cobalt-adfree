@@ -14,8 +14,13 @@ memory, and the player passes the sample to the normal Starfish pipeline.
 Only decryption runs in software; video decoding stays in hardware.
 
 - The code is `cobalt-platform/webos/arm/widevine_ce/backend.cc`.
-- H.264 and AAC with CENC (AES-CTR) are advertised. Robustness must be empty
-  or `SW_SECURE_CRYPTO`; hardware robustness is not claimed.
+- H.264 and VP9 with AAC or Opus are advertised, in MP4 and WebM, with CENC
+  (AES-CTR) only.
+- Robustness may be empty, `SW_SECURE_CRYPTO` or `SW_SECURE_DECODE`, the same
+  set webos-wpe-browser gets from WebKit. `HW_SECURE_*` is refused. YouTube's
+  startup check asks for VP9 with `HW_SECURE_ALL` or `SW_SECURE_DECODE`, so
+  build 09a68de, which had neither VP9 nor `SW_SECURE_DECODE`, was turned down.
+  The license server still sees the CDM's real security level and decides.
 - Without the library, or with another CDM version, no DRM is advertised.
 - Several MediaKeys may exist at once, as YouTube creates overlapping ones.
 - The CDM's files live in the app's private storage directory. Certificates of

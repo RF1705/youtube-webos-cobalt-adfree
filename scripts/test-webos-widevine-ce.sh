@@ -54,7 +54,7 @@ class InputBuffer {
 HEADER
 cat > "$include/starboard/media.h" <<'HEADER'
 #pragma once
-enum SbMediaVideoCodec { kSbMediaVideoCodecNone, kSbMediaVideoCodecH264, kSbMediaVideoCodecVp9 };
+enum SbMediaVideoCodec { kSbMediaVideoCodecNone, kSbMediaVideoCodecH264, kSbMediaVideoCodecVp9, kSbMediaVideoCodecAv1 };
 enum SbMediaAudioCodec { kSbMediaAudioCodecNone, kSbMediaAudioCodecAac, kSbMediaAudioCodecOpus };
 enum SbMediaType { kSbMediaTypeVideo, kSbMediaTypeAudio };
 HEADER

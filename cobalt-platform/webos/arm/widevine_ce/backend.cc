@@ -324,6 +324,12 @@ class Adapter final : public SbDrmSystemPrivate, public Cdm::IEventListener {
     int ticket = kSbDrmTicketInvalid;
     Cdm::KeyStatusMap keys;
   };
+  struct InitData {
+    Cdm::InitDataType type = Cdm::kCenc;
+    std::string data;
+    InitData() = default;
+    InitData(Cdm::InitDataType t, std::string d) : type(t), data(std::move(d)) {}
+  };
  public:
   Adapter(void* c, SbDrmSessionUpdateRequestFunc request, SbDrmSessionUpdatedFunc updated,
           SbDrmSessionKeyStatusesChangedFunc keys, SbDrmServerCertificateUpdatedFunc cert,
@@ -349,16 +355,18 @@ class Adapter final : public SbDrmSystemPrivate, public Cdm::IEventListener {
   }
   void GenerateSessionUpdateRequest(int ticket, const char* type, const void* data, int size) override {
     const auto init = Bytes(data, size);
-    const bool cenc = type && !std::strcmp(type, "cenc");
-    Post([this, ticket, init, cenc] {
-      if (!cenc || init.empty()) { Error(ticket, Cdm::kNotSupported); return; }
+    const bool webm = type && !std::strcmp(type, "webm");
+    const bool known = webm || (type && !std::strcmp(type, "cenc"));
+    const InitData request{webm ? Cdm::kWebM : Cdm::kCenc, init};
+    Post([this, ticket, request, known] {
+      if (!known || request.data.empty()) { Error(ticket, Cdm::kNotSupported); return; }
       if (!cdm_->isProvisioned()) {
         // As in upstream Cobalt, the application answers the individualization
         // request through EME. No hardcoded endpoint, credentials, or transfer
         // of a certificate from another app.
         if (!provision_id_.empty()) {
           if (pending_.size() >= 32) { Error(ticket, Cdm::kQuotaExceeded); return; }
-          pending_.push_back({ticket, init});  // Continues once provisioned.
+          pending_.push_back({ticket, request});  // Continues once provisioned.
           return;
         }
         std::string challenge;
@@ -368,13 +376,13 @@ class Adapter final : public SbDrmSystemPrivate, public Cdm::IEventListener {
           Error(ticket, status == Cdm::kSuccess ? Cdm::kInvalidState : status); return;
         }
         provision_id_ = "ytaf-ce-individualization-" + std::to_string(++next_id_);
-        provision_init_ = init;
+        provision_init_ = request;
         request_(this, context_, ticket, kSbDrmStatusSuccess,
             kSbDrmSessionRequestTypeIndividualizationRequest, nullptr,
             provision_id_.data(), provision_id_.size(), challenge.data(), challenge.size(), nullptr);
         return;
       }
-      Begin(ticket, init, {});
+      Begin(ticket, request, {});
     });
   }
   void UpdateSession(int ticket, const void* data, int size, const void* id, int id_size) override {
@@ -402,7 +410,7 @@ class Adapter final : public SbDrmSystemPrivate, public Cdm::IEventListener {
     auto sid = Bytes(id, size, 4096);
     Post([this, sid] {
       if (!provision_id_.empty() && sid == provision_id_) {
-        provision_id_.clear(); provision_init_.clear();
+        provision_id_.clear(); provision_init_ = {};
         FinishPending(Cdm::kInvalidState);
         closed_(this, context_, sid.data(), sid.size()); return;
       }
@@ -506,7 +514,7 @@ class Adapter final : public SbDrmSystemPrivate, public Cdm::IEventListener {
     return std::find_if(sessions_.begin(), sessions_.end(),
         [&id](const std::pair<const std::string, Session>& e) { return e.second.public_id == id; });
   }
-  void Begin(int ticket, const std::string& init, const std::string& public_id) {
+  void Begin(int ticket, const InitData& init, const std::string& public_id) {
     if (sessions_.size() >= 32) { Error(ticket, Cdm::kQuotaExceeded, public_id); return; }
     std::string sid;
     auto status = cdm_->createSession(Cdm::kTemporary, &sid);
@@ -516,7 +524,7 @@ class Adapter final : public SbDrmSystemPrivate, public Cdm::IEventListener {
     }
     const auto alias = public_id.empty() ? sid : public_id;
     sessions_.emplace(sid, Session{alias, ticket, {}});
-    status = cdm_->generateRequest(sid, Cdm::kCenc, init);
+    status = cdm_->generateRequest(sid, init.type, init.data);
     Log("generate-request", status);
     if (status != Cdm::kSuccess) { cdm_->close(sid); sessions_.erase(sid); Error(ticket, status, public_id); return; }
     if (ticket != kSbDrmTicketInvalid) Post([this, sid, ticket] {
@@ -548,21 +556,24 @@ class Adapter final : public SbDrmSystemPrivate, public Cdm::IEventListener {
   std::shared_ptr<std::atomic<bool>> live_ = std::make_shared<std::atomic<bool>>(true);
   Cdm* cdm_ = nullptr;
   std::map<std::string, Session> sessions_;
-  std::string provision_id_, provision_init_;
-  std::vector<std::pair<int, std::string>> pending_;
+  std::string provision_id_;
+  InitData provision_init_;
+  std::vector<std::pair<int, InitData>> pending_;
   uint64_t next_id_ = 0;
   bool first_sample_ = false;
 };
 }  // namespace
 }  // namespace ytaf_ce
 
-// H.264/AAC with CENC only. Without a compatible device CDM nothing is
-// advertised, so the application can fall back as before.
+// H.264 and VP9 with AAC or Opus, CENC (AES-CTR) only. Without a compatible
+// device CDM nothing is advertised, so the application can fall back as before.
 extern "C" SB_EXPORT bool SbMediaIsSupported(SbMediaVideoCodec video,
     SbMediaAudioCodec audio, const char* key_system) {
   return ytaf_ce::IsWidevine(key_system) &&
-      (video == kSbMediaVideoCodecNone || video == kSbMediaVideoCodecH264) &&
-      (audio == kSbMediaAudioCodecNone || audio == kSbMediaAudioCodecAac) &&
+      (video == kSbMediaVideoCodecNone || video == kSbMediaVideoCodecH264 ||
+       video == kSbMediaVideoCodecVp9) &&
+      (audio == kSbMediaAudioCodecNone || audio == kSbMediaAudioCodecAac ||
+       audio == kSbMediaAudioCodecOpus) &&
       ytaf_ce::DeviceLibrary().usable;
 }
 

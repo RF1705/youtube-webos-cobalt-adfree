@@ -30,8 +30,9 @@ class Fake final : public Cdm {
     if (type != kTemporary || !provisioned_) return kInvalidState;
     *sid = "fake-cdm-session-" + std::to_string(++sessions_); return kSuccess;
   }
-  Status generateRequest(const std::string& sid, InitDataType type, const std::string&) override {
-    if (type != kCenc) return kNotSupported;
+  Status generateRequest(const std::string& sid, InitDataType type, const std::string& init) override {
+    // The adapter must pass on the matching type for each kind of init data.
+    if (type != (init == "webm-key-id" ? kWebM : kCenc)) return kNotSupported;
     listener_->onMessage(sid, kLicenseRequest, "mock-license-request"); return kSuccess;
   }
   Status load(const std::string&) override { return kNotSupported; }

@@ -102,15 +102,16 @@ diff --git a/cobalt/dom/eme/media_key_system_media_capability.idl b/cobalt/dom/e
 diff --git a/cobalt/dom/navigator.cc b/cobalt/dom/navigator.cc
 --- a/cobalt/dom/navigator.cc
 +++ b/cobalt/dom/navigator.cc
-@@ -422,6 +422,22 @@
+@@ -422,6 +422,23 @@
      const eme::MediaKeySystemMediaCapability& media_capability) {
    const std::string& content_type = media_capability.content_type();
  
-+  // The webOS CE adapter only provides CDM-authorized software output.
-+  // Do not discard robustness requests or accept hardware requirements.
++  // The webOS CE adapter only provides CDM-authorized software output. Like
++  // WebKit's Thunder CDM, accept the software levels and refuse HW_SECURE_*.
 +  if (key_system == "com.widevine.alpha" &&
 +      !media_capability.robustness().empty() &&
-+      media_capability.robustness() != "SW_SECURE_CRYPTO") {
++      media_capability.robustness() != "SW_SECURE_CRYPTO" &&
++      media_capability.robustness() != "SW_SECURE_DECODE") {
 +    return false;
 +  }
 +

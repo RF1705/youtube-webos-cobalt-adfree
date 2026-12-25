@@ -90,7 +90,7 @@ void QueuedRequests() {
   auto* d = SbDrmCreateSystem(kWidevine, &q, QueueRequest, QueueUpdated, Keys, Cert, Closed);
   assert(d);
   d->GenerateSessionUpdateRequest(1, "cenc", "init", 4);
-  d->GenerateSessionUpdateRequest(2, "cenc", "init", 4);
+  d->GenerateSessionUpdateRequest(2, "webm", "webm-key-id", 11);
   std::string id;
   {
     std::unique_lock<std::mutex> l(q.m);
@@ -116,7 +116,9 @@ int main() {
 #else
   // Always active: no environment variable or launch parameter involved.
   assert(SbMediaIsSupported(kSbMediaVideoCodecH264, kSbMediaAudioCodecAac, kWidevine));
-  assert(!SbMediaIsSupported(kSbMediaVideoCodecVp9, kSbMediaAudioCodecAac, kWidevine));
+  assert(SbMediaIsSupported(kSbMediaVideoCodecVp9, kSbMediaAudioCodecAac, kWidevine));
+  assert(SbMediaIsSupported(kSbMediaVideoCodecVp9, kSbMediaAudioCodecOpus, kWidevine));
+  assert(!SbMediaIsSupported(kSbMediaVideoCodecAv1, kSbMediaAudioCodecAac, kWidevine));
   assert(!SbMediaIsSupported(kSbMediaVideoCodecH264, kSbMediaAudioCodecAac, "com.microsoft.playready"));
   assert(!SbMediaIsSupported(kSbMediaVideoCodecH264, kSbMediaAudioCodecAac, nullptr));
   State first, second;
