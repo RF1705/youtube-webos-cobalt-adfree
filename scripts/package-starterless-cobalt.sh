@@ -48,14 +48,6 @@ if ! grep -aFq '/web/adblock/adblockPreload.js' "$build_dir/cobalt"; then
   exit 5
 fi
 
-# This diagnostic branch requires the native Gold-safe log bridge. Do not
-# silently reuse a regular runtime artifact that drops JavaScript diagnostics.
-if ! grep -aFq 'ytafMediaDiagnosticLog' "$build_dir/cobalt" ||
-   ! grep -aFq '[YTAF media] Native bridge registered' "$build_dir/cobalt"; then
-  echo "Issue #202 diagnostic package requires a fresh diagnostic Cobalt build." >&2
-  exit 5
-fi
-
 for asset in adblockMain.js adblockMain.css adblockPreload.js; do
   if [[ ! -s "$webapp_output/$asset" ]]; then
     echo "Missing current web asset: $webapp_output/$asset" >&2
@@ -72,8 +64,9 @@ if ! grep -Fq '__ytafPreloadExecuted' "$webapp_output/adblockPreload.js"; then
   exit 8
 fi
 
-if ! grep -Fq 'Diagnostics initialized' "$webapp_output/adblockPreload.js"; then
-  echo "Issue #202 diagnostic preload is missing." >&2
+# Guest playback A/B test uses the same standard runtime as the control.
+if grep -Fq 'isInlinePlaybackNoAd' "$webapp_output/adblockMain.js"; then
+  echo "Guest playback test still contains the inline playback override." >&2
   exit 8
 fi
 
