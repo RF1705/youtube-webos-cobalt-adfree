@@ -80,6 +80,21 @@ mkdir -p "$(dirname "$build_log")"
 # existing compiled Cobalt objects for an incremental rebuild.
 rm -rf "$cobalt_root/$out_dir/content/web/adblock"
 
+# Optionally keep the compiler cache outside the disposable build container.
+ccache_args=()
+if [[ -n "${COBALT_CCACHE_DIR:-}" ]]; then
+  mkdir -p "$COBALT_CCACHE_DIR"
+  # Hash the compiler contents: SDK and image timestamps can differ per run.
+  ccache_args=(
+    -v "$COBALT_CCACHE_DIR:/root/ccache"
+    -e CCACHE_DIR=/root/ccache
+    -e CCACHE_COMPILERCHECK=content
+    -e "CCACHE_MAXSIZE=${COBALT_CCACHE_MAXSIZE:-3G}"
+  )
+  docker run --rm --platform linux/amd64 "${ccache_args[@]}" \
+    cobalt-build-evergreen:latest ccache --zero-stats
+fi
+
 echo "Starting the long Cobalt webos-arm build with $parallel jobs."
 echo "Complete build log: $build_log"
 docker run --rm --platform linux/amd64 \
@@ -90,6 +105,7 @@ docker run --rm --platform linux/amd64 \
   -e PYTHONPATH=/code \
   -e WEBOS_SDK_ROOT=/sdk/arm-webos-linux-gnueabi_sdk-buildroot \
   -e SDL2_BUNDLE_DIR=/sdl \
+  ${ccache_args[@]+"${ccache_args[@]}"} \
   cobalt-build-evergreen:latest \
   sh -c "git config --global --add safe.directory /code && gn --script-executable=python3 gen '$out_dir' --args='target_platform=\"webos-arm\" build_type=\"$build_type\" target_cpu=\"arm\" sb_api_version=$sb_api is_clang=false' && ninja -v -k '$ninja_keep_going' -j '$parallel' -C '$out_dir' cobalt && \
     mkdir -p '$out_dir/lib' '$out_dir/content/licenses' && \
