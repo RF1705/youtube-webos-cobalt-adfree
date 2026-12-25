@@ -7,6 +7,8 @@ namespace starboard {
 namespace shared {
 namespace webos {
 
+bool IsWidevineSvpSession(SbDrmSystem drm);
+
 // false: codec/configuration unsupported or rollback selected; use the existing
 // factory. true: shared path selected; a null result means an initialization
 // failure, NOT permission to start a competing native pipeline. Eligible WebM

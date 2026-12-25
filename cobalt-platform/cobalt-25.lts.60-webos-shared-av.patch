@@ -63,7 +63,7 @@ index ce2e0947b..1a9627b57 100644
  
  #if SB_API_VERSION >= 15 && ENABLE_IAMF_DECODE
  #include "starboard/shared/libiamf/iamf_audio_decoder.h"
-@@ -58,6 +59,16 @@ using ::starboard::shared::openh264::is_openh264_supported;
+@@ -58,6 +59,21 @@ using ::starboard::shared::openh264::is_openh264_supported;
  
  class PlayerComponentsFactory : public PlayerComponents::Factory {
   public:
@@ -73,6 +73,11 @@ index ce2e0947b..1a9627b57 100644
 +    if (::starboard::shared::webos::TryCreateStarfishAvComponents(
 +            parameters, &components, error_message)) {
 +      return components;
++    }
++    if (parameters.audio_codec() == kSbMediaAudioCodecAac &&
++        ::starboard::shared::webos::IsWidevineSvpSession(parameters.drm_system())) {
++      *error_message = "Widevine AAC requires a compatible shared Starfish session";
++      return nullptr;
 +    }
 +    return PlayerComponents::Factory::CreateComponents(parameters, error_message);
 +  }

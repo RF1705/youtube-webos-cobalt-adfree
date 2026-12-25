@@ -1,4 +1,4 @@
-// LG CDM10 protected video boundary. Only use with a hardware-secure
+// LG CDM10 protected A/V boundary. Only use with a hardware-secure
 // session and a Starfish SVP sink. The caller owns the output block and
 // must discard it on any non-success status, including kNoKey.
 #pragma once
@@ -18,9 +18,11 @@ namespace svp {
 
 // The input must already have the decoder's framing and matching subsamples.
 // Keep the original timestamps and treat the entire CDM result as opaque.
-inline cdm::Status SubmitVideo(cdm::ContentDecryptionModule_10& module,
+inline cdm::Status SubmitSample(cdm::ContentDecryptionModule_10& module,
                                const cdm::InputBuffer_2& sample,
-                               cdm::DecryptedBlock& block) {
+                               cdm::DecryptedBlock& block, cdm::StreamType stream) {
+  if (stream != cdm::kStreamTypeVideo && stream != cdm::kStreamTypeAudio)
+    return cdm::kDecryptError;
   using Scheme = cdm::EncryptionScheme;
   if (!sample.data || !sample.data_size || !sample.key_id ||
       sample.key_id_size != 16 || !sample.iv ||
@@ -42,7 +44,7 @@ inline cdm::Status SubmitVideo(cdm::ContentDecryptionModule_10& module,
   auto* output = block.DecryptedBuffer();
   if (!output || output->Size() != 0 || !output->Capacity())
     return cdm::kDecryptError;
-  const auto status = module.Decrypt(sample, &block, cdm::kStreamTypeVideo);
+  const auto status = module.Decrypt(sample, &block, stream);
   if (status != cdm::kSuccess) return status;
   output = block.DecryptedBuffer();
   if (!output || !output->Size() || output->Size() > output->Capacity())

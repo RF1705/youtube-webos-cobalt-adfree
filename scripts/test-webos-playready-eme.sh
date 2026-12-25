@@ -37,17 +37,21 @@ cat > "$include/starboard/shared/starboard/player/input_buffer_internal.h" <<'HE
 namespace starboard { namespace shared { namespace starboard { namespace player {
 class InputBuffer {
  public:
-  explicit InputBuffer(const SbDrmSampleInfo* info) : info_(info) {}
+  explicit InputBuffer(const SbDrmSampleInfo* info, SbMediaType type = kSbMediaTypeVideo)
+      : info_(info), type_(type) {}
   const SbDrmSampleInfo* drm_info() const { return info_; }
   const uint8_t* data() const { return data_.data(); }
   int size() const { return data_.size(); }
   int64_t timestamp() const { return 19000; }
+#define YTAF_WEBOS_SVP_INPUT 1
+  const std::vector<uint8_t>& webos_svp() const { return packet_; }
   std::vector<uint8_t>& webos_svp() { return packet_; }
   std::vector<uint8_t> packet_;
-  SbMediaType sample_type() const { return kSbMediaTypeVideo; }
+  SbMediaType sample_type() const { return type_; }
   void SetDecryptedContent(std::vector<uint8_t> v) { data_ = v; info_ = nullptr; }
  private:
   const SbDrmSampleInfo* info_;
+  SbMediaType type_;
   std::vector<uint8_t> data_{1,2,3,4};
 };
 } } } }
@@ -55,7 +59,7 @@ HEADER
 cat > "$include/starboard/media.h" <<'HEADER'
 #pragma once
 enum SbMediaVideoCodec { kSbMediaVideoCodecNone, kSbMediaVideoCodecH264, kSbMediaVideoCodecVp9 };
-enum SbMediaAudioCodec { kSbMediaAudioCodecNone, kSbMediaAudioCodecAac };
+enum SbMediaAudioCodec { kSbMediaAudioCodecNone, kSbMediaAudioCodecAac, kSbMediaAudioCodecOpus };
 enum SbMediaType { kSbMediaTypeVideo, kSbMediaTypeAudio };
 HEADER
 cat > "$include/starboard/system.h" <<'HEADER'

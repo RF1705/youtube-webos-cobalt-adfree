@@ -8,7 +8,8 @@ namespace svp {
 // Call synchronously from the player thread, with a fresh SVP output block.
 // Stop the player before destroying this session.
 struct SecureSession : SbDrmSystemPrivate {
-  virtual DecryptStatus SubmitProtectedVideo(const cdm::InputBuffer_2& sample,
+  virtual DecryptStatus SubmitProtectedSample(cdm::StreamType stream,
+                                               const cdm::InputBuffer_2& sample,
                                               cdm::DecryptedBlock& output) = 0;
 };
 

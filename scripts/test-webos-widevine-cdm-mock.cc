@@ -123,10 +123,13 @@ class Mock final : public cdm::ContentDecryptionModule_10 {
   }
   cdm::Status Decrypt(const cdm::InputBuffer_2& sample, cdm::DecryptedBlock* block,
                       cdm::StreamType type) override {
-    assert(Is("eme") && session_open_ && type == cdm::kStreamTypeVideo);
+    const bool audio = sample.iv && sample.iv[0] == 7;
+    assert(Is("eme") && session_open_);
+    assert(type == (audio ? cdm::kStreamTypeAudio : cdm::kStreamTypeVideo));
     assert(sample.timestamp == 19000 && (sample.data_size == 16 || sample.data_size == 4));
     if (std::getenv("YTAF_MOCK_NO_KEY")) return cdm::kNoKey;
-    block->DecryptedBuffer()->SetSize(8);
+    if (audio && std::getenv("YTAF_MOCK_AUDIO_REJECT")) return cdm::kDecryptError;
+    block->DecryptedBuffer()->SetSize(audio ? 12 : 8);
     return cdm::kSuccess;
   }
   cdm::Status InitializeAudioDecoder(const cdm::AudioDecoderConfig_2&) override { std::abort(); }

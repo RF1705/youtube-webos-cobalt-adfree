@@ -1,4 +1,6 @@
 #include "widevine_cdm/secure_session.h"
+#include "starfish_packet.h"
+#include "starfish_av_session_state.h"
 #include "starboard/drm.h"
 #include "starboard/media.h"
 #include "starboard/shared/starboard/drm/drm_system_internal.h"
@@ -110,7 +112,10 @@ int main() {
   State state;
   setenv("YTAF_WIDEVINE_SVP40", "1", 1);
   assert(SbMediaIsSupported(kSbMediaVideoCodecVp9, kSbMediaAudioCodecNone, "com.widevine.alpha"));
-  assert(!SbMediaIsSupported(kSbMediaVideoCodecNone, kSbMediaAudioCodecAac, "com.widevine.alpha"));
+  for (auto codec : {kSbMediaVideoCodecNone, kSbMediaVideoCodecH264, kSbMediaVideoCodecVp9}) {
+    assert(SbMediaIsSupported(codec, kSbMediaAudioCodecAac, "com.widevine.alpha"));
+    assert(!SbMediaIsSupported(codec, kSbMediaAudioCodecOpus, "com.widevine.alpha"));
+  }
   auto* secure = static_cast<ytaf::svp::SecureSession*>(SbDrmCreateSystem(
       "com.widevine.alpha", &state, Request, Updated, Keys, Certificate, Closed));
   assert(secure);
@@ -123,7 +128,7 @@ int main() {
   cdm::SubsampleEntry sub{1, 15};
   sample.subsamples = &sub;
   sample.num_subsamples = 1;
-  auto submit = [&] { return secure->SubmitProtectedVideo(sample, block); };
+  auto submit = [&] { return secure->SubmitProtectedSample(cdm::kStreamTypeVideo, sample, block); };
   assert(submit() == SbDrmSystemPrivate::kRetry);
   secure->GenerateSessionUpdateRequest(17, "cenc", "real-init", 9);
   state.Wait(1);
@@ -151,6 +156,48 @@ int main() {
   setenv("YTAF_MOCK_NO_KEY", "1", 1);
   assert(secure->Decrypt(&input) == SbDrmSystemPrivate::kSuccess);
   unsetenv("YTAF_MOCK_NO_KEY");
+  SbDrmSampleInfo audio_info = info;
+  audio_info.initialization_vector[0] = 7;
+  SbDrmSystemPrivate::InputBuffer audio(&audio_info, kSbMediaTypeAudio);
+  assert(!ytaf::SelectPacket(audio, true).data);
+  setenv("YTAF_MOCK_NO_KEY", "1", 1);
+  assert(secure->Decrypt(&audio) == SbDrmSystemPrivate::kRetry);
+  unsetenv("YTAF_MOCK_NO_KEY");
+  setenv("YTAF_MOCK_AUDIO_REJECT", "1", 1);
+  assert(secure->Decrypt(&audio) == SbDrmSystemPrivate::kFailure);
+  assert(audio.webos_svp().empty() && audio.drm_info());
+  unsetenv("YTAF_MOCK_AUDIO_REJECT");
+  assert(secure->Decrypt(&audio) == SbDrmSystemPrivate::kSuccess);
+  auto packet = ytaf::SelectPacket(audio, true);
+  assert(packet.data == audio.webos_svp().data() && packet.size == 12);
+  assert(packet.data != audio.data() && audio.size() == 4 && audio.drm_info());
+  assert(!ytaf::SelectPacket(audio, false).data);
+  assert(ytaf::SelectPacket(input, true).size == 8);
+  using Queue = starboard::shared::webos::StarfishAvSessionState<SbDrmSystemPrivate::InputBuffer*>;
+  using Config = starboard::shared::webos::StarfishAacConfig;
+  const uint8_t asc[] = {0x11, 0x90};
+  Config config;
+  assert(Config::Parse(asc, sizeof(asc), &config));
+  assert(config.sample_rate == 48000 && config.channels == 2 && config.profile == 2);
+  Queue queue({2, 128}, {2, 128});
+  const auto a = Queue::Stream::kAudio;
+  const auto v = Queue::Stream::kVideo;
+  assert(queue.Enqueue(queue.generation(), a, {{&audio, packet.size, audio.timestamp()}})
+         == Queue::EnqueueResult::kAccepted);
+  assert(queue.Enqueue(queue.generation(), v, {{&input, input.webos_svp().size(), input.timestamp()}})
+         == Queue::EnqueueResult::kAccepted);
+  Queue::FeedTicket ticket{};
+  assert(queue.NextFeed(a, &ticket) && ticket.packet.bytes == 12);
+  assert(queue.CompleteFeed(ticket, Queue::FeedResult::kRetry));
+  assert(queue.NextFeed(v, &ticket) && ticket.packet.bytes == 8);
+  assert(queue.CompleteFeed(ticket, Queue::FeedResult::kAccepted));
+  assert(queue.NextFeed(a, &ticket));
+  assert(ytaf::SelectPacket(*ticket.packet.buffer, true).data == packet.data);
+  assert(queue.CompleteFeed(ticket, Queue::FeedResult::kAccepted));
+  assert(!queue.NextFeed(a, &ticket));
+  SbDrmSystemPrivate::InputBuffer clear(nullptr, kSbMediaTypeAudio);
+  assert(ytaf::SelectPacket(clear, true).data == clear.data());
+  assert(ytaf::SelectPacket(clear, false).size == 4);
   block.size = 0;
   secure->CloseSession(state.sid.data(), state.sid.size());
   state.Wait(5);

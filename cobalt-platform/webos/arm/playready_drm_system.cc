@@ -40,7 +40,7 @@ bool SvpEnabled(const char* key_system) {
          std::strcmp(key_system, "com.widevine.alpha") == 0;
 }
 
-// A fresh output descriptor per encrypted video sample. Only the SVP
+// A fresh output descriptor per encrypted audio or video sample. Only the SVP
 // renderer receives the system CDM's opaque packet.
 class SvpBlock final : public cdm::DecryptedBlock {
  public:
@@ -189,13 +189,14 @@ class LgSession final : public ytaf::svp::SecureSession, public cdm::Host_10 {
       cdm_->CloseSession(Next({Kind::kClose, 0, sid}), sid.data(), sid.size());
     });
   }
-  DecryptStatus SubmitProtectedVideo(const cdm::InputBuffer_2& sample,
+  DecryptStatus SubmitProtectedSample(cdm::StreamType stream,
+                                      const cdm::InputBuffer_2& sample,
                                       cdm::DecryptedBlock& output) override {
     if (!widevine_ || worker_.get_id() == std::this_thread::get_id() ||
         !sample.key_id || sample.key_id_size != 16) return kFailure;
     std::promise<DecryptStatus> result;
     auto done = result.get_future();
-    Post([this, &sample, &output, &result] {
+    Post([this, stream, &sample, &output, &result] {
       const std::string kid(reinterpret_cast<const char*>(sample.key_id), 16);
       for (const auto& entry : key_states_) {
         if (closing_.count(entry.first)) continue;
@@ -205,7 +206,7 @@ class LgSession final : public ytaf::svp::SecureSession, public cdm::Host_10 {
           result.set_value(kFailure);
           return;
         }
-        const auto status = ytaf::svp::SubmitVideo(*cdm_, sample, output);
+        const auto status = ytaf::svp::SubmitSample(*cdm_, sample, output, stream);
         result.set_value(status == cdm::kSuccess ? kSuccess :
                          status == cdm::kNoKey ? kRetry : kFailure);
         return;
@@ -216,7 +217,8 @@ class LgSession final : public ytaf::svp::SecureSession, public cdm::Host_10 {
   }
 
   DecryptStatus Decrypt(InputBuffer* input) override {
-    if (!widevine_ || !input || input->sample_type() != kSbMediaTypeVideo ||
+    if (!widevine_ || !input ||
+        (input->sample_type() != kSbMediaTypeVideo && input->sample_type() != kSbMediaTypeAudio) ||
         !input->data() || input->size() <= 0 || input->size() > 16 * 1024 * 1024 - 64)
       return kFailure;
     const auto* info = input->drm_info();
@@ -248,12 +250,16 @@ class LgSession final : public ytaf::svp::SecureSession, public cdm::Host_10 {
     sample.subsamples = parts.data();
     SvpBlock output(Buffer::Make(sample.data_size + 64));
     if (!output.DecryptedBuffer()) return kFailure;
-    const auto status = SubmitProtectedVideo(sample, output);
+    const bool audio = input->sample_type() == kSbMediaTypeAudio;
+    const auto status = SubmitProtectedSample(
+        audio ? cdm::kStreamTypeAudio : cdm::kStreamTypeVideo, sample, output);
     if (status != kSuccess) return status;
     auto* result = output.DecryptedBuffer();
     if (!result->Data() || result->Size() > sample.data_size + 64) return kFailure;
     packet.assign(result->Data(), result->Data() + result->Size());
-    if (!decrypt_logged_.exchange(true)) Log("first protected video packet ready");
+    if (audio) {
+      if (!audio_logged_.exchange(true)) Log("first protected AAC packet ready");
+    } else if (!decrypt_logged_.exchange(true)) Log("first protected video packet ready");
     return kSuccess;
   }
   bool IsServerCertificateUpdatable() override { return true; }
@@ -528,6 +534,7 @@ class LgSession final : public ytaf::svp::SecureSession, public cdm::Host_10 {
   std::set<std::string> sessions_, closing_;
   std::map<std::string, int> initial_tickets_;
   std::map<std::string, std::pair<cdm::MessageType, std::string>> early_messages_;
+  std::atomic<bool> audio_logged_{false};
   std::atomic<bool> decrypt_logged_{false};
 };
 }  // namespace
@@ -538,7 +545,8 @@ extern "C" SB_EXPORT bool SbMediaIsSupported(SbMediaVideoCodec video, SbMediaAud
                         const char* key_system) {
   if (SvpEnabled(key_system))
     return (video == kSbMediaVideoCodecNone || video == kSbMediaVideoCodecH264 ||
-            video == kSbMediaVideoCodecVp9) && audio == kSbMediaAudioCodecNone;
+            video == kSbMediaVideoCodecVp9) &&
+           (audio == kSbMediaAudioCodecNone || audio == kSbMediaAudioCodecAac);
   return ytaf_ce::Supports(video, audio, key_system) || (Enabled(key_system) &&
          (video == kSbMediaVideoCodecNone || video == kSbMediaVideoCodecH264) &&
          (audio == kSbMediaAudioCodecNone || audio == kSbMediaAudioCodecAac));
