@@ -52,6 +52,13 @@ jobs:
           set -euo pipefail
           artifact_dir="$RUNNER_TEMP/cobalt-artifact"
           mkdir -p "$artifact_dir"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$COBALT_RUN_ID" | jq -e '
+            .path == ".github/workflows/build-starterless-cobalt.yml" and
+            .event == "workflow_dispatch" and .conclusion == "success"
+          ' >/dev/null || {
+            echo "Expected a successful manual Build starterless Cobalt run." >&2
+            exit 3
+          }
           artifacts_json="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$COBALT_RUN_ID/artifacts")"
           mapfile -t artifact_names < <(
             jq -r '.artifacts[] | select(.expired == false) | select((.name | startswith("cobalt-")) or (.name | startswith("starterless-cobalt-"))) | select((.name | contains("build-log")) | not) | .name' <<<"$artifacts_json"
@@ -77,6 +84,9 @@ jobs:
           cobalt_ref="$(sed -n 's/^cobalt_ref=//p' "$metadata")"
           build_type="$(sed -n 's/^build_type=//p' "$metadata")"
           starboard_api="$(sed -n 's/^starboard_api=//p' "$metadata")"
+          for value in "$artifact_name" "$archive" "$source_ref" "$source_sha" "$cobalt_ref" "$build_type" "$starboard_api"; do
+            [[ "$value" != *$'\n'* && "$value" != *$'\r'* ]] || exit 3
+          done
           test -n "$source_ref"
           test -n "$source_sha"
           test -n "$cobalt_ref"
@@ -94,15 +104,13 @@ jobs:
         with:
           ref: ${{ github.ref }}
           fetch-depth: 1
+          persist-credentials: false
 
       - name: Setup Node.js for webapp and packaging
         uses: actions/setup-node@v6
         with:
           node-version: 24
-          cache: npm
-          cache-dependency-path: |
-            package-lock.json
-            webapp/package-lock.json
+          package-manager-cache: false
 
       - name: Resolve package version
         id: version
@@ -142,6 +150,9 @@ jobs:
           RUNTIME_COBALT_REF: ${{ steps.cobalt.outputs.cobalt_ref }}
           RUNTIME_SB_API: ${{ steps.cobalt.outputs.starboard_api }}
           EXPECTED_RUNTIME_SOURCE_REF: ${{ inputs.runtime_source_ref }}
+          PACKAGE_VERSION: ${{ steps.version.outputs.version }}
+          COBALT_SOURCE_SHA: ${{ steps.cobalt.outputs.source_sha }}
+          COBALT_BUILD_TYPE: ${{ steps.cobalt.outputs.build_type }}
         shell: bash
         run: |
           set -euo pipefail
@@ -161,7 +172,7 @@ jobs:
           test -f assets/mediumLargeIcon.png
           test -f assets/largeIcon.png
           test -f assets/extraLargeIcon.png
-          test "$(jq -r '.version' starterless-cobalt/appinfo.json)" = "${{ steps.version.outputs.version }}"
+          test "$(jq -r '.version' starterless-cobalt/appinfo.json)" = "$PACKAGE_VERSION"
           if [[ "$GITHUB_REF_NAME" == "main" || "$GITHUB_REF_NAME" == "experimental/cobalt25" ]]; then
             if [[ "$RUNTIME_COBALT_REF" != "25.lts.60" || "$RUNTIME_SB_API" != "14" ]]; then
               echo "Cobalt 25 packaging requires 25.lts.60 / Starboard 14; got $RUNTIME_COBALT_REF / $RUNTIME_SB_API." >&2
@@ -181,11 +192,11 @@ jobs:
           fi
           jq -e '.id == "youtube.leanback.v4" and .dialAppName == "YouTube" and .supportGIP == true and has("supportQueryRouting") and has("inAppSearchParams") and has("inAppVoiceIntent")' starterless-cobalt/appinfo.json
           echo "Packaging SHA: $(git rev-parse HEAD)"
-          echo "Package version: ${{ steps.version.outputs.version }}"
-          echo "Runtime source ref: ${{ steps.cobalt.outputs.source_ref }}"
-          echo "Runtime source SHA: ${{ steps.cobalt.outputs.source_sha }}"
-          echo "Cobalt ref: ${{ steps.cobalt.outputs.cobalt_ref }}"
-          echo "Build type: ${{ steps.cobalt.outputs.build_type }}"
+          echo "Package version: $PACKAGE_VERSION"
+          echo "Runtime source ref: $RUNTIME_SOURCE_REF"
+          echo "Runtime source SHA: $COBALT_SOURCE_SHA"
+          echo "Cobalt ref: $RUNTIME_COBALT_REF"
+          echo "Build type: $COBALT_BUILD_TYPE"
 
       - name: Build current webapp
         env:
@@ -203,13 +214,15 @@ jobs:
 
       - name: Extract Cobalt runtime
         id: runtime
+        env:
+          COBALT_ARCHIVE: ${{ steps.cobalt.outputs.archive }}
         shell: bash
         run: |
           set -euo pipefail
           runtime_dir="$GITHUB_WORKSPACE/workdir/artifact-runtime"
           rm -rf "$runtime_dir"
           mkdir -p "$runtime_dir"
-          tar -xJf "${{ steps.cobalt.outputs.archive }}" -C "$runtime_dir"
+          tar -xJf "$COBALT_ARCHIVE" -C "$runtime_dir"
           test -x "$runtime_dir/cobalt"
           test -d "$runtime_dir/content"
           grep -aFq '/web/adblock/adblockPreload.js' "$runtime_dir/cobalt"
@@ -288,36 +301,48 @@ jobs:
           done
 
       - name: Write package metadata
+        env:
+          COBALT_ARTIFACT_NAME: ${{ steps.cobalt.outputs.artifact_name }}
+          COBALT_SOURCE_REF: ${{ steps.cobalt.outputs.source_ref }}
+          COBALT_SOURCE_SHA: ${{ steps.cobalt.outputs.source_sha }}
+          COBALT_REF: ${{ steps.cobalt.outputs.cobalt_ref }}
+          COBALT_STARBOARD_API: ${{ steps.cobalt.outputs.starboard_api }}
+          COBALT_BUILD_TYPE: ${{ steps.cobalt.outputs.build_type }}
+          VERSION_APP_ID: ${{ steps.version.outputs.app_id }}
+          PACKAGE_VERSION: ${{ steps.version.outputs.version }}
+          VERSION_SOURCE: ${{ steps.version.outputs.source }}
+          PACKAGE_NAME: ${{ steps.package.outputs.package_name }}
+          PJTR_PACKAGE_NAME: ${{ steps.package.outputs.pjtr_package_name }}
         shell: bash
         run: |
           set -euo pipefail
           cat > output/ipk-build.txt <<EOF
           repository=$GITHUB_REPOSITORY
           cobalt_run_id=$COBALT_RUN_ID
-          cobalt_artifact=${{ steps.cobalt.outputs.artifact_name }}
-          cobalt_source_ref=${{ steps.cobalt.outputs.source_ref }}
-          cobalt_source_sha=${{ steps.cobalt.outputs.source_sha }}
-          cobalt_ref=${{ steps.cobalt.outputs.cobalt_ref }}
-          starboard_api=${{ steps.cobalt.outputs.starboard_api }}
-          cobalt_build_type=${{ steps.cobalt.outputs.build_type }}
+          cobalt_artifact=$COBALT_ARTIFACT_NAME
+          cobalt_source_ref=$COBALT_SOURCE_REF
+          cobalt_source_sha=$COBALT_SOURCE_SHA
+          cobalt_ref=$COBALT_REF
+          starboard_api=$COBALT_STARBOARD_API
+          cobalt_build_type=$COBALT_BUILD_TYPE
           package_ref=$GITHUB_REF_NAME
           package_sha=$(git rev-parse HEAD)
-          package_app_id=${{ steps.version.outputs.app_id }}
-          package_version=${{ steps.version.outputs.version }}
-          package_version_source=${{ steps.version.outputs.source }}
-          package=${{ steps.package.outputs.package_name }}
+          package_app_id=$VERSION_APP_ID
+          package_version=$PACKAGE_VERSION
+          package_version_source=$VERSION_SOURCE
+          package=$PACKAGE_NAME
           pjtr_package_app_id=youtube.leanback.v4-pjtr
-          pjtr_package=${{ steps.package.outputs.pjtr_package_name }}
+          pjtr_package=$PJTR_PACKAGE_NAME
           EOF
 
           {
             echo '## Cobalt IPKs'
             echo
-            echo "- Version: \`${{ steps.version.outputs.version }}\` (${{ steps.version.outputs.source }})"
+            echo "- Version: \`$PACKAGE_VERSION\` ($VERSION_SOURCE)"
             echo "- Cobalt workflow run: \`$COBALT_RUN_ID\`"
-            echo "- Cobalt: \`${{ steps.cobalt.outputs.cobalt_ref }}\` / \`${{ steps.cobalt.outputs.build_type }}\`"
-            echo "- TV IPK: \`${{ steps.package.outputs.package_name }}\`"
-            echo "- Projector IPK: \`${{ steps.package.outputs.pjtr_package_name }}\`"
+            echo "- Cobalt: \`$COBALT_REF\` / \`$COBALT_BUILD_TYPE\`"
+            echo "- TV IPK: \`$PACKAGE_NAME\`"
+            echo "- Projector IPK: \`$PJTR_PACKAGE_NAME\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload both IPKs

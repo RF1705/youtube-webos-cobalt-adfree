@@ -74,8 +74,7 @@ export function isStartupSoundUrl(url) {
   const lower = candidate.toLowerCase();
   if (
     lower.indexOf('sonicbranding') === -1 ||
-    lower.indexOf('/ytlr/sound/') === -1 ||
-    lower.indexOf('gstatic.com') === -1
+    lower.indexOf('/ytlr/sound/') === -1
   ) {
     return false;
   }
