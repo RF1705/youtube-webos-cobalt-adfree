@@ -41,7 +41,10 @@ class Mock final : public cdm::ContentDecryptionModule_10 {
     else if (Is("challenge")) host_->SendPlatformChallenge(nullptr, 0, nullptr, 0);
     else if (Is("storage")) host_->RequestStorageId(1);
     else if (Is("timer")) host_->SetTimer(1, this);
-    else host_->OnInitialized(true);
+    else {
+      if (Is("eme")) host_->SetTimer(60000, this);
+      host_->OnInitialized(true);
+    }
   }
   void GetStatusForPolicy(uint32_t, const cdm::Policy&) override { std::abort(); }
   void SetServerCertificate(uint32_t promise, const uint8_t* cert, uint32_t size) override {

@@ -11,6 +11,10 @@
 #include <cstring>
 #include <mutex>
 #include <string>
+#include <thread>
+namespace starboard { namespace shared { namespace webos {
+bool IsWidevineSvpSession(SbDrmSystem);
+} } }
 extern "C" bool SbMediaIsSupported(SbMediaVideoCodec, SbMediaAudioCodec, const char*);
 
 namespace {
@@ -119,6 +123,22 @@ int main() {
   auto* secure = static_cast<ytaf::svp::SecureSession*>(SbDrmCreateSystem(
       "com.widevine.alpha", &state, Request, Updated, Keys, Certificate, Closed));
   assert(secure);
+  using starboard::shared::webos::IsWidevineSvpSession;
+  auto create = [](State& owner) {
+    return SbDrmCreateSystem("com.widevine.alpha", &owner, Request, Updated,
+                             Keys, Certificate, Closed);
+  };
+  assert(IsWidevineSvpSession(secure));
+  State other;
+  for (const char* reason : {"create-rejected", "rejected"}) {
+    setenv("YTAF_WV_MOCK", reason, 1);
+    assert(!create(other));
+    assert(IsWidevineSvpSession(secure));
+  }
+  setenv("YTAF_WV_MOCK", "eme", 1);
+  auto* second = create(other);
+  assert(second && second != secure && IsWidevineSvpSession(second));
+  assert(IsWidevineSvpSession(secure));
   uint8_t bytes[16] = {1, 2, 3};
   cdm::InputBuffer_2 sample{};
   sample.timestamp = 19000;
@@ -136,6 +156,10 @@ int main() {
   state.Wait(3);
   secure->UpdateServerCertificate(19, "cert", 4);
   state.Wait(4);
+  // Identical session IDs and promise numbers must stay local to each host.
+  second->GenerateSessionUpdateRequest(17, "cenc", "real-init", 9);
+  other.Wait(1);
+  assert(other.sid == state.sid);
   sub.clear_bytes = UINT32_MAX;
   assert(submit() == SbDrmSystemPrivate::kFailure);
   sub.clear_bytes = 1;
@@ -203,4 +227,24 @@ int main() {
   state.Wait(5);
   assert(submit() == SbDrmSystemPrivate::kRetry && !block.size);
   delete secure;
+  assert(IsWidevineSvpSession(second));
+  second->UpdateSession(18, "mock-response!", 14, other.sid.data(), other.sid.size());
+  other.Wait(3);
+  second->UpdateServerCertificate(19, "cert", 4);
+  other.Wait(4);
+  second->CloseSession(other.sid.data(), other.sid.size());
+  other.Wait(5);
+  delete second;
+  // Simultaneous construction and reverse-order teardown with queued timers.
+  for (int i = 0; i < 10; ++i) {
+    State a, b;
+    SbDrmSystem first = nullptr;
+    std::thread thread([&] { first = create(a); });
+    auto* next = create(b);
+    thread.join();
+    assert(IsWidevineSvpSession(first) && IsWidevineSvpSession(next));
+    delete next;
+    assert(IsWidevineSvpSession(first));
+    delete first;
+  }
 }

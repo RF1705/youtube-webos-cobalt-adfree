@@ -261,6 +261,15 @@ export function installMediaDiagnostics(win, log = (line) => {
   // Observe the page's actual EME calls, not synthetic license requests. The
   // original promises, synchronous returns and exceptions are preserved.
   // Cobalt bindings can expose methods on an instance or its prototype.
+  // Local counters only. Never log native session IDs or retain EME objects.
+  let nextCall = 0;
+  let nextObject = 0;
+  const objectNumbers = new WeakMap();
+  function objectNumber(object) {
+    if (!object || (typeof object !== 'object' && typeof object !== 'function')) return null;
+    if (!objectNumbers.has(object)) objectNumbers.set(object, ++nextObject);
+    return objectNumbers.get(object);
+  }
   const emeSystems = new WeakMap();
   const emeWrapped = new WeakMap();
   const selectedReads = new WeakSet();
@@ -321,19 +330,21 @@ export function installMediaDiagnostics(win, log = (line) => {
   function observeMethod(object, name, event, details, onValue, getSystem) {
     return wrapEmeMethod(object, name, (original) => function (...args) {
       let system = 'unknown';
+      const callId = ++nextCall;
+      const objectId = objectNumber(this);
       try {
         system = getSystem ? getSystem(args) : systemFor(this);
-        emit(event, { keySystem: system, phase: 'call', ...(details ? details(args) : {}) });
+        emit(event, { keySystem: system, callId, objectId, phase: 'call', ...(details ? details(args) : {}) });
       } catch (_) { /* Never prevent the call. */ }
 
       const failed = (error) => emit(event, {
-        keySystem: system, phase: 'result', accepted: false,
+        keySystem: system, callId, objectId, phase: 'result', accepted: false,
         error: EME_ERRORS.has(error?.name) ? error.name : 'unknown'
       });
       const fulfilled = (value) => {
         try {
           const info = onValue ? onValue(value, system) : undefined;
-          emit(event, { keySystem: system, phase: 'result', accepted: true, ...info });
+          emit(event, { keySystem: system, callId, objectId, phase: 'result', accepted: true, ...info });
         } catch (_) { /* Do not alter promise results. */ }
       };
 
@@ -368,7 +379,7 @@ export function installMediaDiagnostics(win, log = (line) => {
     rememberSystem(keys, system);
     const createSession = observeMethod(keys, 'createSession', 'eme-create-session',
       (args) => ({ sessionType: allowlistValue(args[0] ?? 'temporary', SESSION_TYPES) }),
-      (session, selectedSystem) => ({ hooks: observeSession(session, selectedSystem) }));
+      (session, selectedSystem) => ({ sessionObject: objectNumber(session), hooks: observeSession(session, selectedSystem) }));
     const setServerCertificate = observeMethod(keys, 'setServerCertificate', 'eme-certificate',
       (args) => ({ bytes: sizeOf(args[0]) }));
     return { createSession, setServerCertificate };
@@ -389,12 +400,12 @@ export function installMediaDiagnostics(win, log = (line) => {
         logConfiguration('eme-get-configuration-detail', selectedSystem, config);
       });
     const createMediaKeys = observeMethod(access, 'createMediaKeys', 'eme-create-keys',
-      null, (keys, selectedSystem) => ({ hooks: observeKeys(keys, selectedSystem) }));
+      null, (keys, selectedSystem) => ({ keysObject: objectNumber(keys), hooks: observeKeys(keys, selectedSystem) }));
     emit('eme-access-hooks', { keySystem: system, getConfiguration, createMediaKeys });
   }
 
   const setMediaKeys = observeMethod(win.HTMLMediaElement?.prototype, 'setMediaKeys',
-    'eme-set-keys', (args) => ({ attached: args[0] !== null }), null,
+    'eme-set-keys', (args) => ({ attached: args[0] !== null, keysObject: objectNumber(args[0]) }), null,
     (args) => systemFor(args[0]));
 
   // Do not change support results or request licenses ourselves.

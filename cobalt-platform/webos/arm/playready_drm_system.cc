@@ -9,6 +9,7 @@
 #undef USE_NEVA_MEDIA
 #include "widevine_cdm/secure_session.h"
 #include <future>
+#include <memory>
 
 #include <dlfcn.h>
 #include <atomic>
@@ -32,8 +33,10 @@ using Clock = std::chrono::steady_clock;
 constexpr char kKeySystem[] = "com.microsoft.playready";
 constexpr size_t kMaxData = 4 * 1024 * 1024;
 constexpr size_t kMaxSessionId = 4096;
-std::atomic<bool> in_use{false};
-std::atomic<SbDrmSystem> active_svp{nullptr};
+std::atomic<bool> playready_in_use{false};
+std::atomic<unsigned> next_instance{0};
+std::mutex registry_mutex;
+std::set<SbDrmSystem> active_svp;
 bool SvpEnabled(const char* key_system) {
   const char* flag = std::getenv("YTAF_WIDEVINE_SVP40");
   return flag && std::strcmp(flag, "1") == 0 && key_system &&
@@ -60,10 +63,6 @@ class SvpBlock final : public cdm::DecryptedBlock {
   int64_t timestamp_ = 0;
 };
 
-void Log(const char* stage) {
-  std::fprintf(stderr, "[YTAF media] lg-cdm-eme %s\n", stage);
-  std::fflush(stderr);
-}
 bool Enabled(const char* key_system) {
   const char* flag = std::getenv("YTAF_PLAYREADY_EME_TEST");
   return flag && std::strcmp(flag, "1") == 0 && key_system &&
@@ -125,6 +124,72 @@ class Buffer final : public cdm::Buffer {
   uint32_t cap_ = 0, size_ = 0;
 };
 
+// Serialize library lifetime and instance creation/destruction. Each CDM
+// retains its own Host, worker, timers, promises and session/key maps.
+class Module {
+ public:
+  explicit Module(const char* path) : path_(path) {}
+  Cdm* Create(const char* system, GetCdmHostFunc host, void* context) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!lib_ && !Open()) return nullptr;
+    auto* cdm = static_cast<Cdm*>(create_(Cdm::kVersion, system,
+                                        std::strlen(system), host, context));
+    if (cdm) ++instances_;
+    else if (!instances_) Close();
+    return cdm;
+  }
+  void Destroy(Cdm* cdm) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    cdm->Destroy();
+    if (--instances_ == 0) Close();
+  }
+ private:
+  bool Open() {
+    lib_ = dlopen(path_, RTLD_NOW | RTLD_LOCAL);
+    if (!lib_) {
+      std::fprintf(stderr, "[YTAF media] lg-cdm-eme dlopen-failed\n");
+      return false;
+    }
+    auto init = reinterpret_cast<void (*)()>(dlsym(lib_, "InitializeCdmModule_10"));
+    if (!init) init = reinterpret_cast<void (*)()>(dlsym(lib_, "InitializeCdmModule"));
+    deinit_ = reinterpret_cast<decltype(deinit_)>(dlsym(lib_, "DeinitializeCdmModule"));
+    create_ = reinterpret_cast<decltype(create_)>(dlsym(lib_, "CreateCdmInstance"));
+    if (!init || !deinit_ || !create_ || !dlsym(lib_, "GetCdmVersion")) {
+      std::fprintf(stderr, "[YTAF media] lg-cdm-eme required-export-missing\n");
+      dlclose(lib_);
+      lib_ = nullptr;
+      return false;
+    }
+    init();
+    return true;
+  }
+  void Close() {
+    deinit_();
+    dlclose(lib_);
+    lib_ = nullptr;
+    deinit_ = nullptr;
+    create_ = nullptr;
+  }
+  const char* const path_;
+  std::mutex mutex_;
+  void* lib_ = nullptr;
+  unsigned instances_ = 0;
+  decltype(&DeinitializeCdmModule) deinit_ = nullptr;
+  decltype(&CreateCdmInstance) create_ = nullptr;
+};
+
+#ifndef YTAF_PLAYREADY_TEST_LIBRARY
+#define YTAF_PLAYREADY_TEST_LIBRARY "/usr/lib/libplayreadycdm.so"
+#endif
+#ifndef YTAF_WV_TEST_LIBRARY
+#define YTAF_WV_TEST_LIBRARY "/usr/lib/libwvcdm_shared.so"
+#endif
+Module& ModuleFor(bool widevine) {
+  static Module widevine_module(YTAF_WV_TEST_LIBRARY);
+  static Module playready_module(YTAF_PLAYREADY_TEST_LIBRARY);
+  return widevine ? widevine_module : playready_module;
+}
+
 class LgSession final : public ytaf::svp::SecureSession, public cdm::Host_10 {
  public:
   LgSession(bool widevine, void* ctx, SbDrmSessionUpdateRequestFunc request,
@@ -133,7 +198,11 @@ class LgSession final : public ytaf::svp::SecureSession, public cdm::Host_10 {
       : widevine_(widevine), context_(ctx), request_(request), updated_(updated), keys_(keys),
         cert_(cert), closed_(closed) {}
   ~LgSession() override {
-    if (widevine_) active_svp.store(nullptr);
+    Log("stopping");
+    if (widevine_) {
+      std::lock_guard<std::mutex> lock(registry_mutex);
+      active_svp.erase(this);
+    }
     {
       std::lock_guard<std::mutex> lock(mutex_);
       stop_ = true;
@@ -141,15 +210,18 @@ class LgSession final : public ytaf::svp::SecureSession, public cdm::Host_10 {
       changed_.notify_all();
     }
     if (worker_.joinable()) worker_.join();
-    in_use.store(false);
+    if (!widevine_) playready_in_use.store(false);
   }
 
   bool Start() {
     worker_ = std::thread([this] { Run(); });
     std::unique_lock<std::mutex> lock(mutex_);
-    return changed_.wait_for(lock, std::chrono::seconds(5),
-                              [this] { return initialized_ != 0; }) &&
-           initialized_ == 1;
+    if (!changed_.wait_for(lock, std::chrono::seconds(5),
+                           [this] { return initialized_ != 0; })) {
+      Log("initialization-timeout");
+      return false;
+    }
+    return initialized_ == 1;
   }
   void GenerateSessionUpdateRequest(int ticket, const char* type,
                                     const void* data, int size) override {
@@ -194,25 +266,46 @@ class LgSession final : public ytaf::svp::SecureSession, public cdm::Host_10 {
                                       cdm::DecryptedBlock& output) override {
     if (!widevine_ || worker_.get_id() == std::this_thread::get_id() ||
         !sample.key_id || sample.key_id_size != 16) return kFailure;
-    std::promise<DecryptStatus> result;
-    auto done = result.get_future();
-    Post([this, stream, &sample, &output, &result] {
+    // A discarded task must wake its caller, even when Post races Stop.
+    // The worker never touches borrowed input/output after completing it.
+    struct Completion {
+      std::promise<DecryptStatus> promise;
+      bool finished = false;
+      void Finish(DecryptStatus value) {
+        finished = true;
+        promise.set_value(value);
+      }
+      ~Completion() { if (!finished) promise.set_value(kFailure); }
+    };
+    auto result = std::make_shared<Completion>();
+    auto done = result->promise.get_future();
+    Post([this, stream, &sample, &output, result] {
       const std::string kid(reinterpret_cast<const char*>(sample.key_id), 16);
       for (const auto& entry : key_states_) {
         if (closing_.count(entry.first)) continue;
         auto found = entry.second.find(kid);
         if (found == entry.second.end() || found->second == kSbDrmKeyStatusPending) continue;
         if (found->second != kSbDrmKeyStatusUsable) {
-          result.set_value(kFailure);
+          result->Finish(kFailure);
           return;
         }
+        const bool audio = stream == cdm::kStreamTypeAudio;
+        bool& submitted = audio ? submitted_audio_ : submitted_video_;
+        if (!submitted) Log(audio ? "first-audio-submit" : "first-video-submit");
         const auto status = ytaf::svp::SubmitSample(*cdm_, sample, output, stream);
-        result.set_value(status == cdm::kSuccess ? kSuccess :
+        if (!submitted) {
+          std::fprintf(stderr, "[YTAF media] lg-cdm-eme first-%s-return status=%d instance=%u\n",
+                       audio ? "audio" : "video", static_cast<int>(status), instance_);
+          std::fflush(stderr);
+          submitted = true;
+        }
+        result->Finish(status == cdm::kSuccess ? kSuccess :
                          status == cdm::kNoKey ? kRetry : kFailure);
         return;
       }
-      result.set_value(kRetry);
+      result->Finish(kRetry);
     });
+    result.reset();
     return done.get();
   }
 
@@ -322,8 +415,8 @@ class LgSession final : public ytaf::svp::SecureSession, public cdm::Host_10 {
   }
   void OnRejectPromise(uint32_t promise, cdm::Exception error, uint32_t code,
                        const char*, uint32_t) override {
-    std::fprintf(stderr, "[YTAF media] lg-cdm-eme promise-rejected exception=%u system-code=0x%08x\n",
-                 static_cast<unsigned>(error), static_cast<unsigned>(code));
+    std::fprintf(stderr, "[YTAF media] lg-cdm-eme promise-rejected exception=%u system-code=0x%08x instance=%u\n",
+                 static_cast<unsigned>(error), static_cast<unsigned>(code), instance_);
     std::fflush(stderr);
     Post([this, promise, error] { Finish(promise, Status(error)); });
   }
@@ -439,8 +532,8 @@ class LgSession final : public ytaf::svp::SecureSession, public cdm::Host_10 {
       ticket = it->second;
       initial_tickets_.erase(it);
     }
-    std::fprintf(stderr, "[YTAF media] lg-cdm-eme session-message type=%u bytes=%zu\n",
-                 static_cast<unsigned>(type), data.size());
+    std::fprintf(stderr, "[YTAF media] lg-cdm-eme session-message type=%u bytes=%zu instance=%u\n",
+                 static_cast<unsigned>(type), data.size(), instance_);
     std::fflush(stderr);
     if (data.empty() && ticket != kSbDrmTicketInvalid) {
       RequestError(ticket, kSbDrmStatusUnknownError);
@@ -466,33 +559,9 @@ class LgSession final : public ytaf::svp::SecureSession, public cdm::Host_10 {
         static_cast<cdm::Host_10*>(static_cast<LgSession*>(context)) : nullptr;
   }
   void Run() {
-#ifndef YTAF_PLAYREADY_TEST_LIBRARY
-#define YTAF_PLAYREADY_TEST_LIBRARY "/usr/lib/libplayreadycdm.so"
-#endif
-    const char* path = YTAF_PLAYREADY_TEST_LIBRARY;
-    if (widevine_) {
-#ifdef YTAF_WV_TEST_LIBRARY
-      path = YTAF_WV_TEST_LIBRARY;
-#else
-      path = "/usr/lib/libwvcdm_shared.so";
-#endif
-    }
-    void* lib = dlopen(path, RTLD_NOW | RTLD_LOCAL);
-    if (!lib) { Log("dlopen-failed"); SetInitialized(-1); return; }
-    auto init = reinterpret_cast<void (*)()>(dlsym(lib, "InitializeCdmModule_10"));
-    if (!init) init = reinterpret_cast<void (*)()>(dlsym(lib, "InitializeCdmModule"));
-    auto deinit = reinterpret_cast<decltype(&DeinitializeCdmModule)>(dlsym(lib, "DeinitializeCdmModule"));
-    auto create = reinterpret_cast<decltype(&CreateCdmInstance)>(dlsym(lib, "CreateCdmInstance"));
-    auto version = reinterpret_cast<decltype(&GetCdmVersion)>(dlsym(lib, "GetCdmVersion"));
-    if (!init || !deinit || !create || !version) {
-      Log("required-export-missing");
-      SetInitialized(-1);
-      dlclose(lib);
-      return;
-    }
-    init();
-    const char* system = widevine_ ? "com.widevine.alpha" : kKeySystem;
-    cdm_ = static_cast<Cdm*>(create(Cdm::kVersion, system, std::strlen(system), &GetHost, this));
+    auto& module = ModuleFor(widevine_);
+    Log("creating");
+    cdm_ = module.Create(widevine_ ? "com.widevine.alpha" : kKeySystem, &GetHost, this);
     if (cdm_) {
       cdm_->Initialize(false, false, true);
       std::unique_lock<std::mutex> lock(mutex_);
@@ -508,12 +577,18 @@ class LgSession final : public ytaf::svp::SecureSession, public cdm::Host_10 {
         lock.lock();
       }
       lock.unlock();
-      cdm_->Destroy();
+      Log("destroying-instance");
+      module.Destroy(cdm_);
+      cdm_ = nullptr;
     } else { Log("create-instance-rejected"); SetInitialized(-1); }
-    deinit();
-    dlclose(lib);
+    Log("worker-stopped");
   }
 
+  void Log(const char* stage) const {
+    std::fprintf(stderr, "[YTAF media] lg-cdm-eme %s instance=%u\n", stage, instance_);
+    std::fflush(stderr);
+  }
+  const unsigned instance_ = ++next_instance;
   const bool widevine_;
   void* const context_;
   const SbDrmSessionUpdateRequestFunc request_;
@@ -534,6 +609,7 @@ class LgSession final : public ytaf::svp::SecureSession, public cdm::Host_10 {
   std::set<std::string> sessions_, closing_;
   std::map<std::string, int> initial_tickets_;
   std::map<std::string, std::pair<cdm::MessageType, std::string>> early_messages_;
+  bool submitted_audio_ = false, submitted_video_ = false;  // worker only
   std::atomic<bool> audio_logged_{false};
   std::atomic<bool> decrypt_logged_{false};
 };
@@ -561,9 +637,9 @@ SbDrmSystem SbDrmCreateSystem(const char* key_system, void* context,
   if (ytaf_ce::Supports(kSbMediaVideoCodecNone, kSbMediaAudioCodecNone, key_system))
     return ytaf_ce::Create(key_system, context, request, updated, keys, cert, closed);
   if (!Enabled(key_system) || !request || !updated || !keys || !cert || !closed ||
-      in_use.exchange(true)) return kSbDrmSystemInvalid;
+      playready_in_use.exchange(true)) return kSbDrmSystemInvalid;
   auto* drm = new (std::nothrow) LgSession(false, context, request, updated, keys, cert, closed);
-  if (!drm) { in_use.store(false); return kSbDrmSystemInvalid; }
+  if (!drm) { playready_in_use.store(false); return kSbDrmSystemInvalid; }
   if (!drm->Start()) { delete drm; return kSbDrmSystemInvalid; }
   return drm;
 }
@@ -573,12 +649,13 @@ ytaf::svp::SecureSession* ytaf::svp::CreateWidevineSession(void* context,
     SbDrmSessionUpdateRequestFunc request, SbDrmSessionUpdatedFunc updated,
     SbDrmSessionKeyStatusesChangedFunc keys, SbDrmServerCertificateUpdatedFunc cert,
     SbDrmSessionClosedFunc closed) {
-  if (!request || !updated || !keys || !cert || !closed || in_use.exchange(true))
+  if (!request || !updated || !keys || !cert || !closed)
     return nullptr;
   auto* drm = new (std::nothrow) LgSession(true, context, request, updated, keys, cert, closed);
-  if (!drm) { in_use.store(false); return nullptr; }
+  if (!drm) return nullptr;
   if (!drm->Start()) { delete drm; return nullptr; }
-  active_svp.store(drm);
+  std::lock_guard<std::mutex> lock(registry_mutex);
+  active_svp.insert(drm);
   return drm;
 }
 
@@ -587,7 +664,8 @@ namespace starboard {
 namespace shared {
 namespace webos {
 bool IsWidevineSvpSession(SbDrmSystem drm) {
-  return drm && active_svp.load() == drm;
+  std::lock_guard<std::mutex> lock(registry_mutex);
+  return drm && active_svp.count(drm) != 0;
 }
 }  // namespace webos
 }  // namespace shared
