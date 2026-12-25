@@ -260,8 +260,9 @@ jobs:
             -o "$RUNNER_TEMP/drm-library-probe"
           "$RUNNER_TEMP/drm-library-probe"
 
-      - name: Test native webOS Widevine CDM initialization and failure paths
-        run: bash scripts/test-webos-widevine-cdm.sh
+      - name: Test native webOS Widevine CE adapter
+        run: bash scripts/test-webos-widevine-ce.sh
+
       - name: Run webapp tests
         working-directory: webapp
         run: npm test

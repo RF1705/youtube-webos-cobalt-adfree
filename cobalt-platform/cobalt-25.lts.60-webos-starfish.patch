@@ -30,7 +30,7 @@ index 0e64ca9e8..ce2e0947b 100644
 +           creation_parameters.video_codec() == kSbMediaVideoCodecAv1)) {
 +        SB_LOG(INFO) << "Playing video using webOS Starfish hardware decoder.";
 +        video_decoder->reset(
-+            new StarfishVideoDecoderImpl(creation_parameters.video_codec(), creation_parameters.drm_system()));
++            new StarfishVideoDecoderImpl(creation_parameters.video_codec()));
 +      } else if (creation_parameters.video_codec() == kSbMediaVideoCodecVp9) {
          video_decoder->reset(new VpxVideoDecoderImpl(
              creation_parameters.video_codec(),
@@ -57,11 +57,11 @@ index 0e64ca9e8..ce2e0947b 100644
 diff --git a/starboard/linux/shared/BUILD.gn b/starboard/linux/shared/BUILD.gn
 --- a/starboard/linux/shared/BUILD.gn
 +++ b/starboard/linux/shared/BUILD.gn
-@@ -426,17 +426,19 @@
+@@ -426,17 +426,17 @@
        "//third_party/internal/ce_cdm/cdm:widevine_ce_cdm_static",
      ]
    } else {
-+    # webOS CDM control-plane development adapter, disabled by default.
++    # Widevine through the device CE CDM with software output.
      sources += [
 -      "//starboard/shared/stub/drm_close_session.cc",
 -      "//starboard/shared/stub/drm_create_system.cc",
@@ -73,7 +73,6 @@ diff --git a/starboard/linux/shared/BUILD.gn b/starboard/linux/shared/BUILD.gn
 -      "//starboard/shared/stub/drm_update_session.cc",
 -      "//starboard/shared/stub/media_is_supported.cc",
 -    ]
-+      "//starboard/webos/arm/playready_drm_system.cc",
 +      "//starboard/webos/arm/widevine_ce/backend.cc",
 +      "//starboard/shared/starboard/drm/drm_close_session.cc",
 +      "//starboard/shared/starboard/drm/drm_destroy_system.cc",
@@ -83,7 +82,6 @@ diff --git a/starboard/linux/shared/BUILD.gn b/starboard/linux/shared/BUILD.gn
 +      "//starboard/shared/starboard/drm/drm_update_server_certificate.cc",
 +      "//starboard/shared/starboard/drm/drm_update_session.cc",
 +    ]
-+    include_dirs = [ "//starboard/webos/arm/widevine_cdm/include" ]
    }
  
    defines = []

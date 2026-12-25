@@ -1,4 +1,4 @@
-#include "widevine_ce/backend.h"
+#include "starboard/media.h"
 #include "starboard/shared/starboard/drm/drm_system_internal.h"
 #include <cassert>
 #include <chrono>
@@ -7,6 +7,8 @@
 #include <cstring>
 #include <mutex>
 #include <string>
+
+extern "C" bool SbMediaIsSupported(SbMediaVideoCodec, SbMediaAudioCodec, const char*);
 
 namespace {
 struct State {
@@ -33,28 +35,105 @@ void Keys(SbDrmSystem,void* c,const void*,int,int n,const SbDrmKeyId*,const SbDr
 }
 void Cert(SbDrmSystem,void*,int,SbDrmStatus,const char*) {}
 void Closed(SbDrmSystem,void* c,const void*,int) {static_cast<State*>(c)->Mark(6);}
+
+constexpr char kWidevine[] = "com.widevine.alpha";
+SbDrmSystem Create(State* s) {
+  return SbDrmCreateSystem(kWidevine, s, Request, Updated, Keys, Cert, Closed);
 }
-int main() {
-  using namespace ytaf_ce;
-  unsetenv("YTAF_WIDEVINE_CE_EME");
-  assert(!Supports(kSbMediaVideoCodecH264,kSbMediaAudioCodecAac,"com.widevine.alpha"));
-  setenv("YTAF_WIDEVINE_CE_EME","1",1);
-  assert(Supports(kSbMediaVideoCodecH264,kSbMediaAudioCodecAac,"com.widevine.alpha"));
-  assert(!Supports(kSbMediaVideoCodecVp9,kSbMediaAudioCodecAac,"com.widevine.alpha"));
-  State s;
-  auto* d = Create("com.widevine.alpha",&s,Request,Updated,Keys,Cert,Closed); assert(d);
-  d->GenerateSessionUpdateRequest(1,"cenc","init",4); s.Wait(1);
-  d->UpdateSession(2,"mock-provisioned",16,s.id.data(),s.id.size()); s.Wait(3);
-  d->UpdateSession(4,"mock-license",12,s.id.data(),s.id.size()); s.Wait(5);
-  SbDrmSubSampleMapping mapping{0,4}; SbDrmSampleInfo info{};
-  info.encryption_scheme = kSbDrmEncryptionSchemeAesCtr; info.identifier_size = 16;
-  std::memset(info.identifier,'k',16); info.initialization_vector_size=8;
-  info.subsample_count=1; info.subsample_mapping=&mapping;
+#ifndef YTAF_TEST_NO_CDM
+void Open(SbDrmSystem d, State* s) {
+  d->GenerateSessionUpdateRequest(1, "cenc", "init", 4);
+  s->Wait(1);
+  d->UpdateSession(2, "mock-provisioned", 16, s->id.data(), s->id.size());
+  s->Wait(3);
+  d->UpdateSession(4, "mock-license", 12, s->id.data(), s->id.size());
+  s->Wait(5);
+}
+void DecryptOne(SbDrmSystem d) {
+  SbDrmSubSampleMapping mapping{0, 4};
+  SbDrmSampleInfo info{};
+  info.encryption_scheme = kSbDrmEncryptionSchemeAesCtr;
+  info.identifier_size = 16;
+  std::memset(info.identifier, 'k', 16);
+  info.initialization_vector_size = 8;
+  info.subsample_count = 1;
+  info.subsample_mapping = &mapping;
   SbDrmSystemPrivate::InputBuffer sample(&info);
-  setenv("YTAF_MOCK_POLICY_REJECT","1",1);
-  assert(d->Decrypt(&sample)==SbDrmSystemPrivate::kFailure && sample.drm_info());
+  setenv("YTAF_MOCK_POLICY_REJECT", "1", 1);
+  assert(d->Decrypt(&sample) == SbDrmSystemPrivate::kFailure && sample.drm_info());
   unsetenv("YTAF_MOCK_POLICY_REJECT");
-  assert(d->Decrypt(&sample)==SbDrmSystemPrivate::kSuccess && !sample.drm_info());
-  d->CloseSession(s.id.data(),s.id.size()); s.Wait(6);
+  assert(d->Decrypt(&sample) == SbDrmSystemPrivate::kSuccess && !sample.drm_info());
+}
+// Two requests before the certificate arrives: one individualization request,
+// then a license request for each session.
+struct Queue {
+  std::mutex m; std::condition_variable cv;
+  int individualization = 0, licenses = 0; std::string id;
+};
+void QueueRequest(SbDrmSystem, void* c, int, SbDrmStatus status, SbDrmSessionRequestType type,
+                  const char*, const void* id, int len, const void*, int, const char*) {
+  auto* q = static_cast<Queue*>(c);
+  assert(status == kSbDrmStatusSuccess);
+  std::lock_guard<std::mutex> l(q->m);
+  if (type == kSbDrmSessionRequestTypeIndividualizationRequest) {
+    ++q->individualization; q->id.assign(static_cast<const char*>(id), len);
+  } else {
+    ++q->licenses;
+  }
+  q->cv.notify_all();
+}
+void QueueUpdated(SbDrmSystem, void*, int, SbDrmStatus status, const char*, const void*, int) {
+  assert(status == kSbDrmStatusSuccess);
+}
+void QueuedRequests() {
+  Queue q;
+  auto* d = SbDrmCreateSystem(kWidevine, &q, QueueRequest, QueueUpdated, Keys, Cert, Closed);
+  assert(d);
+  d->GenerateSessionUpdateRequest(1, "cenc", "init", 4);
+  d->GenerateSessionUpdateRequest(2, "cenc", "init", 4);
+  std::string id;
+  {
+    std::unique_lock<std::mutex> l(q.m);
+    assert(q.cv.wait_for(l, std::chrono::seconds(3), [&] { return q.individualization == 1; }));
+    id = q.id;
+  }
+  d->UpdateSession(3, "mock-provisioned", 16, id.data(), id.size());
+  {
+    std::unique_lock<std::mutex> l(q.m);
+    assert(q.cv.wait_for(l, std::chrono::seconds(3), [&] { return q.licenses == 2; }));
+    assert(q.individualization == 1);
+  }
   delete d;
+}
+#endif  // YTAF_TEST_NO_CDM
+}  // namespace
+
+int main() {
+#ifdef YTAF_TEST_NO_CDM
+  State none;
+  assert(!SbMediaIsSupported(kSbMediaVideoCodecH264, kSbMediaAudioCodecAac, kWidevine));
+  assert(Create(&none) == kSbDrmSystemInvalid);
+#else
+  // Always active: no environment variable or launch parameter involved.
+  assert(SbMediaIsSupported(kSbMediaVideoCodecH264, kSbMediaAudioCodecAac, kWidevine));
+  assert(!SbMediaIsSupported(kSbMediaVideoCodecVp9, kSbMediaAudioCodecAac, kWidevine));
+  assert(!SbMediaIsSupported(kSbMediaVideoCodecH264, kSbMediaAudioCodecAac, "com.microsoft.playready"));
+  assert(!SbMediaIsSupported(kSbMediaVideoCodecH264, kSbMediaAudioCodecAac, nullptr));
+  State first, second;
+  assert(SbDrmCreateSystem("com.microsoft.playready", &first, Request, Updated, Keys, Cert, Closed) == kSbDrmSystemInvalid);
+  auto* a = Create(&first);
+  Open(a, &first);
+  // YouTube creates a second MediaKeys while the first is still alive.
+  auto* b = Create(&second);
+  assert(a && b && a != b);
+  Open(b, &second);
+  DecryptOne(a);
+  DecryptOne(b);
+  a->CloseSession(first.id.data(), first.id.size());
+  first.Wait(6);
+  delete a;
+  DecryptOne(b);
+  delete b;
+  QueuedRequests();
+#endif
 }

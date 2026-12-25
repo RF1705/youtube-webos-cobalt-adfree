@@ -18,8 +18,6 @@
 #include <utility>
 
 #include "starboard/common/string.h"
-#include "starboard/shared/starboard/player/input_buffer_internal.h"
-#include "starfish_packet.h"
 #include "starboard/shared/starboard/player/job_queue.h"
 #include "starboard/shared/starboard/player/filter/video_frame_internal.h"
 #include "starboard/webos/arm/application_sdl.h"
@@ -415,7 +413,6 @@ struct RateReload {
 
 // Dolby uses raw syncframes and no Opus pre-skip or AAC ASC.
 struct SharedAudioSelection {
-  bool svp = false;
   bool is_opus = true;
   bool is_dolby = false;
   SbMediaAudioCodec dolby_codec = kSbMediaAudioCodecNone;
@@ -511,13 +508,9 @@ class Owner : public player::JobQueue::JobOwner {
     StarfishVideoConfiguration next_video_configuration =
         queued_video_configuration_;
     for (const auto& buffer : buffers) {
-      if (!buffer || buffer->size() <= 0 ||
+      if (!buffer || buffer->size() <= 0 || buffer->drm_info() ||
           buffer->sample_type() != (stream == Stream::kAudio ? kSbMediaTypeAudio : kSbMediaTypeVideo)) {
         FailLocked("invalid/encrypted shared A/V input"); return;
-      }
-      const auto packet = ytaf::SelectPacket(*buffer, audio_.svp);
-      if (!packet.data) {
-        FailLocked("shared A/V protected packet/session mismatch"); return;
       }
       SbTime pts = buffer->timestamp();
       if (pts < 0 || pts > std::numeric_limits<int64_t>::max() / 1000) {
@@ -615,7 +608,7 @@ class Owner : public player::JobQueue::JobOwner {
           FailLocked("shared A/V restart needs a video keyframe"); return;
         }
       }
-      packets.push_back({buffer, packet.size, pts,
+      packets.push_back({buffer, static_cast<size_t>(buffer->size()), pts,
                          stream == Stream::kVideo &&
                              buffer->video_sample_info().is_key_frame});
     }
@@ -1100,8 +1093,8 @@ class Owner : public player::JobQueue::JobOwner {
     }
     const std::string payload = FormatString(
         "{\"args\":[{\"mediaTransportType\":\"BUFFERSTREAM\",\"option\":{"
-        "\"appId\":\"%s\",%s%s%s\"queryPosition\":false,"
-        "\"externalStreamingInfo\":{%s\"contents\":{\"format\":\"RAW\",\"provider\":\"Chrome\","
+        "\"appId\":\"%s\",%s%s\"queryPosition\":false,"
+        "\"externalStreamingInfo\":{\"contents\":{\"format\":\"RAW\",\"provider\":\"Chrome\","
         "\"codec\":{\"video\":\"%s\",\"audio\":\"%s\"},"
         // No videoFpsValue/videoFpsScale: a fixed 60/1 made webOS 11.2 drop
         // frames at every rate other than 1x; the stock starter sends none.
@@ -1118,9 +1111,7 @@ class Owner : public player::JobQueue::JobOwner {
         "\"forcedPrerollOnPause\":true,\"seekMode\":\"keep-rate\","
         "\"transmission\":{\"trickType\":\"client-side\"}}}]}",
         app_id, window_field.c_str(),
-        audio_.is_dolby ? "\"needAudio\":true," : "",
-        audio_.svp ? "\"drm\":{\"type\":\"WIDEVINE_MODULAR\"}," : "",
-        audio_.svp ? "\"svpVersion\":40," : "", codec_name,
+        audio_.is_dolby ? "\"needAudio\":true," : "", codec_name,
         audio_.NativeCodec(),
         static_cast<long long>(plan.target_native_us * 1000), width, height,
         audio_codec_field.c_str(),
@@ -1140,7 +1131,7 @@ class Owner : public player::JobQueue::JobOwner {
 
   void TapVisualizerAudio(const State::Packet& packet) {
     // The local visualizer only decodes Opus/AAC; Dolby stays compressed.
-    if (audio_.svp || audio_.is_dolby) return;
+    if (audio_.is_dolby) return;
     BackgroundAudioPacket(audio_.is_opus,
         audio_.is_opus ? audio_.opus.header[9] : audio_.aac.channels,
         audio_.aac.asc.data(), audio_.aac.asc.size(),
@@ -1211,13 +1202,9 @@ class Owner : public player::JobQueue::JobOwner {
       if (!session.plan.ToNativeNanoseconds(ticket.packet.pts_us, &pts_ns)) {
         FailSession(session, "packet predates shared epoch or overflows native PTS"); return;
       }
-      const auto view = ytaf::SelectPacket(*ticket.packet.buffer, audio_.svp);
-      if (!view.data || view.size != ticket.packet.bytes) {
-        FailSession(session, "invalid shared Starfish feed packet"); return;
-      }
       const auto payload = FormatString(
           "{\"bufferAddr\":\"%p\",\"bufferSize\":%zu,\"pts\":%lld,\"esData\":%d}",
-          static_cast<const void*>(view.data), view.size,
+          static_cast<const void*>(ticket.packet.buffer->data()), ticket.packet.bytes,
           static_cast<long long>(pts_ns), stream == Stream::kVideo ? 1 : 2);
       const std::string response = session.api->Feed(payload.c_str());
       const auto result = response.find("Ok") != std::string::npos ? State::FeedResult::kAccepted :
@@ -1234,7 +1221,7 @@ class Owner : public player::JobQueue::JobOwner {
           if (result == State::FeedResult::kAccepted) replay.pop_front();
         } else {
           if (!state_.CompleteFeed(ticket, result)) return;
-          if (!audio_.svp && result == State::FeedResult::kAccepted) {
+          if (result == State::FeedResult::kAccepted) {
             auto& history = stream == Stream::kAudio ? session.audio_history : session.video_history;
             history.Accept(ticket.packet, stream == Stream::kVideo &&
                            ticket.packet.buffer->video_sample_info().is_key_frame, current_);
@@ -1940,11 +1927,9 @@ bool TryCreateStarfishAvComponents(
     return true;
   }
   const SbMediaVideoCodec video_codec = parameters.video_codec();
-#ifdef YTAF_WEBOS_SVP_INPUT
-  const bool svp = IsWidevineSvpSession(parameters.drm_system());
-#else
-  constexpr bool svp = false;
-#endif
+  // A DRM system does not rule out the shared path: the player worker lets the
+  // CDM decrypt each sample before it reaches the renderers. A sample that is
+  // still encrypted is rejected when it is enqueued.
   const bool opus_audio = parameters.audio_codec() == kSbMediaAudioCodecOpus;
   const bool aac_audio = parameters.audio_codec() == kSbMediaAudioCodecAac;
   const bool dolby_audio = (parameters.audio_codec() == kSbMediaAudioCodecAc3 ||
@@ -1955,10 +1940,8 @@ bool TryCreateStarfishAvComponents(
       (video_codec != kSbMediaVideoCodecH264 &&
        !(mode >= 2 && (video_codec == kSbMediaVideoCodecVp9 ||
                       video_codec == kSbMediaVideoCodecAv1))) ||
-      parameters.output_mode() != kSbPlayerOutputModePunchOut ||
-      (svp ? (!aac_audio || video_codec == kSbMediaVideoCodecAv1)
-           : parameters.drm_system() != kSbDrmSystemInvalid)) {
-    Trace("existing backend (codec/DRM/output mode) audio=%d video=%d",
+      parameters.output_mode() != kSbPlayerOutputModePunchOut) {
+    Trace("existing backend (codec/output mode) audio=%d video=%d",
           parameters.audio_codec(), parameters.video_codec());
     return false;
   }
@@ -2004,7 +1987,6 @@ bool TryCreateStarfishAvComponents(
       return false;
     }
     selection.is_opus = false;
-    selection.svp = svp;
   }
   if (!IsVideoConfigurationSupported(video_codec, video, mode)) {
     Trace("existing backend (unsupported config)");
@@ -2015,7 +1997,6 @@ bool TryCreateStarfishAvComponents(
     *error_message = "shared Starfish A/V session already owned; refusing competing native session";
     return true;
   }
-  if (svp) TraceEssential("Widevine SVP 4.0 shared AAC and video");
   TraceEssential("selected shared %s+%s backend mode=%d size=%dx%d bits=%u transfer=%d",
         CodecName(video_codec), selection.is_dolby ? selection.NativeCodec() :
             (selection.is_opus ? "Opus" : "AAC"), mode,

@@ -63,7 +63,7 @@ index ce2e0947b..1a9627b57 100644
  
  #if SB_API_VERSION >= 15 && ENABLE_IAMF_DECODE
  #include "starboard/shared/libiamf/iamf_audio_decoder.h"
-@@ -58,6 +59,21 @@ using ::starboard::shared::openh264::is_openh264_supported;
+@@ -58,6 +59,16 @@ using ::starboard::shared::openh264::is_openh264_supported;
  
  class PlayerComponentsFactory : public PlayerComponents::Factory {
   public:
@@ -73,11 +73,6 @@ index ce2e0947b..1a9627b57 100644
 +    if (::starboard::shared::webos::TryCreateStarfishAvComponents(
 +            parameters, &components, error_message)) {
 +      return components;
-+    }
-+    if (parameters.audio_codec() == kSbMediaAudioCodecAac &&
-+        ::starboard::shared::webos::IsWidevineSvpSession(parameters.drm_system())) {
-+      *error_message = "Widevine AAC requires a compatible shared Starfish session";
-+      return nullptr;
 +    }
 +    return PlayerComponents::Factory::CreateComponents(parameters, error_message);
 +  }
@@ -104,16 +99,11 @@ diff --git a/starboard/shared/starboard/player/input_buffer_internal.h b/starboa
 index da1fe9003..a6fad5798 100644
 --- a/starboard/shared/starboard/player/input_buffer_internal.h
 +++ b/starboard/shared/starboard/player/input_buffer_internal.h
-@@ -47,6 +47,16 @@ class InputBuffer : public RefCountedThreadSafe<InputBuffer> {
+@@ -47,6 +47,11 @@ class InputBuffer : public RefCountedThreadSafe<InputBuffer> {
    int size() const { return size_; }
  
    const std::vector<uint8_t>& side_data() const { return side_data_; }
 +#if defined(STARBOARD_WEBOS)
-+#define YTAF_WEBOS_SVP_INPUT 1
-+  // Only Starfish consumes the opaque packet. Keep the original encrypted
-+  // sample and its DRM metadata intact for the rest of the player.
-+  std::vector<uint8_t>& webos_svp() { return webos_svp_; }
-+  const std::vector<uint8_t>& webos_svp() const { return webos_svp_; }
 +  const std::vector<uint8_t>& webos_audio_timing() const {
 +    return webos_audio_timing_;
 +  }
@@ -121,18 +111,17 @@ index da1fe9003..a6fad5798 100644
  
    int64_t timestamp() const { return timestamp_; }
    const media::AudioSampleInfo& audio_sample_info() const {
-@@ -83,6 +93,10 @@ class InputBuffer : public RefCountedThreadSafe<InputBuffer> {
+@@ -83,6 +88,9 @@ class InputBuffer : public RefCountedThreadSafe<InputBuffer> {
    const uint8_t* data_;
    int size_;
    std::vector<uint8_t> side_data_;
 +#if defined(STARBOARD_WEBOS)
 +  std::vector<uint8_t> webos_audio_timing_;
-+  std::vector<uint8_t> webos_svp_;
 +#endif
    int64_t timestamp_;  // microseconds
  
    media::AudioSampleInfo audio_sample_info_;
-@@ -120,16 +134,21 @@ InputBuffer::InputBuffer(SbPlayerDeallocateSampleFunc deallocate_sample_func,
+@@ -120,16 +128,21 @@ InputBuffer::InputBuffer(SbPlayerDeallocateSampleFunc deallocate_sample_func,
      video_sample_info_ = sample_info.video_sample_info;
    }
    TryToAssignDrmSampleInfo(sample_info.drm_info);

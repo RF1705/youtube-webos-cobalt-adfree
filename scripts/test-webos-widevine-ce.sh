@@ -43,10 +43,6 @@ class InputBuffer {
   const uint8_t* data() const { return data_.data(); }
   int size() const { return data_.size(); }
   int64_t timestamp() const { return 19000; }
-#define YTAF_WEBOS_SVP_INPUT 1
-  const std::vector<uint8_t>& webos_svp() const { return packet_; }
-  std::vector<uint8_t>& webos_svp() { return packet_; }
-  std::vector<uint8_t> packet_;
   SbMediaType sample_type() const { return type_; }
   void SetDecryptedContent(std::vector<uint8_t> v) { data_ = v; info_ = nullptr; }
  private:
@@ -75,14 +71,14 @@ inline bool SbSystemGetProperty(SbSystemPropertyId, char* b, int n) {
 }
 HEADER
 platform=cobalt-platform/webos/arm
-flags=(-std=c++14 -Wall -Wextra -Werror -fno-exceptions -fno-rtti "-I$include" "-I$platform/widevine_cdm/include" "-I$platform")
-"${CXX:-c++}" "${flags[@]}" -fPIC -shared scripts/test-webos-widevine-cdm-mock.cc -o "$build/mock.so"
-"${CXX:-c++}" "${flags[@]}" "-DYTAF_PLAYREADY_TEST_LIBRARY=\"$build/mock.so\"" \
-  "-DYTAF_WV_TEST_LIBRARY=\"$build/mock.so\"" \
-  scripts/test-webos-playready-eme.cc "$platform/playready_drm_system.cc" "$platform/widevine_ce/backend.cc" -pthread -ldl -o "$build/test"
-"$build/test"
-
+flags=(-std=c++14 -Wall -Wextra -Werror -fno-exceptions -fno-rtti "-I$include" "-I$platform")
 "${CXX:-c++}" "${flags[@]}" -fPIC -shared scripts/test-webos-widevine-ce-mock.cc -o "$build/ce-mock.so"
 "${CXX:-c++}" "${flags[@]}" "-DYTAF_CE_TEST_LIBRARY=\"$build/ce-mock.so\"" \
   scripts/test-webos-widevine-ce.cc "$platform/widevine_ce/backend.cc" -pthread -ldl -o "$build/ce-test"
 "$build/ce-test"
+
+# Without a device CDM nothing may be advertised or created.
+"${CXX:-c++}" "${flags[@]}" "-DYTAF_CE_TEST_LIBRARY=\"$build/missing.so\"" -DYTAF_TEST_NO_CDM \
+  scripts/test-webos-widevine-ce.cc "$platform/widevine_ce/backend.cc" -pthread -ldl -o "$build/ce-missing"
+"$build/ce-missing"
+echo "Widevine CE adapter tests passed"

@@ -1,6 +1,7 @@
 #include "widevine_ce/cdm.h"
 #include <cstdlib>
 #include <cstring>
+#include <string>
 
 namespace widevine {
 namespace {
@@ -27,7 +28,7 @@ class Fake final : public Cdm {
   Status getStatusForHdcpVersion(HdcpVersion, KeyStatus*) override { return kNotSupported; }
   Status createSession(SessionType type, std::string* sid) override {
     if (type != kTemporary || !provisioned_) return kInvalidState;
-    *sid = "fake-cdm-session"; return kSuccess;
+    *sid = "fake-cdm-session-" + std::to_string(++sessions_); return kSuccess;
   }
   Status generateRequest(const std::string& sid, InitDataType type, const std::string&) override {
     if (type != kCenc) return kNotSupported;
@@ -64,6 +65,7 @@ class Fake final : public Cdm {
  private:
   IEventListener* listener_;
   bool provisioned_ = false, licensed_ = false;
+  int sessions_ = 0;
 };
 }
 Cdm::Status Cdm::initialize(SecureOutputType out, const ClientInfo&, IStorage*, IClock*, ITimer*, LogLevel) {
