@@ -28,10 +28,17 @@ inline std::string TeeNodeCommand(const std::string& app_id) {
 // TVs only, but the CDM also needs it on MediaTek. On a rooted TV, ask the
 // Homebrew Channel once to add the node. Without root this changes nothing.
 //
-// Never waits, so the start of the app is not delayed. Returns false while the
-// request is still running: the service can take ten seconds to start. Ask
-// again later in that case.
+// Returns false while the request is still running: the service can take ten
+// seconds to start. Ask again later in that case. May wait, see TeeNodeWaitMs.
 bool TeeNodeSettled();
+
+// How long a query may wait for a request sent |age_ms| ago. The queries of the
+// app's start get no wait, so it is not delayed. A later one means that a video
+// is being opened: it waits, because it would fail without the node. After 15
+// seconds nothing waits any more.
+inline int TeeNodeWaitMs(long long age_ms) {
+  return age_ms < 5000 || age_ms >= 15000 ? 0 : static_cast<int>(15000 - age_ms);
+}
 
 }  // namespace ytaf_ce
 

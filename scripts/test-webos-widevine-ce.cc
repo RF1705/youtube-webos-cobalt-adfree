@@ -38,6 +38,13 @@ void PrivateDirectory() {
   assert(unlink(link.c_str()) == 0 && rmdir(dir.c_str()) == 0 && rmdir(base) == 0);
 }
 
+void TeeNodeWaits() {
+  using ytaf_ce::TeeNodeWaitMs;
+  assert(TeeNodeWaitMs(0) == 0 && TeeNodeWaitMs(4999) == 0);
+  assert(TeeNodeWaitMs(5000) == 10000 && TeeNodeWaitMs(12000) == 3000);
+  assert(TeeNodeWaitMs(15000) == 0 && TeeNodeWaitMs(3600000) == 0);
+}
+
 void TeeNodeCommands() {
   using ytaf_ce::TeeNodeCommand;
   for (const char* bad : {"", "..", "a..b", ".a", "a/b", "a b", "a;b", "a$b", "a'b", "a\"b", "A"})
@@ -145,6 +152,7 @@ void QueuedRequests() {
 
 int main() {
   TeeNodeCommands();
+  TeeNodeWaits();
   PrivateDirectory();
 #ifdef YTAF_TEST_NO_CDM
   // Also covers a present CDM that cannot reach the secure hardware.

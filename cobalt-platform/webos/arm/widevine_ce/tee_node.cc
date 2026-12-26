@@ -5,6 +5,8 @@
 #include <luna-service2/lunaservice.h>
 #include <unistd.h>
 
+#include <chrono>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <mutex>
@@ -18,6 +20,7 @@ constexpr char kExec[] = "luna://org.webosbrew.hbchannel.service/exec";
 
 struct Reply {
   std::mutex mutex;
+  std::condition_variable changed;
   bool done = false;
 };
 
@@ -45,6 +48,7 @@ bool OnReply(LSHandle*, LSMessage*, void* context) {
   auto* reply = static_cast<Reply*>(context);
   std::lock_guard<std::mutex> lock(reply->mutex);
   reply->done = true;
+  reply->changed.notify_all();
   return true;
 }
 }  // namespace
@@ -55,6 +59,7 @@ bool TeeNodeSettled() {
   static std::mutex* call_mutex = new std::mutex;
   static bool requested = false;
   static bool settled = false;
+  static std::chrono::steady_clock::time_point sent_at;
 
   std::lock_guard<std::mutex> call_lock(*call_mutex);
   if (settled) return true;
@@ -64,6 +69,7 @@ bool TeeNodeSettled() {
   }
   if (!requested) {
     requested = true;
+    sent_at = std::chrono::steady_clock::now();
     const char* app_id = std::getenv("APPID");
     const std::string command = TeeNodeCommand(app_id ? app_id : "");
     LSHandle* bus = starboard::shared::webos::LgNativeAppBus();
@@ -79,8 +85,12 @@ bool TeeNodeSettled() {
   }
   bool done;
   {
-    std::lock_guard<std::mutex> lock(reply->mutex);
-    done = reply->done;
+    const auto age = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now() - sent_at).count();
+    std::unique_lock<std::mutex> lock(reply->mutex);
+    done = reply->changed.wait_for(
+        lock, std::chrono::milliseconds(TeeNodeWaitMs(age)),
+        [] { return reply->done; });
   }
   const bool present = NodeUsable();
   if (!done && !present) return false;
