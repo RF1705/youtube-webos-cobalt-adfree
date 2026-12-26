@@ -41,10 +41,12 @@ jobs:
     env:
       COBALT_SOURCE_DIR: ${{ github.workspace }}/workdir/cobalt-source
       SDL2_BUNDLE_DIR: ${{ github.workspace }}/workdir/deps/SDL2-2.30.12-webos-abi
+      SDK_TAG: webos-a38c582
       WEBOS_LINUX_SDK_VOLUME: ytaf-webos-linux-sdk
       SB_API: ${{ inputs.cobalt_ref == '25.lts.60' && '14' || '13' }}
       COBALT_BUILD_TYPE: ${{ inputs.build_type }}
       NINJA_PARALLEL: ${{ inputs.build_parallel }}
+      COBALT_CCACHE_DIR: ${{ github.workspace }}/workdir/ccache
       COBALT_BUILD_LOG: ${{ github.workspace }}/output/cobalt-${{ inputs.build_type }}.log
 
     steps:
@@ -81,14 +83,6 @@ jobs:
           echo "short_sha=$short_sha" >> "$GITHUB_OUTPUT"
           echo "cobalt_slug=$cobalt_slug" >> "$GITHUB_OUTPUT"
 
-      - name: Free runner disk space
-        shell: bash
-        run: |
-          set -euo pipefail
-          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL || true
-          docker system prune -af || true
-          df -h
-
       - name: Install host build tools
         shell: bash
         run: |
@@ -99,7 +93,6 @@ jobs:
       - name: Download pinned webOS ARM SDK
         env:
           GH_TOKEN: ${{ github.token }}
-          SDK_TAG: webos-a38c582
         shell: bash
         run: |
           set -euo pipefail
@@ -196,12 +189,42 @@ jobs:
           git -C "$COBALT_SOURCE_DIR" restore --source=HEAD --worktree -- docker-compose.yml docker/linux/base/Dockerfile docker/linux/base/build/Dockerfile
           git -C "$COBALT_SOURCE_DIR" diff --quiet -- docker-compose.yml docker/linux/base/Dockerfile docker/linux/base/build/Dockerfile
 
+      # Changed files are always recompiled; ccache only reuses identical inputs.
+      # GitHub shares caches from the same branch and the default branch only.
+      - name: Restore compiler cache
+        id: ccache
+        uses: actions/cache/restore@v6
+        with:
+          path: workdir/ccache
+          key: cobalt-ccache-v1-${{ env.SDK_TAG }}-${{ steps.meta.outputs.cobalt_slug }}-${{ inputs.build_type }}-${{ hashFiles('cobalt-platform/**', 'cobalt-patches/**', 'scripts/**', '.github/workflows/build-starterless-cobalt.yml') }}
+          restore-keys: |
+            cobalt-ccache-v1-${{ env.SDK_TAG }}-${{ steps.meta.outputs.cobalt_slug }}-${{ inputs.build_type }}-
+
       - name: Build Cobalt
+        id: cobalt
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p output
           bash scripts/build-starterless-cobalt-docker.sh
+
+      - name: Show compiler cache statistics
+        if: ${{ !cancelled() && steps.cobalt.outcome != 'skipped' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm -v "$COBALT_CCACHE_DIR:/root/ccache" -e CCACHE_DIR=/root/ccache cobalt-build-evergreen:latest ccache --show-stats
+          sudo chown -R "$(id -u):$(id -g)" "$COBALT_CCACHE_DIR"
+          du -sh "$COBALT_CCACHE_DIR"
+
+      # Also keep the finished objects of a failed build, under a separate key.
+      - name: Save compiler cache
+        if: ${{ !cancelled() && steps.cobalt.outcome != 'skipped' && steps.ccache.outputs.cache-hit != 'true' }}
+        continue-on-error: true
+        uses: actions/cache/save@v6
+        with:
+          path: workdir/ccache
+          key: ${{ steps.ccache.outputs.cache-primary-key }}${{ steps.cobalt.outcome == 'failure' && format('-partial-{0}', github.run_id) || '' }}
 
       - name: Create Cobalt runtime archive
         id: archive
