@@ -1,16 +1,36 @@
-const SHORTS_RESPONSE_KEYS = [
+const SHORTS_RESPONSE_KEYS = new Set([
   'reelShelfRenderer',
   'reelShelfViewModel',
   'shortsShelfRenderer',
   'shortsLockupViewModel',
   'reelItemRenderer'
-];
+]);
 
-const TV_SHORTS_SHELF_RENDERER_TYPE = 'TVHTML5_SHELF_RENDERER_TYPE_SHORTS';
+const TV_SHORTS_SHELF_RENDERER_TYPES = new Set([
+  'TVHTML5_SHELF_RENDERER_TYPE_SHORTS',
+  'TVHTML5_SHELF_RENDERER_TYPE_SHORTS_GRID'
+]);
 const TV_SHORTS_ICON_TYPE = 'YOUTUBE_SHORTS_FILL_24';
-const TV_SHORTS_GUIDE_SOURCE =
-  'REEL_WATCH_ENDPOINT_SOURCE_SHORTS_PIVOT_BAR';
-const TV_SHORTS_OVERLAY_STYLE = 'REEL_PLAYER_OVERLAY_STYLE_SHORTS';
+const SHORTS_LOCKUP_CONTENT_TYPE = 'LOCKUP_CONTENT_TYPE_SHORT';
+const TV_SHORTS_TILE_STYLE = 'TILE_STYLE_YTLR_SHORTS';
+const TV_SHORTS_TILE_CONTENT_TYPE = 'TILE_CONTENT_TYPE_SHORTS';
+const TV_SHORTS_TILE_RENDERER_TYPE = 'TVHTML5_TILE_RENDERER_TYPE_SHORTS';
+
+const HOLLOW_WRAPPER_KEYS = new Set([
+  'shelfRenderer',
+  'itemSectionRenderer',
+  'richSectionRenderer',
+  'richItemRenderer'
+]);
+
+const SHELF_LIST_RENDERER_KEYS = new Set([
+  'horizontalListRenderer',
+  'gridRenderer',
+  'verticalListRenderer',
+  'expandedShelfContentsRenderer'
+]);
+
+const PRIMARY_LIST_KEYS = ['items', 'contents', 'continuationItems'];
 
 export function isShortsPath(value) {
   if (typeof value !== 'string') return false;
@@ -28,32 +48,68 @@ export function isShortsPath(value) {
   );
 }
 
-function getShortsLinkNode(value) {
-  if (!value || typeof value !== 'object') return null;
-
-  const endpoints = [
-    value.navigationEndpoint,
-    value.guideEntryRenderer?.navigationEndpoint,
-    value.onSelectCommand,
-    value.command,
-    value.tileRenderer?.onSelectCommand,
-    value.tileRenderer?.navigationEndpoint,
-    value.videoRenderer?.navigationEndpoint,
-    value.richItemRenderer?.content?.shortsLockupViewModel?.onTap
-  ];
-
-  return endpoints.find((endpoint) => {
-    const path = endpoint?.commandMetadata?.webCommandMetadata?.url;
-    const browseId = endpoint?.browseEndpoint?.browseId;
-    return isShortsPath(path) || browseId === 'FEshorts' ||
-      isShortsReelEndpoint(endpoint?.reelWatchEndpoint);
-  });
-}
-
 function isShortsReelEndpoint(endpoint) {
   return Boolean(
-    endpoint?.watchEndpointSource === TV_SHORTS_GUIDE_SOURCE ||
-      endpoint?.overlay?.reelPlayerOverlayRenderer?.style === TV_SHORTS_OVERLAY_STYLE
+    endpoint && typeof endpoint === 'object' && !Array.isArray(endpoint)
+  );
+}
+
+function isShortsEndpoint(endpoint) {
+  if (!endpoint || typeof endpoint !== 'object') return false;
+
+  const path = endpoint.commandMetadata?.webCommandMetadata?.url;
+  const browseId = endpoint.browseEndpoint?.browseId;
+  return Boolean(
+    isShortsPath(path) ||
+      browseId === 'FEshorts' ||
+      isShortsReelEndpoint(endpoint.reelWatchEndpoint)
+  );
+}
+
+function hasShortsResponseKey(value) {
+  for (const key of SHORTS_RESPONSE_KEYS) {
+    if (Object.prototype.hasOwnProperty.call(value, key)) return true;
+  }
+  return false;
+}
+
+function isShortsLockupViewModel(lockup) {
+  if (!lockup || typeof lockup !== 'object') return false;
+
+  if (lockup.contentType === SHORTS_LOCKUP_CONTENT_TYPE) return true;
+
+  const rendererOnTap = lockup.rendererContext?.commandContext?.onTap;
+  const directOnTap = lockup.onTap;
+
+  return Boolean(
+    isShortsEndpoint(rendererOnTap?.innertubeCommand) ||
+      isShortsEndpoint(rendererOnTap) ||
+      isShortsEndpoint(directOnTap?.innertubeCommand) ||
+      isShortsEndpoint(directOnTap)
+  );
+}
+
+function isTvShortsTile(tile) {
+  if (!tile || typeof tile !== 'object') return false;
+
+  return Boolean(
+    tile.style === TV_SHORTS_TILE_STYLE ||
+      tile.contentType === TV_SHORTS_TILE_CONTENT_TYPE ||
+      tile.tvhtml5ShelfRendererType === TV_SHORTS_TILE_RENDERER_TYPE ||
+      isShortsEndpoint(tile.onSelectCommand) ||
+      isShortsEndpoint(tile.navigationEndpoint)
+  );
+}
+
+function hasShortsLink(value, content) {
+  return Boolean(
+    isShortsEndpoint(value.navigationEndpoint) ||
+      isShortsEndpoint(value.guideEntryRenderer?.navigationEndpoint) ||
+      isShortsEndpoint(value.onSelectCommand) ||
+      isShortsEndpoint(value.command) ||
+      isShortsEndpoint(value.videoRenderer?.navigationEndpoint) ||
+      isShortsEndpoint(content?.videoRenderer?.navigationEndpoint) ||
+      isShortsEndpoint(content?.shortsLockupViewModel?.onTap)
   );
 }
 
@@ -64,7 +120,7 @@ function isTvShortsShelf(value) {
   if (!shelf || typeof shelf !== 'object') return false;
 
   return (
-    shelf.tvhtml5ShelfRendererType === TV_SHORTS_SHELF_RENDERER_TYPE ||
+    TV_SHORTS_SHELF_RENDERER_TYPES.has(shelf.tvhtml5ShelfRendererType) ||
     shelf.icon?.iconType === TV_SHORTS_ICON_TYPE
   );
 }
@@ -99,9 +155,117 @@ function hasGuideRenderer(value, depth = 0) {
     return true;
   }
 
-  return Object.keys(value).some((key) =>
-    hasGuideRenderer(value[key], depth + 1)
+  for (const key in value) {
+    if (
+      Object.prototype.hasOwnProperty.call(value, key) &&
+      hasGuideRenderer(value[key], depth + 1)
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+function hasNonEmptyContinuations(node) {
+  return Boolean(
+    node &&
+      typeof node === 'object' &&
+      Array.isArray(node.continuations) &&
+      node.continuations.length > 0
   );
+}
+
+function isEmptyContentSlot(content, depth = 0) {
+  if (!content || typeof content !== 'object' || depth > 6) return false;
+  if (hasNonEmptyContinuations(content)) return false;
+
+  if (Array.isArray(content)) {
+    return content.length === 0;
+  }
+
+  for (const key in content) {
+    if (!Object.prototype.hasOwnProperty.call(content, key)) continue;
+    if (key === 'trackingParams' || key === 'continuations') continue;
+    if (!isEmptyRenderer(content[key], depth + 1, key)) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+function isEmptyRenderer(renderer, depth = 0, rendererKey = '') {
+  if (!renderer || typeof renderer !== 'object' || depth > 6) return false;
+  if (
+    !SHELF_LIST_RENDERER_KEYS.has(rendererKey) &&
+    hasNonEmptyContinuations(renderer)
+  ) {
+    return false;
+  }
+
+  let checkedContainer = false;
+
+  if (Array.isArray(renderer.items)) {
+    if (renderer.items.length > 0) return false;
+    checkedContainer = true;
+  }
+
+  if (Array.isArray(renderer.contents)) {
+    if (renderer.contents.length > 0) return false;
+    checkedContainer = true;
+  }
+
+  if (
+    renderer.content &&
+    typeof renderer.content === 'object' &&
+    !Array.isArray(renderer.content)
+  ) {
+    if (!isEmptyContentSlot(renderer.content, depth + 1)) return false;
+    checkedContainer = true;
+  }
+
+  return checkedContainer;
+}
+
+function isHollowWrapperEntry(entry) {
+  if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return false;
+
+  let matchedWrapper = false;
+  for (const key in entry) {
+    if (!Object.prototype.hasOwnProperty.call(entry, key)) continue;
+    if (key === 'trackingParams') continue;
+    if (!HOLLOW_WRAPPER_KEYS.has(key)) return false;
+    if (!isEmptyRenderer(entry[key], 0, key)) return false;
+    matchedWrapper = true;
+  }
+
+  return matchedWrapper;
+}
+
+function getPrimaryListKey(obj) {
+  for (let i = 0; i < PRIMARY_LIST_KEYS.length; i += 1) {
+    const key = PRIMARY_LIST_KEYS[i];
+    if (Array.isArray(obj[key])) return key;
+  }
+  return null;
+}
+
+function adjustSelectedIndex(index, removedIndices, newLength) {
+  if (typeof index !== 'number' || !Number.isInteger(index) || index < 0) {
+    return index;
+  }
+
+  let removedBefore = 0;
+  for (let i = 0; i < removedIndices.length; i += 1) {
+    if (removedIndices[i] < index) {
+      removedBefore += 1;
+    }
+  }
+
+  const shifted = Math.max(0, index - removedBefore);
+  if (newLength <= 0) return 0;
+  return Math.min(shifted, newLength - 1);
 }
 
 export function isShortsResponseEntry(value) {
@@ -115,41 +279,98 @@ export function isShortsResponseEntry(value) {
   return Boolean(
     isTvShortsShelf(value) ||
       isTvShortsGuideEntry(value) ||
-      SHORTS_RESPONSE_KEYS.some((key) =>
-        Object.prototype.hasOwnProperty.call(value, key)
-      ) ||
+      isTvShortsTile(value.tileRenderer) ||
+      isTvShortsTile(content?.tileRenderer) ||
+      isShortsLockupViewModel(value.lockupViewModel) ||
+      isShortsLockupViewModel(content?.lockupViewModel) ||
+      isShortsLockupViewModel(value) ||
+      hasShortsResponseKey(value) ||
       content?.shortsLockupViewModel ||
       content?.reelItemRenderer ||
-      getShortsLinkNode(value)
+      hasShortsLink(value, content)
   );
+}
+
+function stripShortsFromArray(list, depth, removedIndices) {
+  let changed = false;
+
+  for (let index = list.length - 1; index >= 0; index -= 1) {
+    const entry = list[index];
+    if (isShortsResponseEntry(entry)) {
+      list.splice(index, 1);
+      changed = true;
+      if (removedIndices) removedIndices.push(index);
+      continue;
+    }
+
+    const childChanged = stripShortsFromBrowseResponse(entry, depth + 1);
+    if (childChanged) {
+      changed = true;
+      if (isHollowWrapperEntry(entry)) {
+        list.splice(index, 1);
+        if (removedIndices) removedIndices.push(index);
+      }
+    }
+  }
+
+  return changed;
 }
 
 export function stripShortsFromBrowseResponse(value, depth = 0) {
   if (!value || typeof value !== 'object' || depth > 32) return false;
 
-  let changed = false;
   if (Array.isArray(value)) {
-    for (let index = value.length - 1; index >= 0; index -= 1) {
-      if (isShortsResponseEntry(value[index])) {
-        value.splice(index, 1);
-        changed = true;
-      } else {
-        changed =
-          stripShortsFromBrowseResponse(value[index], depth + 1) || changed;
-      }
-    }
-    return changed;
+    return stripShortsFromArray(value, depth, null);
   }
 
-  Object.keys(value).forEach((key) => {
-    if (SHORTS_RESPONSE_KEYS.includes(key)) {
+  let changed = false;
+  const hasSelectedIndex =
+    typeof value.selectedIndex === 'number' ||
+    typeof value.initialSelectedIndex === 'number';
+  const primaryListKey = hasSelectedIndex ? getPrimaryListKey(value) : null;
+
+  for (const key in value) {
+    if (!Object.prototype.hasOwnProperty.call(value, key)) continue;
+
+    if (SHORTS_RESPONSE_KEYS.has(key)) {
       delete value[key];
       changed = true;
-      return;
+      continue;
     }
 
-    changed = stripShortsFromBrowseResponse(value[key], depth + 1) || changed;
-  });
+    if (key === primaryListKey) {
+      const removedIndices = [];
+      const listChanged = stripShortsFromArray(
+        value[key],
+        depth + 1,
+        removedIndices
+      );
+      if (listChanged) {
+        changed = true;
+        if (removedIndices.length > 0) {
+          if (typeof value.selectedIndex === 'number') {
+            value.selectedIndex = adjustSelectedIndex(
+              value.selectedIndex,
+              removedIndices,
+              value[key].length
+            );
+          }
+          if (typeof value.initialSelectedIndex === 'number') {
+            value.initialSelectedIndex = adjustSelectedIndex(
+              value.initialSelectedIndex,
+              removedIndices,
+              value[key].length
+            );
+          }
+        }
+      }
+      continue;
+    }
+
+    if (stripShortsFromBrowseResponse(value[key], depth + 1)) {
+      changed = true;
+    }
+  }
 
   return changed;
 }
@@ -163,6 +384,7 @@ export function isBrowseResponse(value) {
       (value.contents ||
         value.continuationContents ||
         value.onResponseReceivedActions ||
+        value.onResponseReceivedCommands ||
         value.onResponseReceivedEndpoints)
   );
 }
