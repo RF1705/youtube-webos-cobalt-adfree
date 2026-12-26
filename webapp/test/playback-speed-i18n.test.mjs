@@ -3,39 +3,8 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
 
-import de from '../src/languages/de.js';
-import en from '../src/languages/en.js';
-import es from '../src/languages/es.js';
-import fr from '../src/languages/fr.js';
-import it from '../src/languages/it.js';
-import nl from '../src/languages/nl.js';
-import pl from '../src/languages/pl.js';
-import pt from '../src/languages/pt.js';
-import ru from '../src/languages/ru.js';
 import { text as languageText } from '../src/languages/index.js';
-
-const LOCALES = { en, de, es, fr, it, nl, pl, pt, ru };
-
-function withNavigatorLanguages(languages, fn) {
-  const originalDescriptor = Object.getOwnPropertyDescriptor(
-    globalThis,
-    'navigator'
-  );
-  Object.defineProperty(globalThis, 'navigator', {
-    value: { languages, language: languages[0] || '' },
-    configurable: true,
-    writable: true
-  });
-  try {
-    return fn();
-  } finally {
-    if (originalDescriptor) {
-      Object.defineProperty(globalThis, 'navigator', originalDescriptor);
-    } else {
-      delete globalThis.navigator;
-    }
-  }
-}
+import { LOCALES, loadLocale, withNavigatorLanguages } from './language-helpers.mjs';
 
 function setupAdjustPlaybackRate(initialRate = 1.25) {
   const notifications = [];
@@ -84,7 +53,8 @@ function setupAdjustPlaybackRate(initialRate = 1.25) {
 }
 
 test('all supported locales define ui.playbackSpeed with {rate} placeholder', () => {
-  for (const [locale, bundle] of Object.entries(LOCALES)) {
+  for (const locale of LOCALES) {
+    const bundle = loadLocale(locale);
     assert.equal(
       typeof bundle.ui?.playbackSpeed,
       'string',
@@ -97,8 +67,10 @@ test('all supported locales define ui.playbackSpeed with {rate} placeholder', ()
   }
 });
 
-test('ui.js formats localized playback speed toast for en, pt, de, fr, and ru', () => {
+test('ui.js formats localized playback speed toast for supported locales', () => {
   const cases = [
+    [['ja-JP', 'ko'], '再生速度: 1.5x'],
+    [['ko-KR'], '재생 속도: 1.5x'],
     [['en-US'], 'Playback speed: 1.5x'],
     [['pt-BR', 'pt'], 'Velocidade de reprodução: 1.5x'],
     [['de-DE'], 'Wiedergabegeschwindigkeit: 1.5x'],
@@ -119,7 +91,7 @@ test('ui.js formats localized playback speed toast for en, pt, de, fr, and ru', 
 
 test('ui.js falls back to English playback speed toast for unknown locales', () => {
   const { video, notifications, adjust } = setupAdjustPlaybackRate(1.25);
-  const handled = withNavigatorLanguages(['ja-JP', 'ko'], () => adjust(1));
+  const handled = withNavigatorLanguages(['xx-XX', 'zz'], () => adjust(1));
   assert.equal(handled, true);
   assert.equal(video.playbackRate, 1.5);
   assert.deepEqual(notifications, [

@@ -19,33 +19,8 @@ import {
   normalizeVisualizerAutoStartMinutes
 } from '../src/visualizer-auto-start-controller.mjs';
 
-const LOCALES = ['de', 'en', 'es', 'fr', 'it', 'nl', 'pl', 'pt', 'ru'];
+import { LOCALES, loadLocale, loadLanguageHelpers } from './language-helpers.mjs';
 
-function loadLocale(code) {
-  const source = readFileSync(
-    new URL(`../src/languages/${code}.js`, import.meta.url),
-    'utf8'
-  );
-  const transformed = source.replace(/^\s*export\s+default\s+/m, 'var __locale = ');
-  return vm.runInContext(`${transformed}\n__locale;`, vm.createContext({}));
-}
-
-function loadLanguageHelpers(navigatorLanguages) {
-  const localeMap = Object.fromEntries(LOCALES.map((code) => [code, loadLocale(code)]));
-  const indexSource = readFileSync(
-    new URL('../src/languages/index.js', import.meta.url),
-    'utf8'
-  )
-    .replace(/^import\s+\w+\s+from\s+['"]\.\/\w+\.js['"];\s*$/gm, '')
-    .replace('const languages = { de, en, es, fr, it, nl, pl, pt, ru };', '')
-    .replace(/export\s+function\s+/g, 'function ');
-  const context = vm.createContext({
-    navigator: { languages: navigatorLanguages, language: navigatorLanguages[0] || '' },
-    languages: localeMap
-  });
-  vm.runInContext(indexSource, context);
-  return context;
-}
 
 function loadConfigModule(initialStored = undefined) {
   const storage = {};
