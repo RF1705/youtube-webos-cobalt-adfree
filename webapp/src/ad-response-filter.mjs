@@ -10,9 +10,10 @@ const AD_KEYS = [
 
 const REEL_AD_VIDEO_TYPE = 'REEL_VIDEO_TYPE_AD';
 const VIDEO_AD_TILE_CONTENT_TYPE = 'TILE_CONTENT_TYPE_VIDEO_AD';
-const AD_BADGE_STYLE_PATTERN = /^(?:METADATA_)?BADGE_STYLE(?:_TYPE)?_AD(?:_|$)/;
+const AD_BADGE_STYLE_PATTERN =
+  /^(?:METADATA_|THUMBNAIL_OVERLAY_)?BADGE_STYLE(?:_TYPE)?_AD(?:$|_(?!FREE(?:_|$)))/;
 
-const AD_RENDERER_KEYS = [
+const AD_RENDERER_KEY_SET = new Set([
   'adSlotRenderer',
   'tvMastheadRenderer',
   'tvMastheadAutoplayVideoRenderer',
@@ -25,16 +26,16 @@ const AD_RENDERER_KEYS = [
   'compactPromotedVideoRenderer',
   'adPlacementRenderer',
   'adActionInterstitialRenderer'
-];
+]);
 
-const AD_METADATA_KEYS = [
+const AD_METADATA_KEY_SET = new Set([
   'adBadgeRenderer',
   'adDisclosureBannerViewModel',
   'adSlotMetadata',
   'adClickCommand'
-];
+]);
 
-const AD_BADGE_SKIP_KEYS = [
+const AD_BADGE_SKIP_KEY_SET = new Set([
   'title',
   'headline',
   'description',
@@ -43,43 +44,83 @@ const AD_BADGE_SKIP_KEYS = [
   'menu',
   'trackingParams',
   'clickTrackingParams',
+  'loggingDirectives',
   'streamingData',
-  'responseContext'
-];
+  'responseContext',
+  'thumbnails',
+  'serviceTrackingParams'
+]);
 
-const FEED_LIST_KEYS = ['contents', 'items', 'continuationItems'];
+const SKIP_TRAVERSAL_KEY_SET = new Set([
+  'responseContext',
+  'serviceTrackingParams',
+  'trackingParams',
+  'clickTrackingParams',
+  'loggingDirectives',
+  'streamingData',
+  'thumbnails',
+  'accessibility',
+  'accessibilityData',
+  'playbackTracking',
+  'videoDetails',
+  'microformat',
+  'captions',
+  'storyboards'
+]);
+
+const FEED_LIST_KEY_SET = new Set(['contents', 'items', 'continuationItems']);
 const SELECTION_INDEX_KEYS = ['selectedIndex', 'initialSelectedIndex'];
-const FEED_CONTAINER_KEYS = [
+const FEED_CONTAINER_KEY_SET = new Set([
   'horizontalListRenderer',
   'gridRenderer',
   'verticalListRenderer'
-];
-const HOLLOWABLE_WRAPPER_KEYS = [
+]);
+const HOLLOWABLE_WRAPPER_KEY_SET = new Set([
   'shelfRenderer',
   'itemSectionRenderer',
   'richSectionRenderer',
   'richItemRenderer'
-];
-const LEAF_AD_ITEM_KEYS = ['tileRenderer', 'lockupViewModel', 'richItemRenderer'];
+]);
+const ORGANIC_CONTAINER_SIBLING_KEY_SET = new Set([
+  'content',
+  'contents',
+  'items',
+  'shelfRenderer',
+  'sectionListRenderer',
+  'tvSurfaceContentRenderer',
+  'horizontalListRenderer',
+  'gridRenderer',
+  'verticalListRenderer'
+]);
+
+const FLAG_CHANGED = 1;
+const FLAG_EMPTIED = 2;
+
+const hasOwnProperty = Object.prototype.hasOwnProperty;
 
 function isPlainObject(value) {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
 
 function hasOwn(obj, key) {
-  return Object.prototype.hasOwnProperty.call(obj, key);
+  return hasOwnProperty.call(obj, key);
 }
 
-function hasAnyKey(obj, keys) {
-  for (let i = 0; i < keys.length; i += 1) {
-    if (hasOwn(obj, keys[i]) && obj[keys[i]]) {
-      return true;
-    }
-  }
-  return false;
+function hasContinuations(obj) {
+  return Array.isArray(obj.continuations) && obj.continuations.length > 0;
 }
 
-function hasExplicitAdMetadata(value, depth = 0) {
+function isReelAdEndpoint(endpoint) {
+  if (!endpoint || typeof endpoint !== 'object') return false;
+  const isAd = endpoint.adClientParams && endpoint.adClientParams.isAd;
+  return (
+    isAd === true ||
+    isAd === 'true' ||
+    endpoint.videoType === REEL_AD_VIDEO_TYPE
+  );
+}
+
+function hasExplicitAdMetadata(value, depth) {
   if (!value || typeof value !== 'object' || depth > 14) return false;
 
   if (Array.isArray(value)) {
@@ -91,20 +132,22 @@ function hasExplicitAdMetadata(value, depth = 0) {
     return false;
   }
 
-  if (
-    hasAnyKey(value, AD_RENDERER_KEYS) ||
-    hasAnyKey(value, AD_METADATA_KEYS) ||
-    value.contentType === VIDEO_AD_TILE_CONTENT_TYPE
-  ) {
+  if (value.contentType === VIDEO_AD_TILE_CONTENT_TYPE) {
     return true;
   }
 
-  const keys = Object.keys(value);
-  for (let i = 0; i < keys.length; i += 1) {
-    const key = keys[i];
-    if (AD_BADGE_SKIP_KEYS.includes(key)) continue;
+  for (const key in value) {
+    if (!hasOwn(value, key)) continue;
 
     const child = value[key];
+    if (!child) continue;
+
+    if (AD_RENDERER_KEY_SET.has(key) || AD_METADATA_KEY_SET.has(key)) {
+      return true;
+    }
+
+    if (AD_BADGE_SKIP_KEY_SET.has(key)) continue;
+
     if (typeof child === 'string') {
       if (
         (key === 'style' || key === 'badgeStyle') &&
@@ -112,7 +155,7 @@ function hasExplicitAdMetadata(value, depth = 0) {
       ) {
         return true;
       }
-    } else if (child && typeof child === 'object') {
+    } else if (typeof child === 'object') {
       if (hasExplicitAdMetadata(child, depth + 1)) {
         return true;
       }
@@ -126,24 +169,26 @@ export function stripYouTubeAds(value, depth = 0) {
   if (!value || typeof value !== 'object' || depth > 8) return false;
 
   let changed = false;
-  AD_KEYS.forEach((key) => {
+  for (let i = 0; i < AD_KEYS.length; i += 1) {
+    const key = AD_KEYS[i];
     if (hasOwn(value, key)) {
       value[key] = Array.isArray(value[key]) ? [] : null;
       changed = true;
     }
-  });
+  }
 
-  Object.keys(value).forEach((key) => {
+  for (const key in value) {
+    if (!hasOwn(value, key)) continue;
     const child = value[key];
     if (key === 'tvMastheadRenderer') {
       delete value[key];
       changed = true;
-      return;
+      continue;
     }
-    if (child && typeof child === 'object') {
+    if (child && typeof child === 'object' && !SKIP_TRAVERSAL_KEY_SET.has(key)) {
       changed = stripYouTubeAds(child, depth + 1) || changed;
     }
-  });
+  }
 
   return changed;
 }
@@ -151,39 +196,127 @@ export function stripYouTubeAds(value, depth = 0) {
 function isAdditionalAdEntry(value) {
   if (!isPlainObject(value)) return false;
 
-  if (
-    hasAnyKey(value, AD_RENDERER_KEYS) ||
-    value.tileRenderer?.contentType === VIDEO_AD_TILE_CONTENT_TYPE ||
-    value.richItemRenderer?.content?.adSlotRenderer ||
-    value.tileRenderer?.content?.adSlotRenderer
-  ) {
-    return true;
-  }
-
-  for (let i = 0; i < LEAF_AD_ITEM_KEYS.length; i += 1) {
-    const leaf = value[LEAF_AD_ITEM_KEYS[i]];
-    if (isPlainObject(leaf) && hasExplicitAdMetadata(leaf, 0)) {
-      return true;
+  let hasDirectAdRenderer = false;
+  let hasOrganicSibling = false;
+  for (const key in value) {
+    if (!hasOwn(value, key)) continue;
+    if (AD_RENDERER_KEY_SET.has(key) && value[key]) {
+      hasDirectAdRenderer = true;
+    } else if (ORGANIC_CONTAINER_SIBLING_KEY_SET.has(key) && value[key]) {
+      hasOrganicSibling = true;
     }
   }
 
-  const reelEndpoints = [
-    value.command?.reelWatchEndpoint,
-    value.onSelectCommand?.reelWatchEndpoint,
-    value.navigationEndpoint?.reelWatchEndpoint,
-    value.reelItemRenderer?.navigationEndpoint?.reelWatchEndpoint,
-    value.tileRenderer?.onSelectCommand?.reelWatchEndpoint
-  ];
+  if (hasDirectAdRenderer && !hasOrganicSibling) {
+    return true;
+  }
 
-  return reelEndpoints.some((endpoint) => {
-    const isAd = endpoint?.adClientParams?.isAd;
+  const tile = value.tileRenderer;
+  if (isPlainObject(tile)) {
+    if (
+      tile.contentType === VIDEO_AD_TILE_CONTENT_TYPE ||
+      (tile.content && tile.content.adSlotRenderer) ||
+      isReelAdEndpoint(
+        tile.onSelectCommand && tile.onSelectCommand.reelWatchEndpoint
+      )
+    ) {
+      return true;
+    }
+    return hasExplicitAdMetadata(tile, 0);
+  }
 
-    return (
-      isAd === true ||
-      isAd === 'true' ||
-      endpoint?.videoType === REEL_AD_VIDEO_TYPE
-    );
-  });
+  const lockup = value.lockupViewModel;
+  if (isPlainObject(lockup)) {
+    return hasExplicitAdMetadata(lockup, 0);
+  }
+
+  const richItem = value.richItemRenderer;
+  if (isPlainObject(richItem)) {
+    if (richItem.content && richItem.content.adSlotRenderer) {
+      return true;
+    }
+    return hasExplicitAdMetadata(richItem, 0);
+  }
+
+  return (
+    isReelAdEndpoint(value.command && value.command.reelWatchEndpoint) ||
+    isReelAdEndpoint(
+      value.onSelectCommand && value.onSelectCommand.reelWatchEndpoint
+    ) ||
+    isReelAdEndpoint(
+      value.navigationEndpoint && value.navigationEndpoint.reelWatchEndpoint
+    ) ||
+    isReelAdEndpoint(
+      value.reelItemRenderer &&
+        value.reelItemRenderer.navigationEndpoint &&
+        value.reelItemRenderer.navigationEndpoint.reelWatchEndpoint
+    )
+  );
+}
+
+function isSingleChildAdHolder(value) {
+  if (!isPlainObject(value)) return false;
+
+  let keyCount = 0;
+  for (const key in value) {
+    if (!hasOwn(value, key)) continue;
+    keyCount += 1;
+    if (keyCount > 1) return false;
+  }
+
+  return keyCount === 1 && isAdditionalAdEntry(value);
+}
+
+function isClearedLeafItem(entry) {
+  if (!isPlainObject(entry)) return false;
+  const leaf = entry.tileRenderer || entry.lockupViewModel;
+  if (!isPlainObject(leaf)) return false;
+
+  for (const key in entry) {
+    if (!hasOwn(entry, key)) continue;
+    if (
+      key !== 'tileRenderer' &&
+      key !== 'lockupViewModel' &&
+      key !== 'trackingParams'
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function getPrimaryListKey(owner, ownerKey) {
+  if (
+    ownerKey === 'horizontalListRenderer' ||
+    ownerKey === 'gridRenderer' ||
+    ownerKey === 'verticalListRenderer' ||
+    ownerKey === 'horizontalListContinuation' ||
+    ownerKey === 'gridContinuation'
+  ) {
+    return 'items';
+  }
+  if (
+    ownerKey === 'sectionListRenderer' ||
+    ownerKey === 'itemSectionRenderer' ||
+    ownerKey === 'sectionListContinuation'
+  ) {
+    return 'contents';
+  }
+  if (ownerKey === 'appendContinuationItemsAction') {
+    return 'continuationItems';
+  }
+
+  let match = null;
+  if (Array.isArray(owner.items)) match = 'items';
+  if (Array.isArray(owner.contents)) {
+    if (match) return null;
+    match = 'contents';
+  }
+  if (Array.isArray(owner.continuationItems)) {
+    if (match) return null;
+    match = 'continuationItems';
+  }
+  return match;
 }
 
 function adjustSelectionIndices(owner, removedIndex, newLength) {
@@ -193,14 +326,13 @@ function adjustSelectionIndices(owner, removedIndex, newLength) {
     const key = SELECTION_INDEX_KEYS[i];
     const current = owner[key];
     if (typeof current !== 'number' || !Number.isInteger(current)) continue;
+    if (current < 0) continue;
 
     let next = current > removedIndex ? current - 1 : current;
     if (newLength <= 0) {
       next = 0;
     } else if (next >= newLength) {
       next = newLength - 1;
-    } else if (next < 0) {
-      next = 0;
     }
 
     owner[key] = next;
@@ -209,7 +341,7 @@ function adjustSelectionIndices(owner, removedIndex, newLength) {
 
 function stripAdditionalNode(value, depth, owner, nodeKey) {
   if (!value || typeof value !== 'object' || depth > 32) {
-    return { changed: false, emptied: false };
+    return 0;
   }
 
   let changed = false;
@@ -223,12 +355,12 @@ function stripAdditionalNode(value, depth, owner, nodeKey) {
         value.splice(index, 1);
         adjustSelectionIndices(owner, index, value.length);
         changed = true;
-      } else {
+      } else if (!isClearedLeafItem(entry)) {
         const result = stripAdditionalNode(entry, depth + 1, null, null);
-        if (result.changed) {
+        if (result & FLAG_CHANGED) {
           changed = true;
         }
-        if (result.emptied) {
+        if (result & FLAG_EMPTIED) {
           value.splice(index, 1);
           adjustSelectionIndices(owner, index, value.length);
           changed = true;
@@ -236,30 +368,39 @@ function stripAdditionalNode(value, depth, owner, nodeKey) {
       }
     }
 
-    return {
-      changed,
-      emptied: changed && beforeLength > 0 && value.length === 0
-    };
+    let flags = changed ? FLAG_CHANGED : 0;
+    if (changed && beforeLength > 0 && value.length === 0) {
+      flags |= FLAG_EMPTIED;
+    }
+    return flags;
   }
 
   let listEmptied = false;
   let contentEmptied = false;
   let wrapperEmptied = false;
+  const primaryListKey =
+    hasOwn(value, 'selectedIndex') || hasOwn(value, 'initialSelectedIndex')
+      ? getPrimaryListKey(value, nodeKey)
+      : null;
 
-  const keys = Object.keys(value);
-  for (let i = 0; i < keys.length; i += 1) {
-    const key = keys[i];
-    const child = value[key];
+  for (const key in value) {
+    if (!hasOwn(value, key)) continue;
 
-    if (AD_RENDERER_KEYS.includes(key)) {
+    if (AD_RENDERER_KEY_SET.has(key)) {
       delete value[key];
       changed = true;
       continue;
     }
 
+    if (SKIP_TRAVERSAL_KEY_SET.has(key)) continue;
+
+    const child = value[key];
     if (!child || typeof child !== 'object') continue;
 
-    if (isPlainObject(child) && isAdditionalAdEntry(child)) {
+    if (
+      (key === 'content' || key === 'header') &&
+      isSingleChildAdHolder(child)
+    ) {
       delete value[key];
       changed = true;
       if (key === 'content') {
@@ -269,18 +410,18 @@ function stripAdditionalNode(value, depth, owner, nodeKey) {
     }
 
     const childOwner =
-      Array.isArray(child) && FEED_LIST_KEYS.includes(key) ? value : null;
+      Array.isArray(child) && primaryListKey === key ? value : null;
     const result = stripAdditionalNode(child, depth + 1, childOwner, key);
 
-    if (result.changed) {
+    if (result & FLAG_CHANGED) {
       changed = true;
     }
-    if (result.emptied) {
-      if (Array.isArray(child) && FEED_LIST_KEYS.includes(key)) {
+    if (result & FLAG_EMPTIED) {
+      if (Array.isArray(child) && FEED_LIST_KEY_SET.has(key)) {
         listEmptied = true;
-      } else if (key === 'content' || FEED_CONTAINER_KEYS.includes(key)) {
+      } else if (key === 'content' || FEED_CONTAINER_KEY_SET.has(key)) {
         contentEmptied = true;
-      } else if (HOLLOWABLE_WRAPPER_KEYS.includes(key)) {
+      } else if (HOLLOWABLE_WRAPPER_KEY_SET.has(key)) {
         wrapperEmptied = true;
       }
     }
@@ -289,21 +430,26 @@ function stripAdditionalNode(value, depth, owner, nodeKey) {
   let emptied = false;
   if (nodeKey === 'content') {
     emptied = contentEmptied;
-  } else if (FEED_CONTAINER_KEYS.includes(nodeKey)) {
-    emptied = listEmptied;
-  } else if (HOLLOWABLE_WRAPPER_KEYS.includes(nodeKey)) {
-    emptied = listEmptied || contentEmptied;
+  } else if (FEED_CONTAINER_KEY_SET.has(nodeKey)) {
+    emptied = listEmptied && !hasContinuations(value);
+  } else if (HOLLOWABLE_WRAPPER_KEY_SET.has(nodeKey)) {
+    emptied = (listEmptied || contentEmptied) && !hasContinuations(value);
   } else if (nodeKey === null) {
     emptied = wrapperEmptied;
   }
 
-  return { changed, emptied };
+  let flags = changed ? FLAG_CHANGED : 0;
+  if (emptied) {
+    flags |= FLAG_EMPTIED;
+  }
+  return flags;
 }
 
 // YouTube changes the nesting of browse and Shorts responses frequently. Remove
 // the matching renderer wherever it occurs instead of relying on one response path.
 export function stripAdditionalYouTubeAds(value, depth = 0) {
-  return stripAdditionalNode(value, depth, null, null).changed;
+  return Boolean(stripAdditionalNode(value, depth, null, null) & FLAG_CHANGED);
 }
+
 
 

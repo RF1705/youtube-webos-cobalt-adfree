@@ -392,3 +392,188 @@ test('stripYouTubeAds continues clearing player ad fields and tvMastheadRenderer
   assert.equal(payload.tvMastheadRenderer, undefined);
   assert.equal(payload.videoDetails.videoId, 'normal00001');
 });
+
+test('M1: deletes only the ad renderer key when an object also contains organic sibling content/contents', () => {
+  const realVideo = videoTile('keep000001');
+  const response = {
+    contents: {
+      tvBrowseRenderer: {
+        content: {
+          tvSurfaceContentRenderer: {
+            tvMastheadRenderer: { title: 'sibling-masthead' },
+            header: {
+              tvMastheadRenderer: { title: 'header-masthead' },
+              channelHeaderRenderer: { title: { simpleText: 'Creator' } }
+            },
+            content: {
+              sectionListRenderer: {
+                adSlotRenderer: { slotId: 'sibling-slot' },
+                contents: [shelf('Recommended', [realVideo])]
+              }
+            }
+          }
+        }
+      }
+    }
+  };
+
+  assert.equal(stripAdditionalYouTubeAds(response), true);
+  const surface =
+    response.contents.tvBrowseRenderer.content.tvSurfaceContentRenderer;
+  assert.equal(surface.tvMastheadRenderer, undefined);
+  assert.ok(surface.header, 'header with organic sibling must stay');
+  assert.equal(surface.header.tvMastheadRenderer, undefined);
+  assert.deepEqual(surface.header.channelHeaderRenderer, {
+    title: { simpleText: 'Creator' }
+  });
+  const section = surface.content.sectionListRenderer;
+  assert.ok(section, 'sectionListRenderer with organic contents must stay');
+  assert.equal(section.adSlotRenderer, undefined);
+  assert.deepEqual(
+    section.contents[0].shelfRenderer.content.horizontalListRenderer.items,
+    [realVideo]
+  );
+});
+
+test('preserves shelves and item sections that still carry continuations after page 1 ads are stripped', () => {
+  const shelfContinuation = [{ nextContinuationData: { continuation: 'tok-1' } }];
+  const sectionContinuation = [{ nextContinuationData: { continuation: 'tok-2' } }];
+  const shelfWithContinuations = shelf(
+    'Recommended',
+    [{ adSlotRenderer: { slotId: 'page1-ad' } }],
+    { continuations: shelfContinuation }
+  );
+  const sectionWithContinuations = {
+    itemSectionRenderer: {
+      contents: [{ adSlotRenderer: { slotId: 'sec-ad' } }],
+      continuations: sectionContinuation
+    }
+  };
+  const response = homeResponse([
+    shelfWithContinuations,
+    sectionWithContinuations
+  ]);
+
+  assert.equal(stripAdditionalYouTubeAds(response), true);
+  const rows = homeRows(response);
+  assert.equal(rows.length, 2);
+  assert.deepEqual(
+    rows[0].shelfRenderer.content.horizontalListRenderer.items,
+    []
+  );
+  assert.deepEqual(
+    rows[0].shelfRenderer.content.horizontalListRenderer.continuations,
+    shelfContinuation
+  );
+  assert.deepEqual(rows[1].itemSectionRenderer.contents, []);
+  assert.deepEqual(
+    rows[1].itemSectionRenderer.continuations,
+    sectionContinuation
+  );
+});
+
+test('preserves selectedIndex -1 and only adjusts selection indices for the matching primary list', () => {
+  const vid1 = videoTile('v1');
+  const vid2 = videoTile('v2');
+  const vid3 = videoTile('v3');
+  const ad = { adSlotRenderer: { slotId: 'ad' } };
+
+  // -1 sentinel must never be turned into 0
+  const sentinelList = {
+    selectedIndex: -1,
+    initialSelectedIndex: -1,
+    items: [ad, vid1]
+  };
+  stripAdditionalYouTubeAds({ horizontalListRenderer: sentinelList });
+  assert.equal(sentinelList.selectedIndex, -1);
+  assert.equal(sentinelList.initialSelectedIndex, -1);
+
+  const emptiedSentinelList = {
+    selectedIndex: -1,
+    initialSelectedIndex: -1,
+    items: [ad]
+  };
+  stripAdditionalYouTubeAds({ horizontalListRenderer: emptiedSentinelList });
+  assert.equal(emptiedSentinelList.selectedIndex, -1);
+  assert.equal(emptiedSentinelList.initialSelectedIndex, -1);
+
+  // Dual-list safety: mutating auxiliary contents on horizontalListRenderer must not shift selectedIndex
+  const dualHorizontal = {
+    selectedIndex: 2,
+    initialSelectedIndex: 2,
+    items: [vid1, vid2, vid3],
+    contents: [ad, { feedNudgeRenderer: {} }]
+  };
+  stripAdditionalYouTubeAds({ horizontalListRenderer: dualHorizontal });
+  assert.equal(dualHorizontal.contents.length, 1);
+  assert.equal(dualHorizontal.selectedIndex, 2);
+  assert.equal(dualHorizontal.initialSelectedIndex, 2);
+
+  // Dual-list safety: mutating auxiliary items on sectionListRenderer must not shift selectedIndex
+  const dualSection = {
+    selectedIndex: 1,
+    contents: [shelf('A', [vid1]), shelf('B', [vid2])],
+    items: [ad]
+  };
+  stripAdditionalYouTubeAds({ sectionListRenderer: dualSection });
+  assert.equal(dualSection.items.length, 0);
+  assert.equal(dualSection.selectedIndex, 1);
+});
+
+test('does not match BADGE_STYLE_TYPE_AD_FREE or METADATA_BADGE_STYLE_AD_FREE_* badges', () => {
+  const adFreeTile = videoTile('adFreeVid1', {
+    metadata: {
+      tileMetadataRenderer: {
+        lines: [
+          {
+            lineRenderer: {
+              items: [
+                {
+                  lineItemRenderer: {
+                    badge: {
+                      metadataBadgeRenderer: {
+                        style: 'BADGE_STYLE_TYPE_AD_FREE',
+                        label: 'Ad-free'
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    }
+  });
+  const adFreeLockup = {
+    lockupViewModel: {
+      contentId: 'adFreeLockup1',
+      contentImage: {
+        thumbnailViewModel: {
+          overlays: [
+            {
+              thumbnailOverlayBadgeViewModel: {
+                thumbnailBadges: [
+                  {
+                    thumbnailBadgeViewModel: {
+                      badgeStyle: 'METADATA_BADGE_STYLE_AD_FREE_PROMO'
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    }
+  };
+  const response = homeResponse([shelf('Recommended', [adFreeTile, adFreeLockup])]);
+
+  assert.equal(stripAdditionalYouTubeAds(response), false);
+  assert.equal(
+    homeRows(response)[0].shelfRenderer.content.horizontalListRenderer.items
+      .length,
+    2
+  );
+});
+

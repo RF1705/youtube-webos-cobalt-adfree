@@ -117,6 +117,7 @@ function createPreloadContext({
     ...filters,
     ...adFilters,
     rememberChannel,
+    installMediaDiagnostics,
     stripSponsoredQrCodePopups,
     HIDE_ENDSCREEN_CARDS_CONFIG_KEY,
     stripEndscreenCards,
@@ -273,6 +274,7 @@ test('preload handles non-configurable window.ytInitialData safely and avoids do
     ...filters,
     ...adFilters,
     rememberChannel,
+    installMediaDiagnostics,
     stripSponsoredQrCodePopups,
     HIDE_ENDSCREEN_CARDS_CONFIG_KEY,
     stripEndscreenCards,
@@ -302,4 +304,182 @@ test('preload handles non-configurable window.ytInitialData safely and avoids do
   await win.pendingEarlyBrowse;
   assert.equal(deArrowCalls, 1);
 });
+
+test('preload preserves existing accessor descriptors on window.ytInitialData and window.pendingEarlyBrowse', async () => {
+  let backingInitial = coldStartHomePayload();
+  let initialGets = 0;
+  let initialSets = 0;
+  let backingEarly = Promise.resolve({ response: coldStartHomePayload() });
+  let earlyGets = 0;
+  let earlySets = 0;
+
+  const win = {};
+  Object.defineProperty(win, 'ytInitialData', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      initialGets += 1;
+      return backingInitial;
+    },
+    set(v) {
+      initialSets += 1;
+      backingInitial = v;
+    }
+  });
+  Object.defineProperty(win, 'pendingEarlyBrowse', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      earlyGets += 1;
+      return backingEarly;
+    },
+    set(v) {
+      earlySets += 1;
+      backingEarly = v;
+    }
+  });
+
+  const context = vm.createContext({
+    ...filters,
+    ...adFilters,
+    rememberChannel,
+    installMediaDiagnostics,
+    stripSponsoredQrCodePopups,
+    HIDE_ENDSCREEN_CARDS_CONFIG_KEY,
+    stripEndscreenCards,
+    configRead: (key) => key === 'enableAdBlock',
+    document: { querySelector: () => null },
+    window: win,
+    console: { info() {}, log() {}, warn() {}, error() {} }
+  });
+  vm.runInContext(
+    source.slice(source.indexOf('if (!window.__ytafPreloadExecuted)')),
+    context
+  );
+
+  // Reading through preserved getter filters in place
+  const initialRead = win.ytInitialData;
+  assert.equal(initialGets, 1);
+  assert.deepEqual(
+    initialRead.contents.tvBrowseRenderer.content.tvSurfaceContentRenderer
+      .content.sectionListRenderer.contents[0].shelfRenderer.content
+      .horizontalListRenderer.items,
+    [normal]
+  );
+
+  // Writing calls original setter with filtered value
+  win.ytInitialData = coldStartHomePayload();
+  assert.equal(initialSets, 1);
+  assert.deepEqual(
+    backingInitial.contents.tvBrowseRenderer.content.tvSurfaceContentRenderer
+      .content.sectionListRenderer.contents[0].shelfRenderer.content
+      .horizontalListRenderer.items,
+    [normal]
+  );
+
+  // Reading pendingEarlyBrowse preserves existing getter and caches derived promise
+  const p1 = win.pendingEarlyBrowse;
+  const p2 = win.pendingEarlyBrowse;
+  assert.equal(earlyGets, 2);
+  assert.equal(p1, p2);
+  const resolved = await p1;
+  assert.deepEqual(
+    resolved.response.contents.tvBrowseRenderer.content.tvSurfaceContentRenderer
+      .content.sectionListRenderer.contents[0].shelfRenderer.content
+      .horizontalListRenderer.items,
+    [normal]
+  );
+
+  // Writing pendingEarlyBrowse calls original setter
+  win.pendingEarlyBrowse = Promise.resolve({ response: coldStartHomePayload() });
+  assert.equal(earlySets, 1);
+});
+
+test('preload does not emit unhandled rejections for rejected pendingEarlyBrowse while preserving rejection to consumers', async () => {
+  const unhandled = [];
+  const onUnhandled = (reason) => unhandled.push(reason);
+  process.on('unhandledRejection', onUnhandled);
+
+  try {
+    const { win } = createPreloadContext({ enableAdBlock: true });
+
+    // Case 1: Original promise caught locally, wrapped window.pendingEarlyBrowse never awaited
+    const ignoredError = new Error('early network abort');
+    const localPromise = Promise.reject(ignoredError);
+    localPromise.catch(() => {});
+    win.pendingEarlyBrowse = localPromise;
+
+    // Case 2: Consumer awaits window.pendingEarlyBrowse and still receives exact error
+    const expectedError = new Error('early browse 503');
+    win.pendingEarlyBrowse = Promise.reject(expectedError);
+    await assert.rejects(() => win.pendingEarlyBrowse, expectedError);
+
+    // Let microtasks flush
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.deepEqual(unhandled, []);
+  } finally {
+    process.off('unhandledRejection', onUnhandled);
+  }
+});
+
+test('preload catches filter exceptions without breaking JSON.parse and retries filtering after failure', () => {
+  let failOnce = true;
+  const win = {};
+  const context = vm.createContext({
+    ...filters,
+    ...adFilters,
+    stripAdditionalYouTubeAds(value) {
+      if (failOnce) {
+        failOnce = false;
+        throw new Error('transient filter bug');
+      }
+      return adFilters.stripAdditionalYouTubeAds(value);
+    },
+    rememberChannel,
+    installMediaDiagnostics,
+    stripSponsoredQrCodePopups,
+    HIDE_ENDSCREEN_CARDS_CONFIG_KEY,
+    stripEndscreenCards,
+    configRead: (key) => key === 'enableAdBlock',
+    document: { querySelector: () => null },
+    window: win,
+    console: { info() {}, log() {}, warn() {}, error() {} }
+  });
+  vm.runInContext(
+    source.slice(source.indexOf('if (!window.__ytafPreloadExecuted)')),
+    context
+  );
+
+  // Invalid JSON must still throw SyntaxError
+  assert.throws(() => vm.runInContext('JSON.parse("{invalid")', context), {
+    name: 'SyntaxError'
+  });
+
+  // Valid JSON succeeds even when filter throws, and object is NOT cached in WeakSet
+  context.input = JSON.stringify(coldStartHomePayload());
+  const parsed = vm.runInContext('JSON.parse(input)', context);
+  const itemsAfterFailure =
+    parsed.contents.tvBrowseRenderer.content.tvSurfaceContentRenderer.content
+      .sectionListRenderer.contents[0].shelfRenderer.content
+      .horizontalListRenderer.items;
+  assert.equal(itemsAfterFailure.length, 2);
+  assert.equal(
+    itemsAfterFailure[0].tileRenderer.contentType,
+    'TILE_CONTENT_TYPE_VIDEO_AD'
+  );
+
+  // Assigning the same object to ytInitialData retries filtering now that the fault cleared
+  win.ytInitialData = parsed;
+  assert.deepEqual(
+    JSON.parse(
+      JSON.stringify(
+        parsed.contents.tvBrowseRenderer.content.tvSurfaceContentRenderer
+          .content.sectionListRenderer.contents[0].shelfRenderer.content
+          .horizontalListRenderer.items
+      )
+    ),
+    [normal]
+  );
+});
+
 

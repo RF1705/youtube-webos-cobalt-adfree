@@ -43,10 +43,7 @@ installDeArrowPreload();
 
 if (!window.__ytafPreloadExecuted) {
   window.__ytafPreloadExecuted = true;
-  const mediaDiagnostics =
-    typeof installMediaDiagnostics === 'function'
-      ? installMediaDiagnostics(window)
-      : null;
+  const mediaDiagnostics = installMediaDiagnostics(window);
 
   if (!window.__ytafResponseFilterInstalled) {
     window.__ytafResponseFilterInstalled = true;
@@ -255,53 +252,57 @@ if (!window.__ytafPreloadExecuted) {
         return value;
       }
 
-      if (filteredResponses) {
-        filteredResponses.add(value);
-      }
+      try {
+        const guideResponse = isGuideResponse(value);
 
-      const guideResponse = isGuideResponse(value);
+        rememberChannel(window, value);
 
-      rememberChannel(window, value);
-
-      if (guideResponse) {
-        captureGuideResponse(value);
-      }
-
-      if (
-        !configRead('enableShorts') &&
-        (isBrowseResponse(value) || guideResponse) &&
-        stripShortsFromBrowseResponse(value)
-      ) {
-        console.log('[ytaf preload] Shorts blocker removed response entries');
-      }
-
-      if (configRead('enableAdBlock')) {
-        // Remove full ad entries first, before removing ad-specific properties.
-        const strippedEntries = stripAdditionalYouTubeAds(value);
-        const strippedFields = stripYouTubeAds(value);
-        if (strippedFields || strippedEntries) {
-          console.log('[ytaf preload] Removed YouTube ads');
+        if (guideResponse) {
+          captureGuideResponse(value);
         }
-      }
-      if (configRead('enableSponsoredQrCodeBlock')) {
-        stripSponsoredQrCodePopups(value);
-      }
-      if (
-        Boolean(configRead(HIDE_ENDSCREEN_CARDS_CONFIG_KEY)) &&
-        stripEndscreenCards(value)
-      ) {
-        console.log('[ytaf preload] Removed endscreen cards');
-      }
 
-      if (
-        typeof window.__ytafDeArrowResponse === 'function' &&
-        configRead('enableDeArrow')
-      ) {
-        try {
-          window.__ytafDeArrowResponse(value);
-        } catch (error) {
-          console.warn('[DeArrow] response processing failed', error);
+        if (
+          !configRead('enableShorts') &&
+          (isBrowseResponse(value) || guideResponse) &&
+          stripShortsFromBrowseResponse(value)
+        ) {
+          console.log('[ytaf preload] Shorts blocker removed response entries');
         }
+
+        if (configRead('enableAdBlock')) {
+          // Remove full ad entries first, before removing ad-specific properties.
+          const strippedEntries = stripAdditionalYouTubeAds(value);
+          const strippedFields = stripYouTubeAds(value);
+          if (strippedFields || strippedEntries) {
+            console.log('[ytaf preload] Removed YouTube ads');
+          }
+        }
+        if (configRead('enableSponsoredQrCodeBlock')) {
+          stripSponsoredQrCodePopups(value);
+        }
+        if (
+          Boolean(configRead(HIDE_ENDSCREEN_CARDS_CONFIG_KEY)) &&
+          stripEndscreenCards(value)
+        ) {
+          console.log('[ytaf preload] Removed endscreen cards');
+        }
+
+        if (
+          typeof window.__ytafDeArrowResponse === 'function' &&
+          configRead('enableDeArrow')
+        ) {
+          try {
+            window.__ytafDeArrowResponse(value);
+          } catch (error) {
+            console.warn('[DeArrow] response processing failed', error);
+          }
+        }
+
+        if (filteredResponses) {
+          filteredResponses.add(value);
+        }
+      } catch (error) {
+        console.warn('[ytaf preload] Response filtering failed', error);
       }
 
       return value;
@@ -337,7 +338,7 @@ if (!window.__ytafPreloadExecuted) {
       return early;
     }
 
-    function wrapPendingEarlyBrowse(candidate) {
+    function wrapPendingEarlyBrowse(candidate, observeOnly) {
       if (
         !candidate ||
         typeof candidate !== 'object' ||
@@ -347,7 +348,18 @@ if (!window.__ytafPreloadExecuted) {
       }
 
       try {
-        return candidate.then(filterEarlyBrowsePayload);
+        if (observeOnly) {
+          candidate.then(filterEarlyBrowsePayload, () => {});
+          return candidate;
+        }
+        const wrapped = candidate.then(filterEarlyBrowsePayload);
+        // Mark the derived promise handled so an ignored or already-caught
+        // original promise cannot emit an unhandled rejection while consumers
+        // awaiting window.pendingEarlyBrowse still observe the exact rejection.
+        if (wrapped && typeof wrapped.then === 'function') {
+          wrapped.then(undefined, () => {});
+        }
+        return wrapped;
       } catch (error) {
         console.warn('[ytaf preload] Failed to wrap pendingEarlyBrowse', error);
         return candidate;
@@ -362,14 +374,51 @@ if (!window.__ytafPreloadExecuted) {
         );
         if (propDescriptor && propDescriptor.configurable === false) {
           if (window[propName] !== undefined) {
-            transform(window[propName]);
+            transform(window[propName], true);
           }
+          return;
+        }
+
+        const hasExistingAccessor = Boolean(
+          propDescriptor &&
+            (typeof propDescriptor.get === 'function' ||
+              typeof propDescriptor.set === 'function')
+        );
+
+        if (hasExistingAccessor) {
+          const existingGet = propDescriptor.get;
+          const existingSet = propDescriptor.set;
+          let cachedInput;
+          let cachedOutput;
+
+          Object.defineProperty(window, propName, {
+            configurable: true,
+            enumerable: propDescriptor.enumerable,
+            get() {
+              if (!existingGet) return undefined;
+              const value = existingGet.call(this);
+              if (value === cachedInput) {
+                return cachedOutput;
+              }
+              cachedInput = value;
+              cachedOutput = transform(value, false);
+              return cachedOutput;
+            },
+            set(nextValue) {
+              const transformed = transform(nextValue, false);
+              cachedInput = transformed;
+              cachedOutput = transformed;
+              if (existingSet) {
+                existingSet.call(this, transformed);
+              }
+            }
+          });
           return;
         }
 
         const hasValue = Boolean(propDescriptor && 'value' in propDescriptor);
         let currentValue = hasValue
-          ? transform(propDescriptor.value)
+          ? transform(propDescriptor.value, false)
           : undefined;
 
         Object.defineProperty(window, propName, {
@@ -379,7 +428,7 @@ if (!window.__ytafPreloadExecuted) {
             return currentValue;
           },
           set(nextValue) {
-            currentValue = transform(nextValue);
+            currentValue = transform(nextValue, false);
           }
         });
       } catch (error) {
@@ -399,7 +448,13 @@ if (!window.__ytafPreloadExecuted) {
 
       try {
         const value = downstreamParse.apply(this, arguments);
-        if (mediaDiagnostics) mediaDiagnostics.captureResponse(value);
+        if (mediaDiagnostics) {
+          try {
+            mediaDiagnostics.captureResponse(value);
+          } catch (error) {
+            console.warn('[ytaf preload] Media diagnostics failed', error);
+          }
+        }
         return filterParsedResponse(value);
       } finally {
         parsing = false;
