@@ -71,8 +71,10 @@ struct Library {
     auto get_version = reinterpret_cast<const char* (*)()>(dlsym(lib, "_ZN8widevine3Cdm7versionEv"));
     if (!init || !create || !get_version) { Log("missing-ce-exports"); return; }
     version = get_version();
-    // cdm.h describes this vtable only; other versions would crash.
-    if (!version || std::strcmp(version, "16.3.0") != 0) { Log("unsupported-ce-abi"); return; }
+    // cdm.h describes the 16.x vtable: 16.3 on webOS 6 (tested) and 16.4 on
+    // webOS 22/23 (untested). 14, 15 and 17 differ and would crash.
+    if (!version || (std::strncmp(version, "16.3.", 5) != 0 &&
+                     std::strncmp(version, "16.4.", 5) != 0)) { Log("unsupported-ce-abi"); return; }
     usable = true;
   }
 };

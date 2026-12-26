@@ -86,4 +86,10 @@ flags=(-std=c++14 -Wall -Wextra -Werror -fno-exceptions -fno-rtti "-I$include" "
 "${CXX:-c++}" "${flags[@]}" "-DYTAF_CE_TEST_LIBRARY=\"$build/ce-mock.so\"" -DYTAF_TEST_NO_CDM \
   scripts/test-webos-widevine-ce.cc "$platform/widevine_ce/backend.cc" -pthread -ldl -o "$build/ce-no-tee"
 YTAF_MOCK_NO_TEE=1 "$build/ce-no-tee"
+
+# 16.4 shares the interface of 16.3; other major versions must stay unused.
+YTAF_MOCK_VERSION=16.4.0 "$build/ce-test"
+for version in 14.0.0 15.1.0 16.40.0 17.1.1; do
+  YTAF_MOCK_VERSION="$version" "$build/ce-no-tee"
+done
 echo "Widevine CE adapter tests passed"
