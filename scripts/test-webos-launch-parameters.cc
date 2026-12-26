@@ -52,57 +52,6 @@ int main() {
   assert(!WebosIsPreload(R"({"event":"launch","preload":false})"));
   assert(!WebosIsPreload(R"({"event":"launch","reason":"user"})"));
   assert(!WebosIsPreload(R"({"event":"preload)"));
-  using ::starboard::shared::webos::WebosIsWidevineInitTest;
-  assert(WebosIsWidevineInitTest(R"({"ytafWidevineInitTest":true})"));
-  assert(WebosIsWidevineInitTest(R"({"event":"launch","parameters":{"ytafWidevineInitTest":true}})"));
-  assert(WebosIsWidevineInitTest(R"({"params":"{\"ytafWidevineInitTest\":true}"})"));
-  assert(!WebosIsWidevineInitTest(R"({"reason":"preload","parameters":{"ytafWidevineInitTest":true}})"));
-  assert(!WebosIsWidevineInitTest(R"({"ytafWidevineInitTest":"true"})"));
-  assert(!WebosIsWidevineInitTest(R"({"ytafWidevineInitTest":false})"));
-  assert(!WebosIsWidevineInitTest(R"({"contentTarget":"ytafWidevineInitTest=true"})"));
-  assert(!WebosIsWidevineInitTest("garbage"));
-  using ::starboard::shared::webos::WidevineInitTestMode;
-  using ::starboard::shared::webos::WebosGetWidevineInitTestMode;
-  assert(WebosGetWidevineInitTestMode(R"({"params":{"ytafWidevineInitTest":true}})") ==
-         WidevineInitTestMode::kHardwareSecure);
-  assert(WebosGetWidevineInitTestMode(R"({"params":{"ytafWidevineInitTest":"cdm-only"}})") ==
-         WidevineInitTestMode::kCdmOnly);
-  assert(WebosGetWidevineInitTestMode(R"({"reason":"preload","parameters":{"ytafWidevineInitTest":"cdm-only"}})") ==
-         WidevineInitTestMode::kNone);
-  assert(WebosGetWidevineInitTestMode(R"({"ytafWidevineInitTest":"unknown"})") ==
-         WidevineInitTestMode::kNone);
-  using ::starboard::shared::webos::WebosGetPlayReadyInitTestMode;
-  assert(WebosGetPlayReadyInitTestMode(R"({"params":{"ytafPlayReadyInitTest":true}})") ==
-         WidevineInitTestMode::kHardwareSecure);
-  assert(WebosGetPlayReadyInitTestMode(R"({"params":{"ytafPlayReadyInitTest":"cdm-only"}})") ==
-         WidevineInitTestMode::kCdmOnly);
-  assert(WebosGetPlayReadyInitTestMode(R"({"reason":"preload","parameters":{"ytafPlayReadyInitTest":true}})") ==
-         WidevineInitTestMode::kNone);
-  assert(WebosGetWidevineInitTestMode(R"({"ytafPlayReadyInitTest":true})") ==
-         WidevineInitTestMode::kNone);
-  assert(WebosGetPlayReadyInitTestMode(R"({"ytafWidevineInitTest":true})") ==
-         WidevineInitTestMode::kNone);
-  assert(WebosGetPlayReadyInitTestMode(R"({"ytafPlayReadyInitTest":"unknown"})") ==
-         WidevineInitTestMode::kNone);
-  using ::starboard::shared::webos::WebosIsPlayReadySessionTest;
-  assert(WebosIsPlayReadySessionTest(R"({"params":{"ytafPlayReadySessionTest":true}})"));
-  assert(WebosIsPlayReadySessionTest(R"({"params":"{\"ytafPlayReadySessionTest\":true}"})"));
-  assert(!WebosIsPlayReadySessionTest(R"({"reason":"preload","parameters":{"ytafPlayReadySessionTest":true}})"));
-  assert(!WebosIsPlayReadySessionTest(R"({"ytafPlayReadySessionTest":"cdm-only"})"));
-  assert(!WebosIsPlayReadySessionTest(R"({"ytafPlayReadySessionTest":"true"})"));
-  assert(!WebosIsPlayReadySessionTest(R"({"ytafPlayReadySessionTest":false})"));
-  assert(!WebosIsPlayReadySessionTest(R"({"ytafPlayReadyInitTest":true})"));
-  assert(!WebosIsPlayReadySessionTest("garbage"));
-  using ::starboard::shared::webos::WebosIsPlayReadyEmeTest;
-  assert(WebosIsPlayReadyEmeTest(R"({"params":{"ytafPlayReadyEmeTest":true}})"));
-  assert(!WebosIsPlayReadyEmeTest(R"({"reason":"preload","parameters":{"ytafPlayReadyEmeTest":true}})"));
-  assert(!WebosIsPlayReadyEmeTest(R"({"ytafPlayReadyEmeTest":"cdm-only"})"));
-  assert(!WebosIsPlayReadyEmeTest(R"({"ytafPlayReadyEmeTest":false})"));
-  using ::starboard::shared::webos::WebosIsWidevineCeEme;
-  assert(WebosIsWidevineCeEme(R"({"params":{"ytafWidevineCeEme":true}})"));
-  assert(!WebosIsWidevineCeEme(R"({"reason":"preload","params":{"ytafWidevineCeEme":true}})"));
-  assert(!WebosIsWidevineCeEme(R"({"ytafWidevineCeEme":false})"));
-  assert(!WebosIsPlayReadyEmeTest(R"({"ytafPlayReadySessionTest":true})"));
   using ::starboard::shared::webos::WebosAddLaunchSwitches;
   using Args = std::vector<std::string>;
   const std::string dial = "additionalDataUrl=http%3A%2F%2Flocalhost%3A"

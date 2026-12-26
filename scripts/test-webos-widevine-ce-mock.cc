@@ -1,6 +1,7 @@
 #include "widevine_ce/cdm.h"
 #include <cstdlib>
 #include <cstring>
+#include <string>
 
 namespace widevine {
 namespace {
@@ -14,7 +15,11 @@ class Fake final : public Cdm {
   Status getResourceRatingTier(uint32_t*) override { return kNotSupported; }
   Status getOemCryptoBuildInfo(std::string*) override { return kNotSupported; }
   bool isProvisioned() override { return provisioned_; }
-  Status getProvisioningRequest(std::string* request) override {*request = "mock-provisioning"; return kSuccess;}
+  Status getProvisioningRequest(std::string* request) override {
+    // As seen on a TV whose sandbox has no /dev/tee0.
+    if (std::getenv("YTAF_MOCK_NO_TEE")) return kUnexpectedError;
+    *request = "mock-provisioning"; return kSuccess;
+  }
   Status handleProvisioningResponse(const std::string& response) override {
     if (response != "mock-provisioned") return kTypeError;
     provisioned_ = true; return kSuccess;
@@ -27,10 +32,11 @@ class Fake final : public Cdm {
   Status getStatusForHdcpVersion(HdcpVersion, KeyStatus*) override { return kNotSupported; }
   Status createSession(SessionType type, std::string* sid) override {
     if (type != kTemporary || !provisioned_) return kInvalidState;
-    *sid = "fake-cdm-session"; return kSuccess;
+    *sid = "fake-cdm-session-" + std::to_string(++sessions_); return kSuccess;
   }
-  Status generateRequest(const std::string& sid, InitDataType type, const std::string&) override {
-    if (type != kCenc) return kNotSupported;
+  Status generateRequest(const std::string& sid, InitDataType type, const std::string& init) override {
+    // The adapter must pass on the matching type for each kind of init data.
+    if (type != (init == "webm-key-id" ? kWebM : kCenc)) return kNotSupported;
     listener_->onMessage(sid, kLicenseRequest, "mock-license-request"); return kSuccess;
   }
   Status load(const std::string&) override { return kNotSupported; }
@@ -64,6 +70,7 @@ class Fake final : public Cdm {
  private:
   IEventListener* listener_;
   bool provisioned_ = false, licensed_ = false;
+  int sessions_ = 0;
 };
 }
 Cdm::Status Cdm::initialize(SecureOutputType out, const ClientInfo&, IStorage*, IClock*, ITimer*, LogLevel) {

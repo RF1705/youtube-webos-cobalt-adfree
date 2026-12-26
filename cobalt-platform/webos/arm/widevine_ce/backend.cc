@@ -1,8 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Experimental, licensed software-output CE DRM backend. Hardware-secure
-// playback is deliberately unavailable; never bypass a CDM policy rejection.
-#include "backend.h"
+// Widevine through the device's CE CDM with software output, the only DRM
+// backend. Same CDM setup as upstream Cobalt's drm_system_widevine.cc and
+// sostk/webos-wpe-browser. Hardware-secure output is unavailable; a CDM policy
+// rejection is reported, never bypassed.
 #include "cdm.h"
+#include "tee_node.h"
+#include "starboard/drm.h"
+#include "starboard/export.h"
+#include "starboard/media.h"
 #include "starboard/shared/starboard/drm/drm_system_internal.h"
 #include "starboard/system.h"
 #include <algorithm>
@@ -27,6 +32,7 @@
 #include <set>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace ytaf_ce {
@@ -40,10 +46,37 @@ void Log(const char* event, int code = 0) {
   std::fprintf(stderr, "[YTAF media] widevine-ce %s status=%d\n", event, code);
   std::fflush(stderr);
 }
-bool Enabled(const char* name) {
-  const char* flag = std::getenv("YTAF_WIDEVINE_CE_EME");
-  return flag && !std::strcmp(flag, "1") && name && !std::strcmp(name, System);
-}
+bool IsWidevine(const char* name) { return name && !std::strcmp(name, System); }
+
+// The device library and its entry points, loaded once and never unloaded.
+struct Library {
+  using Init = Cdm::Status (*)(Cdm::SecureOutputType, const Cdm::ClientInfo&,
+      Cdm::IStorage*, Cdm::IClock*, Cdm::ITimer*, Cdm::LogLevel);
+  using CreateFn = Cdm* (*)(Cdm::IEventListener*, Cdm::IStorage*, bool);
+  Init init = nullptr;
+  CreateFn create = nullptr;
+  const char* version = nullptr;
+  bool usable = false;
+  Library() {
+#ifdef YTAF_CE_TEST_LIBRARY
+    const char* path = YTAF_CE_TEST_LIBRARY;
+#else
+    const char* path = "/usr/lib/libwidevine_ce_cdm_shared.so";
+#endif
+    void* lib = dlopen(path, RTLD_NOW | RTLD_LOCAL);
+    if (!lib) { Log("library-unavailable"); return; }
+    init = reinterpret_cast<Init>(dlsym(lib,
+        "_ZN8widevine3Cdm10initializeENS0_16SecureOutputTypeERKNS0_10ClientInfoEPNS0_8IStorageEPNS0_6IClockEPNS0_6ITimerENS0_8LogLevelE"));
+    create = reinterpret_cast<CreateFn>(dlsym(lib, "_ZN8widevine3Cdm6createEPNS0_14IEventListenerEPNS0_8IStorageEb"));
+    auto get_version = reinterpret_cast<const char* (*)()>(dlsym(lib, "_ZN8widevine3Cdm7versionEv"));
+    if (!init || !create || !get_version) { Log("missing-ce-exports"); return; }
+    version = get_version();
+    // cdm.h describes this vtable only; other versions would crash.
+    if (!version || std::strcmp(version, "16.3.0") != 0) { Log("unsupported-ce-abi"); return; }
+    usable = true;
+  }
+};
+const Library& DeviceLibrary() { static const Library* library = new Library; return *library; }
 std::string Bytes(const void* ptr, int size, size_t limit = MaxMessage) {
   return ptr && size > 0 && static_cast<size_t>(size) <= limit
       ? std::string(static_cast<const char*>(ptr), size) : std::string();
@@ -219,35 +252,20 @@ class Host final : public Cdm::IStorage, public Cdm::IClock, public Cdm::ITimer 
   bool Initialize() {
     if (attempted_) return initialized_;
     attempted_ = true;
-#ifdef YTAF_CE_TEST_LIBRARY
-    const char* path = YTAF_CE_TEST_LIBRARY;
-#else
-    const char* path = "/usr/lib/libwidevine_ce_cdm_shared.so";
-#endif
-    lib_ = dlopen(path, RTLD_NOW | RTLD_LOCAL);
-    if (!lib_) { Log("library-unavailable"); return false; }
-    using Init = Cdm::Status (*)(Cdm::SecureOutputType, const Cdm::ClientInfo&,
-        Cdm::IStorage*, Cdm::IClock*, Cdm::ITimer*, Cdm::LogLevel);
-    auto init = reinterpret_cast<Init>(dlsym(lib_,
-        "_ZN8widevine3Cdm10initializeENS0_16SecureOutputTypeERKNS0_10ClientInfoEPNS0_8IStorageEPNS0_6IClockEPNS0_6ITimerENS0_8LogLevelE"));
-    create_ = reinterpret_cast<CreateFn>(dlsym(lib_, "_ZN8widevine3Cdm6createEPNS0_14IEventListenerEPNS0_8IStorageEb"));
-    auto version = reinterpret_cast<const char* (*)()>(dlsym(lib_, "_ZN8widevine3Cdm7versionEv"));
-    if (!init || !create_ || !version) { Log("missing-ce-exports"); return false; }
-    const char* v = version();
-    if (!v || std::strcmp(v, "16.3.0") != 0) { Log("unsupported-ce-abi"); return false; }
+    if (!DeviceLibrary().usable) return false;
     Cdm::ClientInfo info;
     char model[256] = {}, brand[256] = {};
     if (!SbSystemGetProperty(kSbSystemPropertyModelName, model, sizeof(model)) ||
         !SbSystemGetProperty(kSbSystemPropertyBrandName, brand, sizeof(brand)) ||
         !model[0] || !brand[0]) { Log("device-properties-unavailable"); return false; }
     info.product_name = "Cobalt webOS"; info.company_name = brand;
-    info.model_name = model; info.arch_name = "arm"; info.build_info = v;
+    info.model_name = model; info.arch_name = "arm"; info.build_info = DeviceLibrary().version;
     if (!ConfigureStorage()) { Log("private-storage-unavailable"); return false; }
-    const auto status = init(Cdm::kNoSecureOutput, info, this, this, this, Cdm::kErrors);
+    const auto status = DeviceLibrary().init(Cdm::kNoSecureOutput, info, this, this, this, Cdm::kErrors);
     Log("initialize", status); initialized_ = status == Cdm::kSuccess; return initialized_;
   }
   Cdm* New(Cdm::IEventListener* listener) {
-    return initialized_ ? create_(listener, this, false) : nullptr;
+    return initialized_ ? DeviceLibrary().create(listener, this, false) : nullptr;
   }
  private:
   static bool SafeName(const std::string& n) {
@@ -275,7 +293,6 @@ class Host final : public Cdm::IStorage, public Cdm::IClock, public Cdm::ITimer 
     return true;
 #endif
   }
-  using CreateFn = Cdm* (*)(Cdm::IEventListener*, Cdm::IStorage*, bool);
   void Run() {
     std::unique_lock<std::mutex> l(mutex_);
     for (;;) {
@@ -295,21 +312,59 @@ class Host final : public Cdm::IStorage, public Cdm::IClock, public Cdm::ITimer 
   int directory_ = -1; uint64_t sequence_ = 0;
 #endif
   std::map<IClient*, std::vector<std::shared_ptr<std::atomic<bool>>>> timers_;
-  // CE initialize holds global host pointers; keep host and library alive
-  // until process exit, never unload while a vendor callback may be queued.
-  void* lib_ = nullptr;
-  CreateFn create_ = nullptr;
+  // CE initialize holds global host pointers; the host lives until process
+  // exit because a vendor callback may still be queued.
   bool attempted_ = false, initialized_ = false;
   std::thread worker_;
 };
 Host& Runtime() { static Host* host = new Host; return *host; }
-std::atomic<bool> in_use{false};
+
+struct NoEvents final : public Cdm::IEventListener {
+  void onMessage(const std::string&, Cdm::MessageType, const std::string&) override {}
+  void onKeyStatusesChange(const std::string&, bool) override {}
+  void onRemoveComplete(const std::string&) override {}
+  void onDeferredComplete(const std::string&, Cdm::Status) override {}
+  void onDirectIndividualizationRequest(const std::string&, const std::string&) override {}
+};
+
+// Whether the CDM reaches the TV's secure hardware. Loading and initializing
+// succeed without it; only provisioning and sessions fail. YouTube would then
+// retry forever on a black screen, so Widevine must not be offered at all.
+bool Probe() {
+  if (!Runtime().Initialize()) return false;
+  static NoEvents* events = new NoEvents;
+  Cdm* cdm = Runtime().New(events);
+  if (!cdm) { Log("probe-no-instance"); return false; }
+  std::string out;
+  Cdm::Status status;
+  if (cdm->isProvisioned()) {
+    status = cdm->createSession(Cdm::kTemporary, &out);
+    if (status == Cdm::kSuccess) cdm->close(out);
+  } else {
+    status = cdm->getProvisioningRequest(&out);
+  }
+  Runtime().cancel(cdm);
+  delete cdm;
+  Log("probe", status);
+  return status == Cdm::kSuccess && !out.empty();
+}
+bool Ready() {
+  static const bool ready = DeviceLibrary().usable &&
+      (EnsureTeeNode(), Runtime().Call(Probe));
+  return ready;
+}
 
 class Adapter final : public SbDrmSystemPrivate, public Cdm::IEventListener {
   struct Session {
     std::string public_id;
     int ticket = kSbDrmTicketInvalid;
     Cdm::KeyStatusMap keys;
+  };
+  struct InitData {
+    Cdm::InitDataType type = Cdm::kCenc;
+    std::string data;
+    InitData() = default;
+    InitData(Cdm::InitDataType t, std::string d) : type(t), data(std::move(d)) {}
   };
  public:
   Adapter(void* c, SbDrmSessionUpdateRequestFunc request, SbDrmSessionUpdatedFunc updated,
@@ -333,18 +388,23 @@ class Adapter final : public SbDrmSystemPrivate, public Cdm::IEventListener {
         delete cdm_; cdm_ = nullptr;
       }
     });
-    in_use.store(false);
   }
   void GenerateSessionUpdateRequest(int ticket, const char* type, const void* data, int size) override {
     const auto init = Bytes(data, size);
-    const bool cenc = type && !std::strcmp(type, "cenc");
-    Post([this, ticket, init, cenc] {
-      if (!cenc || init.empty()) { Error(ticket, Cdm::kNotSupported); return; }
+    const bool webm = type && !std::strcmp(type, "webm");
+    const bool known = webm || (type && !std::strcmp(type, "cenc"));
+    const InitData request{webm ? Cdm::kWebM : Cdm::kCenc, init};
+    Post([this, ticket, request, known] {
+      if (!known || request.data.empty()) { Error(ticket, Cdm::kNotSupported); return; }
       if (!cdm_->isProvisioned()) {
-        // Only the application's normal EME individualization exchange may
-        // supply a response. No hardcoded endpoint, credentials, or transfer
+        // As in upstream Cobalt, the application answers the individualization
+        // request through EME. No hardcoded endpoint, credentials, or transfer
         // of a certificate from another app.
-        if (!provision_id_.empty()) { Error(ticket, Cdm::kInvalidState); return; }
+        if (!provision_id_.empty()) {
+          if (pending_.size() >= 32) { Error(ticket, Cdm::kQuotaExceeded); return; }
+          pending_.push_back({ticket, request});  // Continues once provisioned.
+          return;
+        }
         std::string challenge;
         auto status = cdm_->getProvisioningRequest(&challenge);
         Log("device-provisioning-request", status);
@@ -352,14 +412,13 @@ class Adapter final : public SbDrmSystemPrivate, public Cdm::IEventListener {
           Error(ticket, status == Cdm::kSuccess ? Cdm::kInvalidState : status); return;
         }
         provision_id_ = "ytaf-ce-individualization-" + std::to_string(++next_id_);
-        provision_init_ = init;
+        provision_init_ = request;
         request_(this, context_, ticket, kSbDrmStatusSuccess,
             kSbDrmSessionRequestTypeIndividualizationRequest, nullptr,
             provision_id_.data(), provision_id_.size(), challenge.data(), challenge.size(), nullptr);
         return;
       }
-      Begin(ticket, init, {});
-
+      Begin(ticket, request, {});
     });
   }
   void UpdateSession(int ticket, const void* data, int size, const void* id, int id_size) override {
@@ -373,6 +432,7 @@ class Adapter final : public SbDrmSystemPrivate, public Cdm::IEventListener {
         auto init = std::move(provision_init_);
         provision_id_.clear();
         if (status == Cdm::kSuccess) Begin(kSbDrmTicketInvalid, init, sid);
+        FinishPending(status);
         return;
       }
       auto it = FindPublic(sid);
@@ -386,7 +446,8 @@ class Adapter final : public SbDrmSystemPrivate, public Cdm::IEventListener {
     auto sid = Bytes(id, size, 4096);
     Post([this, sid] {
       if (!provision_id_.empty() && sid == provision_id_) {
-        provision_id_.clear(); provision_init_.clear();
+        provision_id_.clear(); provision_init_ = {};
+        FinishPending(Cdm::kInvalidState);
         closed_(this, context_, sid.data(), sid.size()); return;
       }
       auto it = FindPublic(sid); if (it == sessions_.end()) return;
@@ -477,11 +538,19 @@ class Adapter final : public SbDrmSystemPrivate, public Cdm::IEventListener {
     request_(this, context_, ticket, Status(s), kSbDrmSessionRequestTypeLicenseRequest,
         nullptr, public_id.empty() ? nullptr : public_id.data(), public_id.size(), nullptr, 0, nullptr);
   }
+  void FinishPending(Cdm::Status status) {
+    auto pending = std::move(pending_);
+    pending_.clear();
+    for (const auto& request : pending) {
+      if (status == Cdm::kSuccess) Begin(request.first, request.second, {});
+      else Error(request.first, status);
+    }
+  }
   std::map<std::string, Session>::iterator FindPublic(const std::string& id) {
     return std::find_if(sessions_.begin(), sessions_.end(),
         [&id](const std::pair<const std::string, Session>& e) { return e.second.public_id == id; });
   }
-  void Begin(int ticket, const std::string& init, const std::string& public_id) {
+  void Begin(int ticket, const InitData& init, const std::string& public_id) {
     if (sessions_.size() >= 32) { Error(ticket, Cdm::kQuotaExceeded, public_id); return; }
     std::string sid;
     auto status = cdm_->createSession(Cdm::kTemporary, &sid);
@@ -491,7 +560,7 @@ class Adapter final : public SbDrmSystemPrivate, public Cdm::IEventListener {
     }
     const auto alias = public_id.empty() ? sid : public_id;
     sessions_.emplace(sid, Session{alias, ticket, {}});
-    status = cdm_->generateRequest(sid, Cdm::kCenc, init);
+    status = cdm_->generateRequest(sid, init.type, init.data);
     Log("generate-request", status);
     if (status != Cdm::kSuccess) { cdm_->close(sid); sessions_.erase(sid); Error(ticket, status, public_id); return; }
     if (ticket != kSbDrmTicketInvalid) Post([this, sid, ticket] {
@@ -523,23 +592,38 @@ class Adapter final : public SbDrmSystemPrivate, public Cdm::IEventListener {
   std::shared_ptr<std::atomic<bool>> live_ = std::make_shared<std::atomic<bool>>(true);
   Cdm* cdm_ = nullptr;
   std::map<std::string, Session> sessions_;
-  std::string provision_id_, provision_init_;
+  std::string provision_id_;
+  InitData provision_init_;
+  std::vector<std::pair<int, InitData>> pending_;
   uint64_t next_id_ = 0;
   bool first_sample_ = false;
 };
+}  // namespace
+}  // namespace ytaf_ce
+
+// H.264 and VP9 with AAC or Opus, CENC (AES-CTR) only. Without a compatible
+// and working device CDM nothing is advertised, so the application can fall
+// back as before.
+extern "C" SB_EXPORT bool SbMediaIsSupported(SbMediaVideoCodec video,
+    SbMediaAudioCodec audio, const char* key_system) {
+  return ytaf_ce::IsWidevine(key_system) &&
+      (video == kSbMediaVideoCodecNone || video == kSbMediaVideoCodecH264 ||
+       video == kSbMediaVideoCodecVp9) &&
+      (audio == kSbMediaAudioCodecNone || audio == kSbMediaAudioCodecAac ||
+       audio == kSbMediaAudioCodecOpus) &&
+      ytaf_ce::Ready();
 }
-bool Supports(SbMediaVideoCodec video, SbMediaAudioCodec audio, const char* name) {
-  return Enabled(name) && (video == kSbMediaVideoCodecNone || video == kSbMediaVideoCodecH264) &&
-      (audio == kSbMediaAudioCodecNone || audio == kSbMediaAudioCodecAac);
-}
-SbDrmSystem Create(const char* name, void* context, SbDrmSessionUpdateRequestFunc request,
-    SbDrmSessionUpdatedFunc updated, SbDrmSessionKeyStatusesChangedFunc keys,
-    SbDrmServerCertificateUpdatedFunc cert, SbDrmSessionClosedFunc closed) {
-  if (!Enabled(name) || !request || !updated || !keys || !cert || !closed || in_use.exchange(true))
+
+SbDrmSystem SbDrmCreateSystem(const char* key_system, void* context,
+    SbDrmSessionUpdateRequestFunc request, SbDrmSessionUpdatedFunc updated,
+    SbDrmSessionKeyStatusesChangedFunc keys, SbDrmServerCertificateUpdatedFunc cert,
+    SbDrmSessionClosedFunc closed) {
+  if (!ytaf_ce::IsWidevine(key_system) || !request || !updated || !keys || !cert || !closed ||
+      !ytaf_ce::Ready())
     return kSbDrmSystemInvalid;
-  auto* adapter = new (std::nothrow) Adapter(context, request, updated, keys, cert, closed);
-  if (!adapter) { in_use.store(false); return kSbDrmSystemInvalid; }
+  // Players may overlap: each system owns its CDM instance and sessions.
+  auto* adapter = new (std::nothrow) ytaf_ce::Adapter(context, request, updated, keys, cert, closed);
+  if (!adapter) return kSbDrmSystemInvalid;
   if (!adapter->Start()) { delete adapter; return kSbDrmSystemInvalid; }
   return adapter;
-}
 }

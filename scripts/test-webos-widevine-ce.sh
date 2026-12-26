@@ -12,7 +12,7 @@ for path in starboard/drm.h starboard/shared/starboard/drm/drm_system_internal.h
   if [[ -n "${YTAF_COBALT_SOURCE_DIR:-}" ]]; then
     cp "$YTAF_COBALT_SOURCE_DIR/$path" "$include/$path"
   else
-    curl -fsSL "$upstream/$path" -o "$include/$path"
+    curl -fsSL --retry 5 --retry-delay 2 "$upstream/$path" -o "$include/$path"
   fi
 done
 cat > "$include/starboard/export.h" <<'HEADER'
@@ -37,22 +37,25 @@ cat > "$include/starboard/shared/starboard/player/input_buffer_internal.h" <<'HE
 namespace starboard { namespace shared { namespace starboard { namespace player {
 class InputBuffer {
  public:
-  explicit InputBuffer(const SbDrmSampleInfo* info) : info_(info) {}
+  explicit InputBuffer(const SbDrmSampleInfo* info, SbMediaType type = kSbMediaTypeVideo)
+      : info_(info), type_(type) {}
   const SbDrmSampleInfo* drm_info() const { return info_; }
   const uint8_t* data() const { return data_.data(); }
   int size() const { return data_.size(); }
-  SbMediaType sample_type() const { return kSbMediaTypeVideo; }
+  int64_t timestamp() const { return 19000; }
+  SbMediaType sample_type() const { return type_; }
   void SetDecryptedContent(std::vector<uint8_t> v) { data_ = v; info_ = nullptr; }
  private:
   const SbDrmSampleInfo* info_;
+  SbMediaType type_;
   std::vector<uint8_t> data_{1,2,3,4};
 };
 } } } }
 HEADER
 cat > "$include/starboard/media.h" <<'HEADER'
 #pragma once
-enum SbMediaVideoCodec { kSbMediaVideoCodecNone, kSbMediaVideoCodecH264, kSbMediaVideoCodecVp9 };
-enum SbMediaAudioCodec { kSbMediaAudioCodecNone, kSbMediaAudioCodecAac };
+enum SbMediaVideoCodec { kSbMediaVideoCodecNone, kSbMediaVideoCodecH264, kSbMediaVideoCodecVp9, kSbMediaVideoCodecAv1 };
+enum SbMediaAudioCodec { kSbMediaAudioCodecNone, kSbMediaAudioCodecAac, kSbMediaAudioCodecOpus };
 enum SbMediaType { kSbMediaTypeVideo, kSbMediaTypeAudio };
 HEADER
 cat > "$include/starboard/system.h" <<'HEADER'
@@ -68,13 +71,19 @@ inline bool SbSystemGetProperty(SbSystemPropertyId, char* b, int n) {
 }
 HEADER
 platform=cobalt-platform/webos/arm
-flags=(-std=c++14 -Wall -Wextra -Werror -fno-exceptions -fno-rtti "-I$include" "-I$platform/widevine_cdm/include" "-I$platform")
-"${CXX:-c++}" "${flags[@]}" -fPIC -shared scripts/test-webos-widevine-cdm-mock.cc -o "$build/mock.so"
-"${CXX:-c++}" "${flags[@]}" "-DYTAF_PLAYREADY_TEST_LIBRARY=\"$build/mock.so\"" \
-  scripts/test-webos-playready-eme.cc "$platform/playready_drm_system.cc" "$platform/widevine_ce/backend.cc" -pthread -ldl -o "$build/test"
-"$build/test"
-
+flags=(-std=c++14 -Wall -Wextra -Werror -fno-exceptions -fno-rtti "-I$include" "-I$platform")
 "${CXX:-c++}" "${flags[@]}" -fPIC -shared scripts/test-webos-widevine-ce-mock.cc -o "$build/ce-mock.so"
 "${CXX:-c++}" "${flags[@]}" "-DYTAF_CE_TEST_LIBRARY=\"$build/ce-mock.so\"" \
   scripts/test-webos-widevine-ce.cc "$platform/widevine_ce/backend.cc" -pthread -ldl -o "$build/ce-test"
 "$build/ce-test"
+
+# Without a device CDM nothing may be advertised or created.
+"${CXX:-c++}" "${flags[@]}" "-DYTAF_CE_TEST_LIBRARY=\"$build/missing.so\"" -DYTAF_TEST_NO_CDM \
+  scripts/test-webos-widevine-ce.cc "$platform/widevine_ce/backend.cc" -pthread -ldl -o "$build/ce-missing"
+"$build/ce-missing"
+
+# The same holds for a CDM that cannot reach the secure hardware.
+"${CXX:-c++}" "${flags[@]}" "-DYTAF_CE_TEST_LIBRARY=\"$build/ce-mock.so\"" -DYTAF_TEST_NO_CDM \
+  scripts/test-webos-widevine-ce.cc "$platform/widevine_ce/backend.cc" -pthread -ldl -o "$build/ce-no-tee"
+YTAF_MOCK_NO_TEE=1 "$build/ce-no-tee"
+echo "Widevine CE adapter tests passed"

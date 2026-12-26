@@ -18,8 +18,6 @@ static_library("starboard_platform") {
     "launch_parameters.h",
     "log.cc",
     "main.cc",
-    "widevine_cdm_probe.cc",
-    "widevine_cdm_probe.h",
     "lg_native_bus.cc",
     "lg_native_bus.h",
     "lg_voice_capture.cc",
@@ -60,7 +58,6 @@ static_library("starboard_platform") {
     "//starboard/shared/starboard/link_receiver.cc",
   ]
 
-  include_dirs = [ "widevine_cdm/include" ]
   libs = [ "dl" ]
 
   public_deps = [

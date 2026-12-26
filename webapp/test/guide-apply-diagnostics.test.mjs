@@ -5,6 +5,7 @@ import vm from 'node:vm';
 import test from 'node:test';
 import * as filters from '../src/shorts-response-filter.mjs';
 import * as adFilters from '../src/ad-response-filter.mjs';
+import { installMediaDiagnostics } from '../src/media-diagnostics.mjs';
 import { stripSponsoredQrCodePopups } from '../src/sponsored-qr-code-block.mjs';
 import {
   HIDE_ENDSCREEN_CARDS_CONFIG_KEY,
@@ -19,6 +20,7 @@ test('class constructor call site discovers J without invoking the constructor',
     ...filters,
     ...adFilters,
     rememberChannel,
+    installMediaDiagnostics,
     stripSponsoredQrCodePopups,
     HIDE_ENDSCREEN_CARDS_CONFIG_KEY,
     stripEndscreenCards,
@@ -60,6 +62,7 @@ for (const failInCaller of [true, false]) {
       ...filters,
       ...adFilters,
     rememberChannel,
+    installMediaDiagnostics,
       stripSponsoredQrCodePopups,
       HIDE_ENDSCREEN_CARDS_CONFIG_KEY,
       stripEndscreenCards,

@@ -57,11 +57,11 @@ index 0e64ca9e8..ce2e0947b 100644
 diff --git a/starboard/linux/shared/BUILD.gn b/starboard/linux/shared/BUILD.gn
 --- a/starboard/linux/shared/BUILD.gn
 +++ b/starboard/linux/shared/BUILD.gn
-@@ -426,17 +426,19 @@
+@@ -426,17 +426,18 @@
        "//third_party/internal/ce_cdm/cdm:widevine_ce_cdm_static",
      ]
    } else {
-+    # webOS CDM control-plane development adapter, disabled by default.
++    # Widevine through the device CE CDM with software output.
      sources += [
 -      "//starboard/shared/stub/drm_close_session.cc",
 -      "//starboard/shared/stub/drm_create_system.cc",
@@ -73,8 +73,8 @@ diff --git a/starboard/linux/shared/BUILD.gn b/starboard/linux/shared/BUILD.gn
 -      "//starboard/shared/stub/drm_update_session.cc",
 -      "//starboard/shared/stub/media_is_supported.cc",
 -    ]
-+      "//starboard/webos/arm/playready_drm_system.cc",
 +      "//starboard/webos/arm/widevine_ce/backend.cc",
++      "//starboard/webos/arm/widevine_ce/tee_node.cc",
 +      "//starboard/shared/starboard/drm/drm_close_session.cc",
 +      "//starboard/shared/starboard/drm/drm_destroy_system.cc",
 +      "//starboard/shared/starboard/drm/drm_generate_session_update_request.cc",
@@ -83,7 +83,6 @@ diff --git a/starboard/linux/shared/BUILD.gn b/starboard/linux/shared/BUILD.gn
 +      "//starboard/shared/starboard/drm/drm_update_server_certificate.cc",
 +      "//starboard/shared/starboard/drm/drm_update_session.cc",
 +    ]
-+    include_dirs = [ "//starboard/webos/arm/widevine_cdm/include" ]
    }
  
    defines = []
@@ -104,15 +103,16 @@ diff --git a/cobalt/dom/eme/media_key_system_media_capability.idl b/cobalt/dom/e
 diff --git a/cobalt/dom/navigator.cc b/cobalt/dom/navigator.cc
 --- a/cobalt/dom/navigator.cc
 +++ b/cobalt/dom/navigator.cc
-@@ -422,6 +422,22 @@
+@@ -422,6 +422,23 @@
      const eme::MediaKeySystemMediaCapability& media_capability) {
    const std::string& content_type = media_capability.content_type();
  
-+  // The webOS CE adapter only provides CDM-authorized software output.
-+  // Do not discard robustness requests or accept hardware requirements.
++  // The webOS CE adapter only provides CDM-authorized software output. Like
++  // WebKit's Thunder CDM, accept the software levels and refuse HW_SECURE_*.
 +  if (key_system == "com.widevine.alpha" &&
 +      !media_capability.robustness().empty() &&
-+      media_capability.robustness() != "SW_SECURE_CRYPTO") {
++      media_capability.robustness() != "SW_SECURE_CRYPTO" &&
++      media_capability.robustness() != "SW_SECURE_DECODE") {
 +    return false;
 +  }
 +

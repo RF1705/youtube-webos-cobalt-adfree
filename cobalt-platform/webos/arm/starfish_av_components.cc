@@ -1927,6 +1927,9 @@ bool TryCreateStarfishAvComponents(
     return true;
   }
   const SbMediaVideoCodec video_codec = parameters.video_codec();
+  // A DRM system does not rule out the shared path: the player worker lets the
+  // CDM decrypt each sample before it reaches the renderers. A sample that is
+  // still encrypted is rejected when it is enqueued.
   const bool opus_audio = parameters.audio_codec() == kSbMediaAudioCodecOpus;
   const bool aac_audio = parameters.audio_codec() == kSbMediaAudioCodecAac;
   const bool dolby_audio = (parameters.audio_codec() == kSbMediaAudioCodecAc3 ||
@@ -1937,9 +1940,8 @@ bool TryCreateStarfishAvComponents(
       (video_codec != kSbMediaVideoCodecH264 &&
        !(mode >= 2 && (video_codec == kSbMediaVideoCodecVp9 ||
                       video_codec == kSbMediaVideoCodecAv1))) ||
-      parameters.output_mode() != kSbPlayerOutputModePunchOut ||
-      parameters.drm_system() != kSbDrmSystemInvalid) {
-    Trace("existing backend (codec/DRM/output mode) audio=%d video=%d",
+      parameters.output_mode() != kSbPlayerOutputModePunchOut) {
+    Trace("existing backend (codec/output mode) audio=%d video=%d",
           parameters.audio_codec(), parameters.video_codec());
     return false;
   }

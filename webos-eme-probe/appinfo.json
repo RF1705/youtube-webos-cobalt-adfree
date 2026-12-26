@@ -1,9 +1,0 @@
-{
-  "id": "com.rf1705.drmprobe",
-  "version": "0.1.0",
-  "vendor": "RF1705",
-  "type": "web",
-  "main": "index.html",
-  "title": "DRM Probe",
-  "icon": "icon.png"
-}
