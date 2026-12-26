@@ -6,7 +6,7 @@
 
 Unofficial Cobalt-based YouTube modification for LG webOS TVs with ad blocking and SponsorBlock support.
 
-**v3.0.1** builds on the stable **Cobalt 25 LTS (25.lts.60) / Starboard 14** runtime, featuring native Dolby audio passthrough, improved HDR playback, a GPU-accelerated audio visualizer, customizable remote control gestures and unified persistent storage. Press **GREEN** on your LG remote to open settings.
+**v3.1.0** builds on the stable **Cobalt 25 LTS (25.lts.60) / Starboard 14** runtime, featuring native Dolby audio passthrough, improved HDR playback, a GPU-accelerated audio visualizer, customizable remote control gestures and unified persistent storage. Press **GREEN** on your LG remote to open settings.
 
 > This project is unofficial and is not affiliated with YouTube, Google, LG or webOS.
 
@@ -14,21 +14,22 @@ Unofficial Cobalt-based YouTube modification for LG webOS TVs with ad blocking a
 
 ![YouTube playback with SponsorBlock segments and dislike counts](docs/images/playback.webp)
 
-## What's new in v3.0.1
+## What's new in v3.1.0
 
-- **Unified persistent storage ([#250](https://github.com/RF1705/youtube-webos-cobalt-adfree/pull/250)):** Rooted and Developer Mode installations now use `APPDIR/storage/`. Existing app-directory savegames are migrated automatically, fixing the inconsistent storage path after a cold TV boot. See the important upgrade and downgrade warning below.
-- **Audio visualizer improvements ([#242](https://github.com/RF1705/youtube-webos-cobalt-adfree/pull/242)):** Fixed inactive low-frequency bands, smoother fading during silence, wider framing, persistent visualizer style and improved Magic Remote pointer handling.
-- **Screen Off fallback ([#242](https://github.com/RF1705/youtube-webos-cobalt-adfree/pull/242)):** If native panel power-off fails or is unavailable, the app displays a pure-black screen while audio continues. Native Screen Off remains preferred where supported.
-- **Optional on-screen clock ([#245](https://github.com/RF1705/youtube-webos-cobalt-adfree/pull/245)):** Configurable visibility, screen position and 12/24-hour format, with OLED-friendly pixel shifting. Disabled by default.
-- **TV information ([#241](https://github.com/RF1705/youtube-webos-cobalt-adfree/pull/241)):** Restored local model, webOS version, firmware and chipset information without changing the YouTube client identity.
+- Added experimental [Widevine DRM playback](#widevine-drm). **Some webOS 5–7 TVs require root for protected videos.**
+- Added channel exceptions so you can turn off SponsorBlock skipping for individual channels.
+- Reorganized the **GREEN** settings menu, including **Appearance** and **Key bindings**.
+- Improved DeArrow integration and Magic Remote pointer handling.
+- Fixed an issue where a new video could start at full volume despite a lower volume setting.
 
-See the [release notes](https://github.com/RF1705/youtube-webos-cobalt-adfree/releases/tag/v3.0.1) and [full changelog](https://github.com/RF1705/youtube-webos-cobalt-adfree/compare/v3.0.0...v3.0.1) for details. For the Cobalt 25 migration and other major changes introduced in v3.0.0, see the [v3.0.0 release notes](https://github.com/RF1705/youtube-webos-cobalt-adfree/releases/tag/v3.0.0).
+See the [release notes](https://github.com/RF1705/youtube-webos-cobalt-adfree/releases/tag/v3.1.0) and [full changelog](https://github.com/RF1705/youtube-webos-cobalt-adfree/compare/v3.0.1...v3.1.0).
 
 ## Features
 
 - YouTube for LG webOS TVs
 - Advertisement blocking
-- SponsorBlock support
+- SponsorBlock with per-channel exceptions
+- Experimental [Widevine DRM playback](#widevine-drm) on supported devices
 - Return YouTube Dislike support
 - Automatic account selection on startup, app return and cast/shared links
 - Optional [DeArrow](https://dearrow.ajay.app/) community titles and thumbnails (off by default)
@@ -55,6 +56,13 @@ See the [release notes](https://github.com/RF1705/youtube-webos-cobalt-adfree/re
 
 The configuration screen can be opened with the **GREEN** button on the LG remote.
 While a video is playing, press **1** to decrease playback speed or **3** to increase it. Press **0** to toggle subtitles. If your remote has no number keys, use YouTube’s on-screen playback controls.
+
+### Widevine DRM
+
+> [!IMPORTANT]
+> On **webOS 5–7**, some TVs require **root access** to play Widevine-protected videos. On affected MediaTek models, the app needs the Homebrew Channel on a rooted TV to access the secure hardware. Developer Mode alone is insufficient on these models.
+
+The app checks Widevine support at startup. Availability depends on your TV’s chipset and firmware. If Widevine is unavailable, you can still watch unprotected videos. See the [Widevine compatibility notes](docs/webos-widevine-investigation.md) for technical details.
 
 ### Background audio & visualization
 
@@ -105,12 +113,12 @@ DeArrow uses the [SponsorBlock/DeArrow API](https://wiki.sponsor.ajay.app/w/API_
 
 Download the stable `.ipk` from the [GitHub releases page](https://github.com/RF1705/youtube-webos-cobalt-adfree/releases/latest) and install it using Homebrew Channel, webOS Device Manager, `ares-cli`, or the webOS app install service on rooted devices.
 
-### Current stable release: v3.0.1
+### Current stable release: v3.1.0
 
 | Device | Download |
 | --- | --- |
-| LG webOS TV | [youtube.leanback.v4_3.0.1_arm.ipk](https://github.com/RF1705/youtube-webos-cobalt-adfree/releases/download/v3.0.1/youtube.leanback.v4_3.0.1_arm.ipk) |
-| LG webOS projector | [youtube.leanback.v4-pjtr_3.0.1_arm.ipk](https://github.com/RF1705/youtube-webos-cobalt-adfree/releases/download/v3.0.1/youtube.leanback.v4-pjtr_3.0.1_arm.ipk) |
+| LG webOS TV | [youtube.leanback.v4_3.1.0_arm.ipk](https://github.com/RF1705/youtube-webos-cobalt-adfree/releases/download/v3.1.0/youtube.leanback.v4_3.1.0_arm.ipk) |
+| LG webOS projector | [youtube.leanback.v4-pjtr_3.1.0_arm.ipk](https://github.com/RF1705/youtube-webos-cobalt-adfree/releases/download/v3.1.0/youtube.leanback.v4-pjtr_3.1.0_arm.ipk) |
 
 Select the IPK for your device; both variants use the same Cobalt runtime. The TV package uses the original `youtube.leanback.v4` application id to preserve YouTube sign-in and phone pairing compatibility. Installing it replaces the official YouTube application.
 
