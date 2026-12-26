@@ -1,4 +1,5 @@
 #include "starboard/media.h"
+#include "widevine_ce/private_directory.h"
 #include "widevine_ce/tee_node.h"
 #include "starboard/shared/starboard/drm/drm_system_internal.h"
 #include <cassert>
@@ -19,6 +20,24 @@ bool tee_node_settled = true;
 bool ytaf_ce::TeeNodeSettled() { ++tee_node_calls; return tee_node_settled; }
 
 namespace {
+void PrivateDirectory() {
+  char base[] = "/tmp/ytaf-ce-XXXXXX";
+  assert(mkdtemp(base));
+  const std::string dir = std::string(base) + "/cdm";
+  const std::string link = std::string(base) + "/link";
+  struct stat st{};
+  // First start, then the 0777 webOS leaves after an install or a restart.
+  for (int start = 0; start < 2; ++start) {
+    const int fd = ytaf_ce::OpenPrivateDirectory(dir);
+    assert(fd >= 0 && fstat(fd, &st) == 0 && (st.st_mode & 0777) == 0700);
+    close(fd);
+    assert(chmod(dir.c_str(), 0777) == 0);
+  }
+  assert(symlink(dir.c_str(), link.c_str()) == 0);
+  assert(ytaf_ce::OpenPrivateDirectory(link) == -1);
+  assert(unlink(link.c_str()) == 0 && rmdir(dir.c_str()) == 0 && rmdir(base) == 0);
+}
+
 void TeeNodeCommands() {
   using ytaf_ce::TeeNodeCommand;
   for (const char* bad : {"", "..", "a..b", ".a", "a/b", "a b", "a;b", "a$b", "a'b", "a\"b", "A"})
@@ -126,6 +145,7 @@ void QueuedRequests() {
 
 int main() {
   TeeNodeCommands();
+  PrivateDirectory();
 #ifdef YTAF_TEST_NO_CDM
   // Also covers a present CDM that cannot reach the secure hardware.
   State none;
