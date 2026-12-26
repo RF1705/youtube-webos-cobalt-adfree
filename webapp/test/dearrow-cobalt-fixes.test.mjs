@@ -321,6 +321,125 @@ test('installDeArrow toggles ytaf-hide-youtube-logo class on startup and live co
   assert.equal(classList.contains('ytaf-hide-youtube-logo'), true);
 });
 
+test('installDeArrow 7 shortcut ignores defaultPrevented, open Green menu, and suppressed digit contexts', async () => {
+  const { isDigitShortcutSuppressed } = await import('../src/button-mapping.mjs');
+  const listeners = new Map();
+  const bodyChildren = [];
+  const bodyClasses = createClassList();
+  bodyClasses.add('WEB_PAGE_TYPE_WATCH');
+  const menuEl = { style: { display: 'none', visibility: 'hidden' } };
+  const state = { hideYouTubeLogo: false, enableDeArrow: true };
+  let searchHash = '#/watch?v=abcdefghijk';
+  const doc = {
+    documentElement: { classList: createClassList() },
+    body: {
+      classList: bodyClasses,
+      appendChild(node) {
+        node.parentNode = this;
+        bodyChildren.push(node);
+        return node;
+      },
+      removeChild(node) {
+        const idx = bodyChildren.indexOf(node);
+        if (idx >= 0) bodyChildren.splice(idx, 1);
+        node.parentNode = null;
+        return node;
+      }
+    },
+    activeElement: null,
+    addEventListener(type, fn) {
+      if (!listeners.has(type)) listeners.set(type, []);
+      listeners.get(type).push(fn);
+    },
+    dispatchEvent(event) {
+      for (const fn of listeners.get(event.type) || []) fn(event);
+    },
+    querySelector(sel) {
+      if (sel === '.ytaf-ui-container') return menuEl;
+      return null;
+    },
+    querySelectorAll() {
+      return [];
+    },
+    createElement() {
+      return { style: {}, textContent: '', parentNode: null };
+    }
+  };
+  const win = {
+    location: {
+      get hash() {
+        return searchHash;
+      }
+    },
+    __ytafDeArrowDebug: () => ({ hits: 1 }),
+    getComputedStyle: () => ({ display: 'block', visibility: 'visible' })
+  };
+  const ctx = vm.createContext({
+    document: doc,
+    window: win,
+    configRead: (key) => state[key],
+    isDigitShortcutSuppressed,
+    Boolean,
+    Object,
+    setInterval: () => 1,
+    clearInterval() {}
+  });
+  vm.runInContext(stripModuleSyntax(readSrc('dearrow.js')), ctx, { filename: 'dearrow.js' });
+  ctx.installDeArrow();
+
+  function fireSeven(extra = {}) {
+    let prevented = false;
+    let stopped = false;
+    doc.dispatchEvent({
+      type: 'keydown',
+      key: '7',
+      keyCode: 55,
+      repeat: false,
+      defaultPrevented: false,
+      preventDefault() { prevented = true; },
+      stopPropagation() { stopped = true; },
+      ...extra
+    });
+    return { prevented, stopped };
+  }
+
+  // Ignored when already defaultPrevented (e.g., consumed by button mapping).
+  assert.equal(fireSeven({ defaultPrevented: true }).prevented, false);
+  assert.equal(bodyChildren.length, 0);
+
+  // Ignored while Green settings menu is open via event.
+  doc.dispatchEvent({ type: 'ytaf-ui-visibility-changed', detail: { open: true } });
+  assert.equal(fireSeven().prevented, false);
+  assert.equal(bodyChildren.length, 0);
+  doc.dispatchEvent({ type: 'ytaf-ui-visibility-changed', detail: { open: false } });
+
+  // Ignored while Green settings menu DOM container is visible.
+  menuEl.style.display = 'block';
+  menuEl.style.visibility = 'visible';
+  assert.equal(fireSeven().prevented, false);
+  assert.equal(bodyChildren.length, 0);
+  menuEl.style.display = 'none';
+  menuEl.style.visibility = 'hidden';
+
+  // Ignored when isDigitShortcutSuppressed is true (Search page or editable target).
+  bodyClasses.add('WEB_PAGE_TYPE_SEARCH');
+  assert.equal(fireSeven().prevented, false);
+  assert.equal(bodyChildren.length, 0);
+  bodyClasses.remove('WEB_PAGE_TYPE_SEARCH');
+
+  assert.equal(
+    fireSeven({ target: { closest: (sel) => sel.includes('input') } }).prevented,
+    false
+  );
+  assert.equal(bodyChildren.length, 0);
+
+  // Works normally when none of the guards apply, and toggles back off.
+  assert.equal(fireSeven().prevented, true);
+  assert.equal(bodyChildren.length, 1);
+  assert.equal(fireSeven().prevented, true);
+  assert.equal(bodyChildren.length, 0);
+});
+
 test('Cobalt 23 loadThumb resolves validated URL directly without canvas or naturalWidth and returns null on error', async () => {
   const { loadThumb, thumbOwner } = createCobaltDeArrowHarness({
     imageHandler: (img, url) => {

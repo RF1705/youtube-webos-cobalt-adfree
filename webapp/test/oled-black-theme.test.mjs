@@ -382,6 +382,47 @@ test('OLED additions cover the account picker, subscription lists and watch side
   }
 });
 
+test('OLED theme styles .ytaf-info-row and .ytaf-range-wrapper consistently with Green menu rows', () => {
+  const css = readFileSync(
+    new URL('../src/oled-black-theme.css', import.meta.url),
+    'utf8'
+  ).replace(/\/\*[\s\S]*?\*\//g, '');
+  const declarations = new Map();
+  for (const rule of css.split('}').map((block) => block.trim()).filter(Boolean)) {
+    const [selectors, body] = rule.split('{');
+    for (const selector of selectors.split(',')) {
+      declarations.set(selector.trim(), body.trim());
+    }
+  }
+
+  const baseSelectors = [
+    'html.ytaf-oled-black .ytaf-ui-container .toggler-wrapper',
+    'html.ytaf-oled-black .ytaf-ui-container .choice-wrapper',
+    'html.ytaf-oled-black .ytaf-ui-container .ytaf-info-row',
+    'html.ytaf-oled-black .ytaf-ui-container .ytaf-range-wrapper'
+  ];
+  for (const selector of baseSelectors) {
+    assert.match(declarations.get(selector) || '', /^background-color:\s*#000000\s*!important;$/, selector);
+  }
+
+  const focusSelectors = [
+    'html.ytaf-oled-black .ytaf-ui-container .toggler-wrapper.ytaf-focused',
+    'html.ytaf-oled-black .ytaf-ui-container .choice-wrapper.ytaf-focused',
+    'html.ytaf-oled-black .ytaf-ui-container .ytaf-info-row:focus',
+    'html.ytaf-oled-black .ytaf-ui-container .ytaf-range-wrapper.ytaf-focused'
+  ];
+  for (const selector of focusSelectors) {
+    const body = declarations.get(selector) || '';
+    assert.match(body, /background-color:\s*rgba\(68,\s*204,\s*102,\s*0\.16\)\s*!important;/, selector);
+    assert.match(body, /border-color:\s*rgba\(68,\s*204,\s*102,\s*0\.9\)\s*!important;/, selector);
+  }
+
+  const editingBody =
+    declarations.get('html.ytaf-oled-black .ytaf-ui-container .ytaf-range-wrapper.ytaf-range-editing') || '';
+  assert.match(editingBody, /background-color:\s*rgba\(68,\s*204,\s*102,\s*0\.28\)\s*!important;/);
+  assert.match(editingBody, /border-color:\s*#a4ffbf\s*!important;/);
+});
+
 test('controller toggles ytaf-oled-preview-playing only while a preview video plays on non-playback pages', () => {
   const { configRead, configWrite, doc } = loadConfigModule();
   configWrite(OLED_BLACK_THEME_CONFIG_KEY, true);

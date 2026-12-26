@@ -306,19 +306,20 @@ function createUiHarness(options = {}) {
   function dispatchKey(type, props) {
     let prevented = false;
     let stopped = false;
+    let immediateStopped = false;
     const evt = {
       type,
       repeat: false,
       preventDefault() { prevented = true; },
       stopPropagation() { stopped = true; },
-      stopImmediatePropagation() { stopped = true; },
+      stopImmediatePropagation() { immediateStopped = true; },
       ...props
     };
     const ret = listeners[type](evt);
     const cbs = Array.from(frames.values());
     frames.clear();
     cbs.forEach((cb) => cb());
-    return { prevented, stopped, ret };
+    return { prevented, stopped, immediateStopped, ret };
   }
 
   return {
@@ -679,4 +680,147 @@ test('legacy runtime without h5vcc shows localized Blue labels and avoids raw ac
   assert.equal(ui.getElement('__button_map_blue_double').textContent, 'Screen Off');
   assert.equal(ui.getElement('__button_map_blue_long').textContent, 'Unassigned');
   assert.equal(ui.getElement('__button_map_red_short').textContent, 'Unassigned');
+});
+
+test('inline preview guard blocks speed_down, speed_up, and toggle_subtitles outside playback pages and cleans up isSubtitleShortcut', () => {
+  const ui = createUiHarness({ bodyClasses: ['WEB_PAGE_TYPE_BROWSE'] });
+
+  // Home/Browse inline preview <video> must not be touched by default 0/1/3 shortcuts.
+  const subBrowse = ui.pressKey({ key: '0', keyCode: 48 });
+  assert.equal(subBrowse.down.prevented, false);
+  assert.equal(ui.getSubtitleCalls(), 0);
+
+  const slowerBrowse = ui.pressKey({ key: '1', keyCode: 49 });
+  assert.equal(slowerBrowse.down.prevented, false);
+  assert.equal(ui.video.playbackRate, 1);
+
+  const fasterBrowse = ui.pressKey({ key: '3', keyCode: 51 });
+  assert.equal(fasterBrowse.down.prevented, false);
+  assert.equal(ui.video.playbackRate, 1);
+
+  // Switching to Watch re-enables all three actions.
+  ui.bodyClasses.delete('WEB_PAGE_TYPE_BROWSE');
+  ui.bodyClasses.add('WEB_PAGE_TYPE_WATCH');
+
+  assert.equal(ui.pressKey({ key: '0', keyCode: 48 }).down.prevented, true);
+  assert.equal(ui.getSubtitleCalls(), 1);
+  assert.equal(ui.pressKey({ key: '3', keyCode: 51 }).down.prevented, true);
+  assert.equal(ui.video.playbackRate, 1.25);
+  assert.equal(ui.pressKey({ key: '1', keyCode: 49 }).down.prevented, true);
+  assert.equal(ui.video.playbackRate, 1);
+
+  // Dead isSubtitleShortcut helper is removed and toggleSubtitles guards non-player pages directly.
+  const subtitleSource = readFileSync(new URL('../src/subtitle-shortcut.js', import.meta.url), 'utf8');
+  assert.equal(subtitleSource.includes('isSubtitleShortcut'), false);
+  const subCtx = vm.createContext({
+    document: {
+      body: { classList: { contains: (cls) => cls === 'WEB_PAGE_TYPE_BROWSE' } },
+      querySelector: () => ({})
+    },
+    window: {},
+    setTimeout() { return 1; }
+  });
+  vm.runInContext(subtitleSource.replace(/export function /g, 'function '), subCtx);
+  assert.equal(subCtx.toggleSubtitles(), false);
+});
+
+test('button-mapping shortcuts call stopImmediatePropagation to prevent DeArrow 7 and same-target collisions', () => {
+  const mappings = buttonMapping.createDefaultButtonMappings();
+  mappings['7'] = 'toggle_clock';
+  const ui = createUiHarness({ config: { buttonMappings: mappings } });
+
+  const down = ui.dispatchKey('keydown', { key: '7', keyCode: 55 });
+  const press = ui.dispatchKey('keypress', { key: '7', keyCode: 55 });
+  const up = ui.dispatchKey('keyup', { key: '7', keyCode: 55 });
+
+  assert.equal(down.prevented, true);
+  assert.equal(down.stopped, true);
+  assert.equal(down.immediateStopped, true);
+  assert.equal(press.prevented, true);
+  assert.equal(press.immediateStopped, true);
+  assert.equal(up.prevented, true);
+  assert.equal(up.immediateStopped, true);
+  assert.equal(ui.getConfig('onScreenClockMode'), 'always');
+});
+
+test('sponsorblock_skip consumes bound digit when nothing is active (no leak to YouTube seek)', () => {
+  const mappings = buttonMapping.createDefaultButtonMappings();
+  mappings['5'] = 'sponsorblock_skip';
+
+  const uiNone = createUiHarness({
+    config: { buttonMappings: mappings },
+    sponsorSkipResult: 'none'
+  });
+  const down = uiNone.dispatchKey('keydown', { key: '5', keyCode: 53 });
+  const press = uiNone.dispatchKey('keypress', { key: '5', keyCode: 53 });
+  const up = uiNone.dispatchKey('keyup', { key: '5', keyCode: 53 });
+  assert.equal(uiNone.getSponsorSkipCalls(), 1);
+  assert.equal(down.prevented, true);
+  assert.equal(down.immediateStopped, true);
+  assert.equal(press.prevented, true);
+  assert.equal(press.immediateStopped, true);
+  assert.equal(up.prevented, true);
+  assert.equal(up.immediateStopped, true);
+
+  // Outside an active video (manualSkipOrHighlight returns false), the key is not swallowed.
+  const uiInactive = createUiHarness({
+    config: { buttonMappings: mappings },
+    sponsorSkipResult: false
+  });
+  const inactiveDown = uiInactive.dispatchKey('keydown', { key: '5', keyCode: 53 });
+  assert.equal(uiInactive.getSponsorSkipCalls(), 1);
+  assert.equal(inactiveDown.prevented, false);
+  assert.equal(inactiveDown.immediateStopped, false);
+});
+
+test('non-native color fallback hides Red/Yellow Double/Long rows and suppresses trailing keypress/keyup', () => {
+  const mappings = buttonMapping.createDefaultButtonMappings();
+  mappings.red.short = 'toggle_clock';
+  mappings.red.double = 'refresh_page';
+  mappings.yellow.long = 'toggle_oled_theme';
+
+  for (const nativeMode of ['none', 'blue-only']) {
+    const ui = createUiHarness({ nativeMode, config: { buttonMappings: mappings } });
+
+    // Only Short is mounted for Red and Yellow; Double/Long are omitted.
+    assert.ok(ui.getElement('__button_map_red_short'));
+    assert.equal(ui.getElement('__button_map_red_double'), undefined);
+    assert.equal(ui.getElement('__button_map_red_long'), undefined);
+    assert.ok(ui.getElement('__button_map_yellow_short'));
+    assert.equal(ui.getElement('__button_map_yellow_double'), undefined);
+    assert.equal(ui.getElement('__button_map_yellow_long'), undefined);
+
+    // Blue still mounts all 3 gestures.
+    assert.ok(ui.getElement('__button_map_blue_short'));
+    assert.ok(ui.getElement('__button_map_blue_double'));
+    assert.ok(ui.getElement('__button_map_blue_long'));
+
+    // Summaries ignore hidden non-functional Red/Yellow Double/Long bindings.
+    assert.equal(ui.getElement('__button_map_red_toggle').textContent, 'Toggle on-screen clock ›');
+    assert.equal(ui.getElement('__button_map_yellow_toggle').textContent, 'Unassigned ›');
+
+    // JS fallback suppresses keydown, trailing keypress, and trailing keyup with stopImmediatePropagation.
+    const down = ui.dispatchKey('keydown', { keyCode: 403 });
+    const press = ui.dispatchKey('keypress', { keyCode: 403 });
+    const up = ui.dispatchKey('keyup', { keyCode: 403 });
+    assert.equal(ui.getConfig('onScreenClockMode'), 'always');
+    assert.equal(down.prevented, true);
+    assert.equal(down.stopped, true);
+    assert.equal(down.immediateStopped, true);
+    assert.equal(press.prevented, true);
+    assert.equal(press.stopped, true);
+    assert.equal(press.immediateStopped, true);
+    assert.equal(up.prevented, true);
+    assert.equal(up.stopped, true);
+    assert.equal(up.immediateStopped, true);
+  }
+
+  // Native color builds still mount all 3 gestures for Red and Yellow.
+  const uiNative = createUiHarness({ nativeMode: 'full', config: { buttonMappings: mappings } });
+  assert.ok(uiNative.getElement('__button_map_red_short'));
+  assert.ok(uiNative.getElement('__button_map_red_double'));
+  assert.ok(uiNative.getElement('__button_map_red_long'));
+  assert.ok(uiNative.getElement('__button_map_yellow_short'));
+  assert.ok(uiNative.getElement('__button_map_yellow_double'));
+  assert.ok(uiNative.getElement('__button_map_yellow_long'));
 });
