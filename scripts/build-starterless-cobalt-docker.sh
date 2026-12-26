@@ -95,6 +95,8 @@ if [[ -n "${COBALT_CCACHE_DIR:-}" ]]; then
     cobalt-build-evergreen:latest ccache --zero-stats
 fi
 
+# The V8 binding generator iterates over Python sets. A fixed hash seed keeps
+# its output identical, so ccache can reuse the roughly 330 binding objects.
 echo "Starting the long Cobalt webos-arm build with $parallel jobs."
 echo "Complete build log: $build_log"
 docker run --rm --platform linux/amd64 \
@@ -103,6 +105,7 @@ docker run --rm --platform linux/amd64 \
   -v "$sdl_root:/sdl:ro" \
   -w /code \
   -e PYTHONPATH=/code \
+  -e PYTHONHASHSEED=0 \
   -e WEBOS_SDK_ROOT=/sdk/arm-webos-linux-gnueabi_sdk-buildroot \
   -e SDL2_BUNDLE_DIR=/sdl \
   ${ccache_args[@]+"${ccache_args[@]}"} \
