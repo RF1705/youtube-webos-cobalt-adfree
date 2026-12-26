@@ -5,8 +5,6 @@
 #include <luna-service2/lunaservice.h>
 #include <unistd.h>
 
-#include <chrono>
-#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <mutex>
@@ -20,7 +18,6 @@ constexpr char kExec[] = "luna://org.webosbrew.hbchannel.service/exec";
 
 struct Reply {
   std::mutex mutex;
-  std::condition_variable changed;
   bool done = false;
 };
 
@@ -28,6 +25,9 @@ void Log(const char* event) {
   std::fprintf(stderr, "[YTAF media] widevine-ce tee-node %s\n", event);
   std::fflush(stderr);
 }
+
+// Not just present: the owner is set a moment after the node appears.
+bool NodeUsable() { return access(kNode, R_OK | W_OK) == 0; }
 
 // TVs with LG's own SoC reach the secure hardware through /dev/lg instead.
 bool HasLgDevices() {
@@ -45,7 +45,6 @@ bool OnReply(LSHandle*, LSMessage*, void* context) {
   auto* reply = static_cast<Reply*>(context);
   std::lock_guard<std::mutex> lock(reply->mutex);
   reply->done = true;
-  reply->changed.notify_all();
   return true;
 }
 }  // namespace
@@ -59,7 +58,7 @@ bool TeeNodeSettled() {
 
   std::lock_guard<std::mutex> call_lock(*call_mutex);
   if (settled) return true;
-  if (access(kNode, F_OK) == 0 || (!requested && HasLgDevices())) {
+  if (NodeUsable() || (!requested && HasLgDevices())) {
     if (requested) Log("created");
     return settled = true;
   }
@@ -77,15 +76,13 @@ bool TeeNodeSettled() {
                                      reply, &token, &error);
     LSErrorFree(&error);
     if (!sent) { Log("request-failed"); return settled = true; }
-    std::unique_lock<std::mutex> lock(reply->mutex);
-    reply->changed.wait_for(lock, std::chrono::seconds(3), [] { return reply->done; });
   }
   bool done;
   {
     std::lock_guard<std::mutex> lock(reply->mutex);
     done = reply->done;
   }
-  const bool present = access(kNode, F_OK) == 0;
+  const bool present = NodeUsable();
   if (!done && !present) return false;
   Log(present ? "created" : "not-created");
   return settled = true;

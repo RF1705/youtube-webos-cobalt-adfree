@@ -28,9 +28,9 @@ inline std::string TeeNodeCommand(const std::string& app_id) {
 // TVs only, but the CDM also needs it on MediaTek. On a rooted TV, ask the
 // Homebrew Channel once to add the node. Without root this changes nothing.
 //
-// Returns false while the request is still running: the service can take ten
-// seconds to start. Only the first call waits, for up to three seconds, so the
-// page is not blocked for longer. Ask again later in that case.
+// Never waits, so the start of the app is not delayed. Returns false while the
+// request is still running: the service can take ten seconds to start. Ask
+// again later in that case.
 bool TeeNodeSettled();
 
 }  // namespace ytaf_ce
