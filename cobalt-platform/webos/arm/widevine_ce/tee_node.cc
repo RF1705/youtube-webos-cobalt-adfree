@@ -50,28 +50,45 @@ bool OnReply(LSHandle*, LSMessage*, void* context) {
 }
 }  // namespace
 
-void EnsureTeeNode() {
-  if (access(kNode, F_OK) == 0 || HasLgDevices()) return;
-  const char* app_id = std::getenv("APPID");
-  const std::string command = TeeNodeCommand(app_id ? app_id : "");
-  LSHandle* bus = starboard::shared::webos::LgNativeAppBus();
-  if (command.empty() || !bus) { Log("unavailable"); return; }
-
-  // Never freed: a late reply may still arrive after the timeout.
+bool TeeNodeSettled() {
+  // Never freed: a late reply may still arrive at any time.
   static Reply* reply = new Reply;
-  const std::string payload = "{\"command\":\"" + command + "\"}";
-  LSError error;
-  LSErrorInit(&error);
-  LSMessageToken token = LSMESSAGE_TOKEN_INVALID;
-  const bool sent = LSCallOneReply(bus, kExec, payload.c_str(), OnReply, reply,
-                                   &token, &error);
-  LSErrorFree(&error);
-  if (!sent) { Log("request-failed"); return; }
-  {
+  static std::mutex* call_mutex = new std::mutex;
+  static bool requested = false;
+  static bool settled = false;
+
+  std::lock_guard<std::mutex> call_lock(*call_mutex);
+  if (settled) return true;
+  if (access(kNode, F_OK) == 0 || (!requested && HasLgDevices())) {
+    if (requested) Log("created");
+    return settled = true;
+  }
+  if (!requested) {
+    requested = true;
+    const char* app_id = std::getenv("APPID");
+    const std::string command = TeeNodeCommand(app_id ? app_id : "");
+    LSHandle* bus = starboard::shared::webos::LgNativeAppBus();
+    if (command.empty() || !bus) { Log("unavailable"); return settled = true; }
+    const std::string payload = "{\"command\":\"" + command + "\"}";
+    LSError error;
+    LSErrorInit(&error);
+    LSMessageToken token = LSMESSAGE_TOKEN_INVALID;
+    const bool sent = LSCallOneReply(bus, kExec, payload.c_str(), OnReply,
+                                     reply, &token, &error);
+    LSErrorFree(&error);
+    if (!sent) { Log("request-failed"); return settled = true; }
     std::unique_lock<std::mutex> lock(reply->mutex);
     reply->changed.wait_for(lock, std::chrono::seconds(3), [] { return reply->done; });
   }
-  Log(access(kNode, F_OK) == 0 ? "created" : "not-created");
+  bool done;
+  {
+    std::lock_guard<std::mutex> lock(reply->mutex);
+    done = reply->done;
+  }
+  const bool present = access(kNode, F_OK) == 0;
+  if (!done && !present) return false;
+  Log(present ? "created" : "not-created");
+  return settled = true;
 }
 
 }  // namespace ytaf_ce

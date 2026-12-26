@@ -15,7 +15,8 @@ namespace {
 int tee_node_calls = 0;
 }
 // The real one talks to the TV's system bus.
-void ytaf_ce::EnsureTeeNode() { ++tee_node_calls; }
+bool tee_node_settled = true;
+bool ytaf_ce::TeeNodeSettled() { ++tee_node_calls; return tee_node_settled; }
 
 namespace {
 void TeeNodeCommands() {
@@ -130,8 +131,15 @@ int main() {
   State none;
   assert(!SbMediaIsSupported(kSbMediaVideoCodecH264, kSbMediaAudioCodecAac, kWidevine));
   assert(Create(&none) == kSbDrmSystemInvalid);
-  assert(tee_node_calls == (std::getenv("YTAF_MOCK_NO_TEE") ? 1 : 0));
+  assert(tee_node_calls == (std::getenv("YTAF_MOCK_NO_TEE") ? 2 : 0));
 #else
+  // While the node is still being created nothing is offered, but a later
+  // query must succeed without restarting the app.
+  tee_node_settled = false;
+  State early;
+  assert(!SbMediaIsSupported(kSbMediaVideoCodecH264, kSbMediaAudioCodecAac, kWidevine));
+  assert(Create(&early) == kSbDrmSystemInvalid);
+  tee_node_settled = true;
   // Always active: no environment variable or launch parameter involved.
   assert(SbMediaIsSupported(kSbMediaVideoCodecH264, kSbMediaAudioCodecAac, kWidevine));
   assert(SbMediaIsSupported(kSbMediaVideoCodecVp9, kSbMediaAudioCodecAac, kWidevine));
@@ -155,6 +163,6 @@ int main() {
   DecryptOne(b);
   delete b;
   QueuedRequests();
-  assert(tee_node_calls == 1);
+  assert(tee_node_calls > 1);
 #endif
 }

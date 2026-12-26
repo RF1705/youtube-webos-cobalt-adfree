@@ -349,8 +349,9 @@ bool Probe() {
   return status == Cdm::kSuccess && !out.empty();
 }
 bool Ready() {
-  static const bool ready = DeviceLibrary().usable &&
-      (EnsureTeeNode(), Runtime().Call(Probe));
+  // Do not touch the CDM before the node is settled; the probe runs once.
+  if (!DeviceLibrary().usable || !TeeNodeSettled()) return false;
+  static const bool ready = Runtime().Call(Probe);
   return ready;
 }
 
