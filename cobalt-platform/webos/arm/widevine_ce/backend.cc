@@ -4,6 +4,7 @@
 // sostk/webos-wpe-browser. Hardware-secure output is unavailable; a CDM policy
 // rejection is reported, never bypassed.
 #include "cdm.h"
+#include "private_directory.h"
 #include "tee_node.h"
 #include "starboard/drm.h"
 #include "starboard/export.h"
@@ -71,8 +72,10 @@ struct Library {
     auto get_version = reinterpret_cast<const char* (*)()>(dlsym(lib, "_ZN8widevine3Cdm7versionEv"));
     if (!init || !create || !get_version) { Log("missing-ce-exports"); return; }
     version = get_version();
-    // cdm.h describes this vtable only; other versions would crash.
-    if (!version || std::strcmp(version, "16.3.0") != 0) { Log("unsupported-ce-abi"); return; }
+    // cdm.h describes the 16.x vtable: 16.3 on webOS 6 (tested) and 16.4 on
+    // webOS 22/23 (untested). 14, 15 and 17 differ and would crash.
+    if (!version || (std::strncmp(version, "16.3.", 5) != 0 &&
+                     std::strncmp(version, "16.4.", 5) != 0)) { Log("unsupported-ce-abi"); return; }
     usable = true;
   }
 };
@@ -281,16 +284,8 @@ class Host final : public Cdm::IStorage, public Cdm::IClock, public Cdm::ITimer 
 #else
     char dir[4096] = {};
     if (!SbSystemGetPath(kSbSystemPathStorageDirectory, dir, sizeof(dir)) || !dir[0]) return false;
-    std::string path = std::string(dir) + "/ytaf-widevine-ce-v16";
-    if (mkdir(path.c_str(), 0700) != 0 && errno != EEXIST) return false;
-    directory_ = open(path.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
-    struct stat st{};
-    if (directory_ < 0) return false;
-    if (fstat(directory_, &st) != 0 || !S_ISDIR(st.st_mode) ||
-        st.st_uid != geteuid() || (st.st_mode & 0077) != 0) {
-      ::close(directory_); directory_ = -1; return false;
-    }
-    return true;
+    directory_ = OpenPrivateDirectory(std::string(dir) + "/ytaf-widevine-ce-v16");
+    return directory_ >= 0;
 #endif
   }
   void Run() {
@@ -349,8 +344,9 @@ bool Probe() {
   return status == Cdm::kSuccess && !out.empty();
 }
 bool Ready() {
-  static const bool ready = DeviceLibrary().usable &&
-      (EnsureTeeNode(), Runtime().Call(Probe));
+  // Do not touch the CDM before the node is settled; the probe runs once.
+  if (!DeviceLibrary().usable || !TeeNodeSettled()) return false;
+  static const bool ready = Runtime().Call(Probe);
   return ready;
 }
 

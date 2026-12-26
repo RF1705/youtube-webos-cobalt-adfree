@@ -76,6 +76,9 @@ class Fake final : public Cdm {
 Cdm::Status Cdm::initialize(SecureOutputType out, const ClientInfo&, IStorage*, IClock*, ITimer*, LogLevel) {
   return out == kNoSecureOutput ? kSuccess : kNotSupported;
 }
-const char* Cdm::version() { return "16.3.0"; }
+const char* Cdm::version() {
+  const char* version = std::getenv("YTAF_MOCK_VERSION");
+  return version ? version : "16.3.0";
+}
 Cdm* Cdm::create(IEventListener* listener, IStorage*, bool) { return new Fake(listener); }
 }

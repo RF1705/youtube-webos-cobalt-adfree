@@ -1,4 +1,5 @@
 #include "starboard/media.h"
+#include "widevine_ce/private_directory.h"
 #include "widevine_ce/tee_node.h"
 #include "starboard/shared/starboard/drm/drm_system_internal.h"
 #include <cassert>
@@ -15,9 +16,35 @@ namespace {
 int tee_node_calls = 0;
 }
 // The real one talks to the TV's system bus.
-void ytaf_ce::EnsureTeeNode() { ++tee_node_calls; }
+bool tee_node_settled = true;
+bool ytaf_ce::TeeNodeSettled() { ++tee_node_calls; return tee_node_settled; }
 
 namespace {
+void PrivateDirectory() {
+  char base[] = "/tmp/ytaf-ce-XXXXXX";
+  assert(mkdtemp(base));
+  const std::string dir = std::string(base) + "/cdm";
+  const std::string link = std::string(base) + "/link";
+  struct stat st{};
+  // First start, then the 0777 webOS leaves after an install or a restart.
+  for (int start = 0; start < 2; ++start) {
+    const int fd = ytaf_ce::OpenPrivateDirectory(dir);
+    assert(fd >= 0 && fstat(fd, &st) == 0 && (st.st_mode & 0777) == 0700);
+    close(fd);
+    assert(chmod(dir.c_str(), 0777) == 0);
+  }
+  assert(symlink(dir.c_str(), link.c_str()) == 0);
+  assert(ytaf_ce::OpenPrivateDirectory(link) == -1);
+  assert(unlink(link.c_str()) == 0 && rmdir(dir.c_str()) == 0 && rmdir(base) == 0);
+}
+
+void TeeNodeWaits() {
+  using ytaf_ce::TeeNodeWaitMs;
+  assert(TeeNodeWaitMs(0) == 0 && TeeNodeWaitMs(4999) == 0);
+  assert(TeeNodeWaitMs(5000) == 10000 && TeeNodeWaitMs(12000) == 3000);
+  assert(TeeNodeWaitMs(15000) == 0 && TeeNodeWaitMs(3600000) == 0);
+}
+
 void TeeNodeCommands() {
   using ytaf_ce::TeeNodeCommand;
   for (const char* bad : {"", "..", "a..b", ".a", "a/b", "a b", "a;b", "a$b", "a'b", "a\"b", "A"})
@@ -125,13 +152,22 @@ void QueuedRequests() {
 
 int main() {
   TeeNodeCommands();
+  TeeNodeWaits();
+  PrivateDirectory();
 #ifdef YTAF_TEST_NO_CDM
   // Also covers a present CDM that cannot reach the secure hardware.
   State none;
   assert(!SbMediaIsSupported(kSbMediaVideoCodecH264, kSbMediaAudioCodecAac, kWidevine));
   assert(Create(&none) == kSbDrmSystemInvalid);
-  assert(tee_node_calls == (std::getenv("YTAF_MOCK_NO_TEE") ? 1 : 0));
+  assert(tee_node_calls == (std::getenv("YTAF_MOCK_NO_TEE") ? 2 : 0));
 #else
+  // While the node is still being created nothing is offered, but a later
+  // query must succeed without restarting the app.
+  tee_node_settled = false;
+  State early;
+  assert(!SbMediaIsSupported(kSbMediaVideoCodecH264, kSbMediaAudioCodecAac, kWidevine));
+  assert(Create(&early) == kSbDrmSystemInvalid);
+  tee_node_settled = true;
   // Always active: no environment variable or launch parameter involved.
   assert(SbMediaIsSupported(kSbMediaVideoCodecH264, kSbMediaAudioCodecAac, kWidevine));
   assert(SbMediaIsSupported(kSbMediaVideoCodecVp9, kSbMediaAudioCodecAac, kWidevine));
@@ -155,6 +191,6 @@ int main() {
   DecryptOne(b);
   delete b;
   QueuedRequests();
-  assert(tee_node_calls == 1);
+  assert(tee_node_calls > 1);
 #endif
 }

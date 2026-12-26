@@ -48,6 +48,11 @@ provisioning request (status 99999).
 
 Not verified: VP9 and resolutions above 1080p, and other TV models.
 
+CDM versions by webOS release, from webosbrew's firmware data: 4.5 has 14.0,
+5 has 15.1, 6 has 16.3, 22 and 23 have 16.4, 24 and later have 17.1. The app
+accepts 16.3 and 16.4. 16.4 exports the same entry points but is untested; the
+others have a different interface, and the app then offers no Widevine.
+
 ## Checking it on a TV
 
 Start the app normally, play a protected video, then run:
