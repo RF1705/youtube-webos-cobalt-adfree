@@ -1,4 +1,5 @@
 #include "starboard/media.h"
+#include "widevine_ce/tee_node.h"
 #include "starboard/shared/starboard/drm/drm_system_internal.h"
 #include <cassert>
 #include <chrono>
@@ -11,6 +12,20 @@
 extern "C" bool SbMediaIsSupported(SbMediaVideoCodec, SbMediaAudioCodec, const char*);
 
 namespace {
+int tee_node_calls = 0;
+}
+// The real one talks to the TV's system bus.
+void ytaf_ce::EnsureTeeNode() { ++tee_node_calls; }
+
+namespace {
+void TeeNodeCommands() {
+  using ytaf_ce::TeeNodeCommand;
+  for (const char* bad : {"", "..", "a..b", ".a", "a/b", "a b", "a;b", "a$b", "a'b", "a\"b", "A"})
+    assert(TeeNodeCommand(bad).empty());
+  const std::string command = TeeNodeCommand("youtube.leanback.v4-pjtr");
+  assert(command.find("d=/var/palm/jail/youtube.leanback.v4-pjtr/dev; ") == 0);
+  assert(command.find_first_of("\"\\\n") == std::string::npos);
+}
 struct State {
   std::mutex m; std::condition_variable cv; int phase = 0;
   std::string id;
@@ -109,10 +124,13 @@ void QueuedRequests() {
 }  // namespace
 
 int main() {
+  TeeNodeCommands();
 #ifdef YTAF_TEST_NO_CDM
+  // Also covers a present CDM that cannot reach the secure hardware.
   State none;
   assert(!SbMediaIsSupported(kSbMediaVideoCodecH264, kSbMediaAudioCodecAac, kWidevine));
   assert(Create(&none) == kSbDrmSystemInvalid);
+  assert(tee_node_calls == (std::getenv("YTAF_MOCK_NO_TEE") ? 1 : 0));
 #else
   // Always active: no environment variable or launch parameter involved.
   assert(SbMediaIsSupported(kSbMediaVideoCodecH264, kSbMediaAudioCodecAac, kWidevine));
@@ -137,5 +155,6 @@ int main() {
   DecryptOne(b);
   delete b;
   QueuedRequests();
+  assert(tee_node_calls == 1);
 #endif
 }

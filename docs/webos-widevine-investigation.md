@@ -18,10 +18,16 @@ Only decryption runs in software; video decoding stays in hardware.
   (AES-CTR) only.
 - Robustness may be empty, `SW_SECURE_CRYPTO` or `SW_SECURE_DECODE`, the same
   set webos-wpe-browser gets from WebKit. `HW_SECURE_*` is refused. YouTube's
-  startup check asks for VP9 with `HW_SECURE_ALL` or `SW_SECURE_DECODE`, so
-  build 09a68de, which had neither VP9 nor `SW_SECURE_DECODE`, was turned down.
+  startup check asks for VP9 with `HW_SECURE_ALL` or `SW_SECURE_DECODE`; for
+  playback it falls back to a request without robustness.
   The license server still sees the CDM's real security level and decides.
-- Without the library, or with another CDM version, no DRM is advertised.
+- Without the library, with another CDM version, or when the CDM cannot reach
+  the TV's secure hardware, no DRM is advertised. The app checks this once per
+  start (`probe status=0` in the log means it works).
+- The CDM needs `/dev/tee0` on MediaTek TVs, but LG's sandbox rules expose it to
+  native developer apps on Realtek TVs only. On a rooted TV the app asks the
+  Homebrew Channel (`exec`) to add the node to its own sandbox; see
+  `widevine_ce/tee_node.h`. Without root such a TV has no Widevine in this app.
 - Several MediaKeys may exist at once, as YouTube creates overlapping ones.
 - The CDM's files live in the app's private storage directory. Certificates of
   other applications are neither read nor copied.
@@ -32,11 +38,15 @@ One step differs from webos-wpe-browser: the device certificate request goes
 through the application as an EME `individualization-request`, as in upstream
 Cobalt. The app contains no provisioning address or API key.
 
-## Not yet verified
+## Verified on a TV
 
-- Whether YouTube answers the individualization request on this TV.
-- Whether YouTube grants licenses for software output, and up to which
-  resolution.
+On an OLED65B19LA (MediaTek MT5889, webOS 6, rooted), build 09a68de played a
+protected YouTube video in 1080p H.264: YouTube answered the individualization
+request and granted a license for software output. With `/dev/tee0` removed from
+the sandbox the same video stayed black, as the CDM could not create the
+provisioning request (status 99999).
+
+Not verified: VP9 and resolutions above 1080p, and other TV models.
 
 ## Checking it on a TV
 

@@ -81,4 +81,9 @@ flags=(-std=c++14 -Wall -Wextra -Werror -fno-exceptions -fno-rtti "-I$include" "
 "${CXX:-c++}" "${flags[@]}" "-DYTAF_CE_TEST_LIBRARY=\"$build/missing.so\"" -DYTAF_TEST_NO_CDM \
   scripts/test-webos-widevine-ce.cc "$platform/widevine_ce/backend.cc" -pthread -ldl -o "$build/ce-missing"
 "$build/ce-missing"
+
+# The same holds for a CDM that cannot reach the secure hardware.
+"${CXX:-c++}" "${flags[@]}" "-DYTAF_CE_TEST_LIBRARY=\"$build/ce-mock.so\"" -DYTAF_TEST_NO_CDM \
+  scripts/test-webos-widevine-ce.cc "$platform/widevine_ce/backend.cc" -pthread -ldl -o "$build/ce-no-tee"
+YTAF_MOCK_NO_TEE=1 "$build/ce-no-tee"
 echo "Widevine CE adapter tests passed"

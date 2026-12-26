@@ -4,6 +4,7 @@
 // sostk/webos-wpe-browser. Hardware-secure output is unavailable; a CDM policy
 // rejection is reported, never bypassed.
 #include "cdm.h"
+#include "tee_node.h"
 #include "starboard/drm.h"
 #include "starboard/export.h"
 #include "starboard/media.h"
@@ -318,6 +319,41 @@ class Host final : public Cdm::IStorage, public Cdm::IClock, public Cdm::ITimer 
 };
 Host& Runtime() { static Host* host = new Host; return *host; }
 
+struct NoEvents final : public Cdm::IEventListener {
+  void onMessage(const std::string&, Cdm::MessageType, const std::string&) override {}
+  void onKeyStatusesChange(const std::string&, bool) override {}
+  void onRemoveComplete(const std::string&) override {}
+  void onDeferredComplete(const std::string&, Cdm::Status) override {}
+  void onDirectIndividualizationRequest(const std::string&, const std::string&) override {}
+};
+
+// Whether the CDM reaches the TV's secure hardware. Loading and initializing
+// succeed without it; only provisioning and sessions fail. YouTube would then
+// retry forever on a black screen, so Widevine must not be offered at all.
+bool Probe() {
+  if (!Runtime().Initialize()) return false;
+  static NoEvents* events = new NoEvents;
+  Cdm* cdm = Runtime().New(events);
+  if (!cdm) { Log("probe-no-instance"); return false; }
+  std::string out;
+  Cdm::Status status;
+  if (cdm->isProvisioned()) {
+    status = cdm->createSession(Cdm::kTemporary, &out);
+    if (status == Cdm::kSuccess) cdm->close(out);
+  } else {
+    status = cdm->getProvisioningRequest(&out);
+  }
+  Runtime().cancel(cdm);
+  delete cdm;
+  Log("probe", status);
+  return status == Cdm::kSuccess && !out.empty();
+}
+bool Ready() {
+  static const bool ready = DeviceLibrary().usable &&
+      (EnsureTeeNode(), Runtime().Call(Probe));
+  return ready;
+}
+
 class Adapter final : public SbDrmSystemPrivate, public Cdm::IEventListener {
   struct Session {
     std::string public_id;
@@ -566,7 +602,8 @@ class Adapter final : public SbDrmSystemPrivate, public Cdm::IEventListener {
 }  // namespace ytaf_ce
 
 // H.264 and VP9 with AAC or Opus, CENC (AES-CTR) only. Without a compatible
-// device CDM nothing is advertised, so the application can fall back as before.
+// and working device CDM nothing is advertised, so the application can fall
+// back as before.
 extern "C" SB_EXPORT bool SbMediaIsSupported(SbMediaVideoCodec video,
     SbMediaAudioCodec audio, const char* key_system) {
   return ytaf_ce::IsWidevine(key_system) &&
@@ -574,14 +611,15 @@ extern "C" SB_EXPORT bool SbMediaIsSupported(SbMediaVideoCodec video,
        video == kSbMediaVideoCodecVp9) &&
       (audio == kSbMediaAudioCodecNone || audio == kSbMediaAudioCodecAac ||
        audio == kSbMediaAudioCodecOpus) &&
-      ytaf_ce::DeviceLibrary().usable;
+      ytaf_ce::Ready();
 }
 
 SbDrmSystem SbDrmCreateSystem(const char* key_system, void* context,
     SbDrmSessionUpdateRequestFunc request, SbDrmSessionUpdatedFunc updated,
     SbDrmSessionKeyStatusesChangedFunc keys, SbDrmServerCertificateUpdatedFunc cert,
     SbDrmSessionClosedFunc closed) {
-  if (!ytaf_ce::IsWidevine(key_system) || !request || !updated || !keys || !cert || !closed)
+  if (!ytaf_ce::IsWidevine(key_system) || !request || !updated || !keys || !cert || !closed ||
+      !ytaf_ce::Ready())
     return kSbDrmSystemInvalid;
   // Players may overlap: each system owns its CDM instance and sessions.
   auto* adapter = new (std::nothrow) ytaf_ce::Adapter(context, request, updated, keys, cert, closed);

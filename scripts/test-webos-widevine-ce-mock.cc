@@ -15,7 +15,11 @@ class Fake final : public Cdm {
   Status getResourceRatingTier(uint32_t*) override { return kNotSupported; }
   Status getOemCryptoBuildInfo(std::string*) override { return kNotSupported; }
   bool isProvisioned() override { return provisioned_; }
-  Status getProvisioningRequest(std::string* request) override {*request = "mock-provisioning"; return kSuccess;}
+  Status getProvisioningRequest(std::string* request) override {
+    // As seen on a TV whose sandbox has no /dev/tee0.
+    if (std::getenv("YTAF_MOCK_NO_TEE")) return kUnexpectedError;
+    *request = "mock-provisioning"; return kSuccess;
+  }
   Status handleProvisioningResponse(const std::string& response) override {
     if (response != "mock-provisioned") return kTypeError;
     provisioned_ = true; return kSuccess;

@@ -57,7 +57,7 @@ index 0e64ca9e8..ce2e0947b 100644
 diff --git a/starboard/linux/shared/BUILD.gn b/starboard/linux/shared/BUILD.gn
 --- a/starboard/linux/shared/BUILD.gn
 +++ b/starboard/linux/shared/BUILD.gn
-@@ -426,17 +426,17 @@
+@@ -426,17 +426,18 @@
        "//third_party/internal/ce_cdm/cdm:widevine_ce_cdm_static",
      ]
    } else {
@@ -74,6 +74,7 @@ diff --git a/starboard/linux/shared/BUILD.gn b/starboard/linux/shared/BUILD.gn
 -      "//starboard/shared/stub/media_is_supported.cc",
 -    ]
 +      "//starboard/webos/arm/widevine_ce/backend.cc",
++      "//starboard/webos/arm/widevine_ce/tee_node.cc",
 +      "//starboard/shared/starboard/drm/drm_close_session.cc",
 +      "//starboard/shared/starboard/drm/drm_destroy_system.cc",
 +      "//starboard/shared/starboard/drm/drm_generate_session_update_request.cc",
