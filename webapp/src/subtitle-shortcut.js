@@ -1,20 +1,10 @@
 let pendingToggle = false;
 
-function isEditableTarget(target) {
-  if (!target) return false;
-
-  const tagName = (target.tagName || '').toUpperCase();
-  return (
-    tagName === 'INPUT' ||
-    tagName === 'TEXTAREA' ||
-    tagName === 'SELECT' ||
-    target.isContentEditable === true
-  );
-}
-
 function isPlayerPage() {
   const body = document.body;
-  if (!body) return false;
+  if (!body || !body.classList || typeof body.classList.contains !== 'function') {
+    return true;
+  }
 
   return (
     body.classList.contains('WEB_PAGE_TYPE_WATCH') ||
@@ -190,23 +180,11 @@ export function createAutoSubtitleAccess(doc) {
   };
 }
 
-export function isSubtitleShortcut(evt) {
-  if (!evt || evt.type !== 'keydown' || evt.repeat) return false;
-  if (isEditableTarget(evt.target) || !isPlayerPage()) return false;
-
-  return (
-    evt.key === '0' ||
-    evt.code === 'Digit0' ||
-    evt.keyCode === 48 ||
-    evt.which === 48
-  );
-}
-
 export function toggleSubtitles(notify) {
   const showNotification =
     typeof notify === 'function' ? notify : () => {};
 
-  if (!document.querySelector('video')) return false;
+  if (!isPlayerPage() || !document.querySelector('video')) return false;
 
   // A manual shortcut takes precedence over any pending automatic attempt.
   if (typeof window !== 'undefined' && typeof window.__ytafCancelAutoSubtitles === 'function') {

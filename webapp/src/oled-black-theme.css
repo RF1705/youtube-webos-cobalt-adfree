@@ -129,14 +129,23 @@ html.ytaf-oled-black .ytaf-ui-container .ytaf-ui-version {
 }
 
 html.ytaf-oled-black .ytaf-ui-container .toggler-wrapper,
-html.ytaf-oled-black .ytaf-ui-container .choice-wrapper {
+html.ytaf-oled-black .ytaf-ui-container .choice-wrapper,
+html.ytaf-oled-black .ytaf-ui-container .ytaf-info-row,
+html.ytaf-oled-black .ytaf-ui-container .ytaf-range-wrapper {
   background-color: #000000 !important;
 }
 
 html.ytaf-oled-black .ytaf-ui-container .toggler-wrapper.ytaf-focused,
-html.ytaf-oled-black .ytaf-ui-container .choice-wrapper.ytaf-focused {
+html.ytaf-oled-black .ytaf-ui-container .choice-wrapper.ytaf-focused,
+html.ytaf-oled-black .ytaf-ui-container .ytaf-info-row:focus,
+html.ytaf-oled-black .ytaf-ui-container .ytaf-range-wrapper.ytaf-focused {
   background-color: rgba(68, 204, 102, 0.16) !important;
   border-color: rgba(68, 204, 102, 0.9) !important;
+}
+
+html.ytaf-oled-black .ytaf-ui-container .ytaf-range-wrapper.ytaf-range-editing {
+  background-color: rgba(68, 204, 102, 0.28) !important;
+  border-color: #a4ffbf !important;
 }
 
 html.ytaf-oled-black .ytaf-notification-container .message {

@@ -86,7 +86,7 @@ test('no prompt intercepts OK while the settings menu is open or during seeking'
   assert.equal(video.currentTime,11);
 });
 
-test('manualSkipOrHighlight skips segment in markers mode, confirms prompts, and jumps to highlight otherwise', () => {
+test('manualSkipOrHighlight skips segment in markers mode, confirms prompts, jumps to highlight, and returns none when nothing to skip', () => {
   const markers = setup('markers');
   markers.config.sponsorBlockExcludedChannels = [{id:channelId,name:'Excluded'}];
   assert.equal(markers.controller.manualSkipOrHighlight(), 'skipped');
@@ -104,11 +104,101 @@ test('manualSkipOrHighlight skips segment in markers mode, confirms prompts, and
   hl.controller.highlightTime = 42.5;
   assert.equal(hl.controller.manualSkipOrHighlight(), 'highlight');
   assert.equal(hl.video.currentTime, 42.5);
-  assert.equal(hl.controller.manualSkipOrHighlight(), false);
+  assert.equal(hl.controller.manualSkipOrHighlight(), 'none');
 
   const empty = setup('auto');
   empty.video.currentTime = 5;
   empty.controller.highlightTime = null;
-  assert.equal(empty.controller.manualSkipOrHighlight(), false);
+  assert.equal(empty.controller.manualSkipOrHighlight(), 'none');
   assert.equal(empty.video.currentTime, 5);
+
+  // Outside an active playback session, return false without showing a toast.
+  empty.video.ended = true;
+  assert.equal(empty.controller.manualSkipOrHighlight(), false);
+});
+
+test('start registers hashchange, yt-navigate-finish, config, and UI visibility listeners and destroy removes them cleanly', () => {
+  const winListeners = [];
+  const docListeners = [];
+  const track = (list) => ({
+    addEventListener(type, fn, capture = false) {
+      list.push({ type, fn, capture: Boolean(capture) });
+    },
+    removeEventListener(type, fn, capture = false) {
+      const idx = list.findIndex(
+        (entry) => entry.type === type && entry.fn === fn && entry.capture === Boolean(capture)
+      );
+      if (idx >= 0) list.splice(idx, 1);
+    }
+  });
+
+  const config = { enableSponsorBlock: false, sponsorBlockActions: {}, sponsorBlockExcludedChannels: [] };
+  const windowMock = {
+    ...track(winListeners),
+    location: { hash: '#/browse' },
+    clearTimeout() {},
+    setTimeout: () => 1,
+    clearInterval() {},
+    setInterval: () => 1,
+    cancelAnimationFrame() {},
+    requestAnimationFrame: () => 1
+  };
+  const documentMock = {
+    ...track(docListeners),
+    body: { classList: { contains: () => false } },
+    getElementById: () => null,
+    querySelector: () => null,
+    querySelectorAll: () => []
+  };
+
+  const ctx = vm.createContext({
+    ...policy,
+    window: windowMock,
+    document: documentMock,
+    getSponsorBlockSkipTarget,
+    configRead: (name) => config[name],
+    showNotification() {},
+    text: (_, key) => key,
+    categoryConfig: { sponsor: 'legacySponsor' },
+    categoryColors: {},
+    isNativeBackgroundOverlayActive: () => false
+  });
+  vm.runInContext(
+    source.slice(source.indexOf('function categoryLabel'), source.indexOf('function getVideoDuration')) +
+      source.slice(source.indexOf('class SponsorBlockController')) +
+      '\nthis.controller = new SponsorBlockController();',
+    ctx
+  );
+
+  const controller = ctx.controller;
+  controller.start();
+
+  assert.equal(winListeners.length, 1);
+  assert.equal(winListeners[0].type, 'hashchange');
+  assert.equal(winListeners[0].capture, true);
+
+  assert.deepEqual(
+    docListeners.map(({ type, capture }) => ({ type, capture })),
+    [
+      { type: 'yt-navigate-finish', capture: true },
+      { type: 'ytaf-config-changed', capture: true },
+      { type: 'ytaf-ui-visibility-changed', capture: false }
+    ]
+  );
+
+  // Verify the UI visibility listener actually toggles promptUiBlocked before destroy().
+  const uiVisEntry = docListeners.find((entry) => entry.type === 'ytaf-ui-visibility-changed');
+  uiVisEntry.fn({ detail: { open: true } });
+  assert.equal(controller.promptUiBlocked, true);
+  uiVisEntry.fn({ detail: { open: false } });
+  assert.equal(controller.promptUiBlocked, false);
+
+  controller.destroy();
+
+  assert.equal(winListeners.length, 0);
+  assert.equal(docListeners.length, 0);
+  assert.equal(controller.hashChangeHandler, null);
+  assert.equal(controller.navigateFinishHandler, null);
+  assert.equal(controller.configChangeHandler, null);
+  assert.equal(controller.uiVisibilityChangeHandler, null);
 });
