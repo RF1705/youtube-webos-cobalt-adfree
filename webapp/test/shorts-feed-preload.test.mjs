@@ -105,3 +105,201 @@ test('preload removes video ad fields and reel ad entries', () => {
   assert.deepEqual(result.playerAds, []);
   assert.deepEqual(result.contents.items, [normal]);
 });
+
+function createPreloadContext({
+  enableShorts = true,
+  enableAdBlock = true,
+  enableDeArrow = false,
+  windowInit = {}
+} = {}) {
+  const win = { ...windowInit };
+  const context = vm.createContext({
+    ...filters,
+    ...adFilters,
+    rememberChannel,
+    stripSponsoredQrCodePopups,
+    HIDE_ENDSCREEN_CARDS_CONFIG_KEY,
+    stripEndscreenCards,
+    configRead: (key) => {
+      if (key === 'enableShorts') return enableShorts;
+      if (key === 'enableAdBlock') return enableAdBlock;
+      if (key === 'enableDeArrow') return enableDeArrow;
+      return false;
+    },
+    document: { querySelector: () => null },
+    window: win,
+    console: { info() {}, log() {}, warn() {}, error() {} }
+  });
+  vm.runInContext(
+    source.slice(source.indexOf('if (!window.__ytafPreloadExecuted)')),
+    context
+  );
+  return { context, win };
+}
+
+function coldStartHomePayload() {
+  return {
+    contents: {
+      tvBrowseRenderer: {
+        content: {
+          tvSurfaceContentRenderer: {
+            content: {
+              sectionListRenderer: {
+                contents: [
+                  {
+                    shelfRenderer: {
+                      title: { simpleText: 'Recommended' },
+                      content: {
+                        horizontalListRenderer: {
+                          selectedIndex: 0,
+                          items: [
+                            {
+                              tileRenderer: {
+                                contentType: 'TILE_CONTENT_TYPE_VIDEO_AD',
+                                contentId: 'sponsored-home-1'
+                              }
+                            },
+                            normal,
+                            shortTile
+                          ]
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  };
+}
+
+test('preload removes Home #1 TILE_CONTENT_TYPE_VIDEO_AD via JSON.parse and respects enableAdBlock=false', () => {
+  const { context } = createPreloadContext({ enableAdBlock: true, enableShorts: true });
+  context.input = JSON.stringify(coldStartHomePayload());
+  const filtered = JSON.parse(vm.runInContext('JSON.stringify(JSON.parse(input))', context));
+  const list =
+    filtered.contents.tvBrowseRenderer.content.tvSurfaceContentRenderer.content
+      .sectionListRenderer.contents[0].shelfRenderer.content.horizontalListRenderer;
+  assert.deepEqual(list.items, [normal, shortTile]);
+  assert.equal(list.selectedIndex, 0);
+
+  const disabled = createPreloadContext({ enableAdBlock: false, enableShorts: true });
+  disabled.context.input = JSON.stringify(coldStartHomePayload());
+  const untouched = JSON.parse(
+    vm.runInContext('JSON.stringify(JSON.parse(input))', disabled.context)
+  );
+  const untouchedItems =
+    untouched.contents.tvBrowseRenderer.content.tvSurfaceContentRenderer.content
+      .sectionListRenderer.contents[0].shelfRenderer.content
+      .horizontalListRenderer.items;
+  assert.equal(untouchedItems.length, 3);
+  assert.equal(untouchedItems[0].tileRenderer.contentType, 'TILE_CONTENT_TYPE_VIDEO_AD');
+});
+
+test('preload filters window.pendingEarlyBrowse assigned after startup without breaking Promise semantics', async () => {
+  const { win } = createPreloadContext({ enableAdBlock: true, enableShorts: false });
+  const descriptor = Object.getOwnPropertyDescriptor(win, 'pendingEarlyBrowse');
+  assert.equal(descriptor.configurable, true);
+
+  const payload = coldStartHomePayload();
+  win.pendingEarlyBrowse = Promise.resolve({ response: payload, source: 'early' });
+  const resolved = await win.pendingEarlyBrowse;
+  assert.equal(resolved.source, 'early');
+  assert.deepEqual(
+    resolved.response.contents.tvBrowseRenderer.content.tvSurfaceContentRenderer
+      .content.sectionListRenderer.contents[0].shelfRenderer.content
+      .horizontalListRenderer.items,
+    [normal]
+  );
+
+  // Supports resetting/deleting safely
+  win.pendingEarlyBrowse = null;
+  assert.equal(win.pendingEarlyBrowse, null);
+  assert.equal(delete win.pendingEarlyBrowse, true);
+});
+
+test('preload filters window.pendingEarlyBrowse already present before preload runs', async () => {
+  const payload = coldStartHomePayload();
+  const { win } = createPreloadContext({
+    enableAdBlock: true,
+    enableShorts: true,
+    windowInit: { pendingEarlyBrowse: Promise.resolve({ response: payload }) }
+  });
+
+  const resolved = await win.pendingEarlyBrowse;
+  const items =
+    resolved.response.contents.tvBrowseRenderer.content.tvSurfaceContentRenderer
+      .content.sectionListRenderer.contents[0].shelfRenderer.content
+      .horizontalListRenderer.items;
+  assert.deepEqual(items, [normal, shortTile]);
+});
+
+test('preload filters inline window.ytInitialData object literals and keeps descriptor configurable', () => {
+  const { win } = createPreloadContext({ enableAdBlock: true, enableShorts: true });
+  const descriptor = Object.getOwnPropertyDescriptor(win, 'ytInitialData');
+  assert.equal(descriptor.configurable, true);
+
+  const payload = coldStartHomePayload();
+  win.ytInitialData = payload;
+  const items =
+    win.ytInitialData.contents.tvBrowseRenderer.content.tvSurfaceContentRenderer
+      .content.sectionListRenderer.contents[0].shelfRenderer.content
+      .horizontalListRenderer.items;
+  assert.deepEqual(items, [normal, shortTile]);
+
+  win.ytInitialData = null;
+  assert.equal(win.ytInitialData, null);
+});
+
+test('preload handles non-configurable window.ytInitialData safely and avoids double-filtering parsed responses', async () => {
+  const preExisting = coldStartHomePayload();
+  const win = {};
+  Object.defineProperty(win, 'ytInitialData', {
+    configurable: false,
+    enumerable: true,
+    writable: false,
+    value: preExisting
+  });
+
+  let deArrowCalls = 0;
+  win.__ytafDeArrowResponse = () => {
+    deArrowCalls += 1;
+  };
+
+  const context = vm.createContext({
+    ...filters,
+    ...adFilters,
+    rememberChannel,
+    stripSponsoredQrCodePopups,
+    HIDE_ENDSCREEN_CARDS_CONFIG_KEY,
+    stripEndscreenCards,
+    configRead: (key) => key === 'enableAdBlock' || key === 'enableDeArrow',
+    document: { querySelector: () => null },
+    window: win,
+    console: { info() {}, log() {}, warn() {}, error() {} }
+  });
+  vm.runInContext(
+    source.slice(source.indexOf('if (!window.__ytafPreloadExecuted)')),
+    context
+  );
+
+  // Non-configurable ytInitialData was still filtered in place without throwing
+  assert.deepEqual(
+    preExisting.contents.tvBrowseRenderer.content.tvSurfaceContentRenderer
+      .content.sectionListRenderer.contents[0].shelfRenderer.content
+      .horizontalListRenderer.items,
+    [normal]
+  );
+
+  // Response parsed through JSON.parse is deduplicated when wrapped in pendingEarlyBrowse
+  deArrowCalls = 0;
+  context.input = JSON.stringify(coldStartHomePayload());
+  const parsed = vm.runInContext('JSON.parse(input)', context);
+  win.pendingEarlyBrowse = Promise.resolve({ response: parsed });
+  await win.pendingEarlyBrowse;
+  assert.equal(deArrowCalls, 1);
+});
+

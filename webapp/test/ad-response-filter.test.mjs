@@ -1,0 +1,394 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  stripAdditionalYouTubeAds,
+  stripYouTubeAds
+} from '../src/ad-response-filter.mjs';
+
+function videoTile(id, extra = {}) {
+  return {
+    tileRenderer: {
+      style: 'TILE_STYLE_YTLR_DEFAULT',
+      contentType: 'TILE_CONTENT_TYPE_VIDEO',
+      contentId: id,
+      metadata: {
+        tileMetadataRenderer: {
+          title: { simpleText: `Video ${id}` }
+        }
+      },
+      onSelectCommand: { watchEndpoint: { videoId: id } },
+      ...extra
+    }
+  };
+}
+
+function shelf(title, items, extraList = {}, extraShelf = {}) {
+  return {
+    shelfRenderer: {
+      title: { simpleText: title },
+      ...extraShelf,
+      content: {
+        horizontalListRenderer: {
+          ...extraList,
+          items
+        }
+      }
+    }
+  };
+}
+
+function homeResponse(contents, header) {
+  return {
+    contents: {
+      tvBrowseRenderer: {
+        content: {
+          tvSurfaceContentRenderer: {
+            ...(header ? { header } : {}),
+            content: {
+              sectionListRenderer: {
+                contents
+              }
+            }
+          }
+        }
+      }
+    }
+  };
+}
+
+function homeRows(response) {
+  return response.contents.tvBrowseRenderer.content.tvSurfaceContentRenderer
+    .content.sectionListRenderer.contents;
+}
+
+test('strips #1 top-left TILE_CONTENT_TYPE_VIDEO_AD tile on Home and keeps selectedIndex at 0', () => {
+  const adTile = videoTile('sponsored01', {
+    contentType: 'TILE_CONTENT_TYPE_VIDEO_AD'
+  });
+  const firstReal = videoTile('realVideo01');
+  const secondReal = videoTile('realVideo02');
+  const response = homeResponse([
+    shelf('Recommended', [adTile, firstReal, secondReal], {
+      selectedIndex: 0,
+      initialSelectedIndex: 0
+    })
+  ]);
+
+  assert.equal(stripAdditionalYouTubeAds(response), true);
+  const firstShelfList =
+    homeRows(response)[0].shelfRenderer.content.horizontalListRenderer;
+  assert.deepEqual(
+    firstShelfList.items.map((item) => item.tileRenderer.contentId),
+    ['realVideo01', 'realVideo02']
+  );
+  assert.equal(firstShelfList.selectedIndex, 0);
+  assert.equal(firstShelfList.initialSelectedIndex, 0);
+});
+
+test('strips all TVHTML5 and InnerTube feed ad renderer variants at depth > 8', () => {
+  const adEntries = [
+    { adSlotRenderer: { adSlotMetadata: { slotId: 'slot-1' } } },
+    { tvMastheadRenderer: { title: 'masthead' } },
+    { tvMastheadAutoplayVideoRenderer: { videoId: 'ad-auto' } },
+    { promoShelfRenderer: { title: 'YouTube Premium' } },
+    { inFeedAdLayoutRenderer: { renderingContent: {} } },
+    { promotedSparklesWebRenderer: { title: 'Sparkles' } },
+    { promotedSparklesTextSearchRenderer: { title: 'Search Sparkles' } },
+    { displayAdRenderer: { title: 'Display Ad' } },
+    { promotedVideoRenderer: { videoId: 'promo-1' } },
+    { compactPromotedVideoRenderer: { videoId: 'promo-2' } },
+    { adPlacementRenderer: { config: {} } },
+    { adActionInterstitialRenderer: { title: 'Interstitial' } }
+  ];
+  const keep = videoTile('organic0001');
+  const response = {
+    contents: {
+      tvBrowseRenderer: {
+        content: {
+          tvSecondaryNavRenderer: {
+            sections: [
+              {
+                tvSecondaryNavSectionRenderer: {
+                  tabs: [
+                    {
+                      tabRenderer: {
+                        content: {
+                          tvSurfaceContentRenderer: {
+                            header: { tvMastheadRenderer: { title: 'top-ad' } },
+                            content: {
+                              sectionListRenderer: {
+                                contents: [
+                                  ...adEntries,
+                                  shelf('Recommended', [...adEntries, keep])
+                                ]
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  };
+
+  assert.equal(stripAdditionalYouTubeAds(response), true);
+  const surface =
+    response.contents.tvBrowseRenderer.content.tvSecondaryNavRenderer
+      .sections[0].tvSecondaryNavSectionRenderer.tabs[0].tabRenderer.content
+      .tvSurfaceContentRenderer;
+  assert.equal(surface.header, undefined);
+  assert.equal(surface.content.sectionListRenderer.contents.length, 1);
+  assert.deepEqual(
+    surface.content.sectionListRenderer.contents[0].shelfRenderer.content
+      .horizontalListRenderer.items,
+    [keep]
+  );
+});
+
+test('strips tiles and lockups with explicit ad badges, metadata, or click commands', () => {
+  const keep = videoTile('normal00001');
+  const items = [
+    videoTile('adBadgeStyle', {
+      metadata: {
+        tileMetadataRenderer: {
+          lines: [
+            {
+              lineRenderer: {
+                items: [
+                  {
+                    lineItemRenderer: {
+                      badge: {
+                        metadataBadgeRenderer: {
+                          style: 'BADGE_STYLE_TYPE_AD',
+                          label: 'Sponsored'
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    }),
+    videoTile('adBadgeRendererTile', {
+      badges: [{ adBadgeRenderer: { text: { simpleText: 'Ad' } } }]
+    }),
+    videoTile('adClickTile', {
+      onSelectCommand: { adClickCommand: { url: 'https://example.com' } }
+    }),
+    {
+      lockupViewModel: {
+        contentId: 'lockupAd',
+        contentImage: {
+          thumbnailViewModel: {
+            overlays: [
+              {
+                thumbnailOverlayBadgeViewModel: {
+                  thumbnailBadges: [
+                    {
+                      thumbnailBadgeViewModel: {
+                        badgeStyle: 'METADATA_BADGE_STYLE_TYPE_AD'
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      lockupViewModel: {
+        contentId: 'lockupDisclosure',
+        metadata: { adDisclosureBannerViewModel: { text: 'Sponsored' } }
+      }
+    },
+    {
+      richItemRenderer: {
+        content: videoTile('nestedVideoAd', {
+          contentType: 'TILE_CONTENT_TYPE_VIDEO_AD'
+        })
+      }
+    },
+    keep
+  ];
+  const response = homeResponse([shelf('Recommended', items)]);
+
+  assert.equal(stripAdditionalYouTubeAds(response), true);
+  assert.deepEqual(
+    homeRows(response)[0].shelfRenderer.content.horizontalListRenderer.items,
+    [keep]
+  );
+});
+
+test('removes wrappers emptied by ad stripping while preserving originally empty shelves, guest rows, and hideLogo organic shelves', () => {
+  const guestRow = {
+    feedNudgeRenderer: { title: { simpleText: 'Continue as guest' } }
+  };
+  const emptyAlready = shelf('Empty already', []);
+  const hideLogoOrganic = shelf(
+    'Featured Event',
+    [videoTile('event000001')],
+    {},
+    { tvhtml5Metadata: { hideLogo: true } }
+  );
+  const response = homeResponse(
+    [
+      { adSlotRenderer: { slotId: 'row-ad' } },
+      shelf('Sponsored only', [
+        videoTile('adOnly00001', { contentType: 'TILE_CONTENT_TYPE_VIDEO_AD' })
+      ]),
+      { itemSectionRenderer: { contents: [{ adSlotRenderer: { slotId: 'sec' } }] } },
+      { richSectionRenderer: { content: { adSlotRenderer: { slotId: 'rich' } } } },
+      guestRow,
+      emptyAlready,
+      hideLogoOrganic
+    ],
+    { adSlotRenderer: { slotId: 'header-ad' } }
+  );
+
+  assert.equal(stripAdditionalYouTubeAds(response), true);
+  assert.equal(
+    response.contents.tvBrowseRenderer.content.tvSurfaceContentRenderer.header,
+    undefined
+  );
+  assert.deepEqual(homeRows(response), [guestRow, emptyAlready, hideLogoOrganic]);
+});
+
+test('clamps selectedIndex and initialSelectedIndex safely across all removal positions', () => {
+  const ad0 = videoTile('ad0', { contentType: 'TILE_CONTENT_TYPE_VIDEO_AD' });
+  const ad1 = { adSlotRenderer: { slotId: 'ad1' } };
+  const vid1 = videoTile('vid1');
+  const vid2 = videoTile('vid2');
+
+  // Removing index 0 when selectedIndex points to a later item shifts down
+  const shiftList = {
+    selectedIndex: 2,
+    initialSelectedIndex: 2,
+    items: [ad0, vid1, vid2]
+  };
+  stripAdditionalYouTubeAds({ horizontalListRenderer: shiftList });
+  assert.equal(shiftList.selectedIndex, 1);
+  assert.equal(shiftList.initialSelectedIndex, 1);
+
+  // Removing the last item when selectedIndex pointed to it clamps to length - 1
+  const clampEndList = {
+    selectedIndex: 1,
+    initialSelectedIndex: 1,
+    items: [vid1, ad1]
+  };
+  stripAdditionalYouTubeAds({ horizontalListRenderer: clampEndList });
+  assert.equal(clampEndList.selectedIndex, 0);
+  assert.equal(clampEndList.initialSelectedIndex, 0);
+
+  // Removing all items clamps to 0, never -1
+  const emptyAfterList = {
+    selectedIndex: 0,
+    initialSelectedIndex: 1,
+    items: [ad0, ad1]
+  };
+  stripAdditionalYouTubeAds({ horizontalListRenderer: emptyAfterList });
+  assert.equal(emptyAfterList.items.length, 0);
+  assert.equal(emptyAfterList.selectedIndex, 0);
+  assert.equal(emptyAfterList.initialSelectedIndex, 0);
+});
+
+test('does not false-positive on organic videos titled Sponsored or normal badges', () => {
+  const sponsoredTitleVideo = videoTile('organicSpo1', {
+    metadata: {
+      tileMetadataRenderer: {
+        title: { simpleText: 'Sponsored • Why I Stopped Taking Brand Deals' },
+        lines: [
+          {
+            lineRenderer: {
+              items: [
+                {
+                  lineItemRenderer: {
+                    badge: {
+                      metadataBadgeRenderer: {
+                        style: 'BADGE_STYLE_TYPE_SIMPLE',
+                        label: '4K'
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    }
+  });
+  const liveLockup = {
+    lockupViewModel: {
+      contentId: 'organicLive1',
+      metadata: {
+        lockupMetadataViewModel: {
+          title: { content: 'Sponsored Content Review (Live)' }
+        }
+      },
+      contentImage: {
+        thumbnailViewModel: {
+          overlays: [
+            {
+              thumbnailOverlayBadgeViewModel: {
+                thumbnailBadges: [
+                  {
+                    thumbnailBadgeViewModel: {
+                      badgeStyle: 'THUMBNAIL_OVERLAY_BADGE_STYLE_LIVE'
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    }
+  };
+  const response = homeResponse([
+    shelf('Recommended', [sponsoredTitleVideo, liveLockup], {
+      selectedIndex: 1
+    })
+  ]);
+
+  assert.equal(stripAdditionalYouTubeAds(response), false);
+  assert.equal(
+    homeRows(response)[0].shelfRenderer.content.horizontalListRenderer.items
+      .length,
+    2
+  );
+  assert.equal(
+    homeRows(response)[0].shelfRenderer.content.horizontalListRenderer
+      .selectedIndex,
+    1
+  );
+});
+
+test('stripYouTubeAds continues clearing player ad fields and tvMastheadRenderer', () => {
+  const payload = {
+    adPlacements: [{ id: 1 }],
+    playerAds: [{ id: 2 }],
+    adSlots: [{ id: 3 }],
+    adBreakParams: 'abc',
+    tvMastheadRenderer: { title: 'banner' },
+    videoDetails: { videoId: 'normal00001' }
+  };
+
+  assert.equal(stripYouTubeAds(payload), true);
+  assert.deepEqual(payload.adPlacements, []);
+  assert.deepEqual(payload.playerAds, []);
+  assert.deepEqual(payload.adSlots, []);
+  assert.equal(payload.adBreakParams, null);
+  assert.equal(payload.tvMastheadRenderer, undefined);
+  assert.equal(payload.videoDetails.videoId, 'normal00001');
+});

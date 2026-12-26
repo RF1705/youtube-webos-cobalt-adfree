@@ -43,7 +43,10 @@ installDeArrowPreload();
 
 if (!window.__ytafPreloadExecuted) {
   window.__ytafPreloadExecuted = true;
-  const mediaDiagnostics = installMediaDiagnostics(window);
+  const mediaDiagnostics =
+    typeof installMediaDiagnostics === 'function'
+      ? installMediaDiagnostics(window)
+      : null;
 
   if (!window.__ytafResponseFilterInstalled) {
     window.__ytafResponseFilterInstalled = true;
@@ -240,6 +243,153 @@ if (!window.__ytafPreloadExecuted) {
 
     window.__ytafApplyShortsState = applyGuideShortsState;
 
+    const filteredResponses =
+      typeof WeakSet === 'function' ? new WeakSet() : null;
+
+    function filterParsedResponse(value) {
+      if (!value || typeof value !== 'object') {
+        return value;
+      }
+
+      if (filteredResponses && filteredResponses.has(value)) {
+        return value;
+      }
+
+      if (filteredResponses) {
+        filteredResponses.add(value);
+      }
+
+      const guideResponse = isGuideResponse(value);
+
+      rememberChannel(window, value);
+
+      if (guideResponse) {
+        captureGuideResponse(value);
+      }
+
+      if (
+        !configRead('enableShorts') &&
+        (isBrowseResponse(value) || guideResponse) &&
+        stripShortsFromBrowseResponse(value)
+      ) {
+        console.log('[ytaf preload] Shorts blocker removed response entries');
+      }
+
+      if (configRead('enableAdBlock')) {
+        // Remove full ad entries first, before removing ad-specific properties.
+        const strippedEntries = stripAdditionalYouTubeAds(value);
+        const strippedFields = stripYouTubeAds(value);
+        if (strippedFields || strippedEntries) {
+          console.log('[ytaf preload] Removed YouTube ads');
+        }
+      }
+      if (configRead('enableSponsoredQrCodeBlock')) {
+        stripSponsoredQrCodePopups(value);
+      }
+      if (
+        Boolean(configRead(HIDE_ENDSCREEN_CARDS_CONFIG_KEY)) &&
+        stripEndscreenCards(value)
+      ) {
+        console.log('[ytaf preload] Removed endscreen cards');
+      }
+
+      if (
+        typeof window.__ytafDeArrowResponse === 'function' &&
+        configRead('enableDeArrow')
+      ) {
+        try {
+          window.__ytafDeArrowResponse(value);
+        } catch (error) {
+          console.warn('[DeArrow] response processing failed', error);
+        }
+      }
+
+      return value;
+    }
+
+    function filterInitialObject(candidate) {
+      if (!candidate || typeof candidate !== 'object') {
+        return candidate;
+      }
+
+      try {
+        filterParsedResponse(candidate);
+      } catch (error) {
+        console.warn('[ytaf preload] Initial payload filtering failed', error);
+      }
+      return candidate;
+    }
+
+    function filterEarlyBrowsePayload(early) {
+      if (!early || typeof early !== 'object') {
+        return early;
+      }
+
+      try {
+        const target =
+          early.response && typeof early.response === 'object'
+            ? early.response
+            : early;
+        filterParsedResponse(target);
+      } catch (error) {
+        console.warn('[ytaf preload] Early browse filtering failed', error);
+      }
+      return early;
+    }
+
+    function wrapPendingEarlyBrowse(candidate) {
+      if (
+        !candidate ||
+        typeof candidate !== 'object' ||
+        typeof candidate.then !== 'function'
+      ) {
+        return candidate;
+      }
+
+      try {
+        return candidate.then(filterEarlyBrowsePayload);
+      } catch (error) {
+        console.warn('[ytaf preload] Failed to wrap pendingEarlyBrowse', error);
+        return candidate;
+      }
+    }
+
+    function installEarlyPropertyHook(propName, transform) {
+      try {
+        const propDescriptor = Object.getOwnPropertyDescriptor(
+          window,
+          propName
+        );
+        if (propDescriptor && propDescriptor.configurable === false) {
+          if (window[propName] !== undefined) {
+            transform(window[propName]);
+          }
+          return;
+        }
+
+        const hasValue = Boolean(propDescriptor && 'value' in propDescriptor);
+        let currentValue = hasValue
+          ? transform(propDescriptor.value)
+          : undefined;
+
+        Object.defineProperty(window, propName, {
+          configurable: true,
+          enumerable: propDescriptor ? propDescriptor.enumerable : true,
+          get() {
+            return currentValue;
+          },
+          set(nextValue) {
+            currentValue = transform(nextValue);
+          }
+        });
+      } catch (error) {
+        console.warn(
+          '[ytaf preload] Failed to install hook for ' + propName,
+          error
+        );
+      }
+    }
+
     function ytafParse() {
       if (parsing) {
         return nativeParse.apply(this, arguments);
@@ -250,45 +400,7 @@ if (!window.__ytafPreloadExecuted) {
       try {
         const value = downstreamParse.apply(this, arguments);
         if (mediaDiagnostics) mediaDiagnostics.captureResponse(value);
-        const guideResponse = isGuideResponse(value);
-
-        rememberChannel(window, value);
-
-        if (guideResponse) {
-          captureGuideResponse(value);
-        }
-
-        if (
-          !configRead('enableShorts') &&
-          (isBrowseResponse(value) || guideResponse) &&
-          stripShortsFromBrowseResponse(value)
-        ) {
-          console.log('[ytaf preload] Shorts blocker removed response entries');
-        }
-
-        if (configRead('enableAdBlock')) {
-          // Remove full ad entries first, before removing ad-specific properties.
-          const strippedEntries = stripAdditionalYouTubeAds(value);
-          const strippedFields = stripYouTubeAds(value);
-          if (strippedFields || strippedEntries) {
-            console.log('[ytaf preload] Removed YouTube ads');
-          }
-        }
-        if (configRead('enableSponsoredQrCodeBlock')) {
-          stripSponsoredQrCodePopups(value);
-        }
-        if (
-          Boolean(configRead(HIDE_ENDSCREEN_CARDS_CONFIG_KEY)) &&
-          stripEndscreenCards(value)
-        ) {
-          console.log('[ytaf preload] Removed endscreen cards');
-        }
-
-        if (typeof window.__ytafDeArrowResponse === 'function' && configRead('enableDeArrow')) {
-          try { window.__ytafDeArrowResponse(value); }
-          catch (error) { console.warn('[DeArrow] response processing failed', error); }
-        }
-        return value;
+        return filterParsedResponse(value);
       } finally {
         parsing = false;
       }
@@ -310,6 +422,9 @@ if (!window.__ytafPreloadExecuted) {
     } else {
       JSON.parse = ytafParse;
     }
+
+    installEarlyPropertyHook('pendingEarlyBrowse', wrapPendingEarlyBrowse);
+    installEarlyPropertyHook('ytInitialData', filterInitialObject);
   }
 
   console.info('[ytaf preload] Early hooks installed');
