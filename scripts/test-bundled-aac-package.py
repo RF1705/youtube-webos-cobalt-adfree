@@ -37,7 +37,8 @@ class AacPackageTests(unittest.TestCase):
             (runtime / name).write_text('fixture runtime')
         for name, text in (
                 ('adblockMain.js', '__shorts'), ('adblockMain.css', 'body {}'),
-                ('adblockPreload.js', '__ytafPreloadExecuted')):
+                ('adblockPreload.js',
+                 '__ytafPreloadExecuted Diagnostics initialized')):
             (assets / name).write_text(text)
         # Inspect the real staging tree at the external ares-package boundary.
         # No native executable or proprietary SDK is needed for these tests.

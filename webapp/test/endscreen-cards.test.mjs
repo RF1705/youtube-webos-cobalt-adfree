@@ -1,4 +1,5 @@
 import { rememberChannel } from '../src/sponsorblock-policy.mjs';
+import { installMediaDiagnostics } from '../src/media-diagnostics.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
@@ -129,6 +130,7 @@ function createPreloadParser(configOverrides = {}) {
     ...filters,
     ...adFilters,
     rememberChannel,
+    installMediaDiagnostics,
     stripSponsoredQrCodePopups,
     HIDE_ENDSCREEN_CARDS_CONFIG_KEY,
     stripEndscreenCards,
