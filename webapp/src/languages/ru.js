@@ -15,6 +15,10 @@ export default {
     sbExceptionFull: "Список исключений заполнен",
 
     autoSubtitles: 'Автоматически включать субтитры',
+    subtitleMode: 'Субтитры',
+    subtitleModeNative: 'По умолчанию (YouTube)',
+    subtitleModeOn: 'Всегда вкл.',
+    subtitleModeOff: 'Всегда выкл.',
     menuUnknown: 'Неизвестно',
     menuTvModel: 'Модель ТВ',
     menuWebosVersion: 'Версия webOS',

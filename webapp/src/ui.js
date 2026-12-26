@@ -608,12 +608,29 @@ export function userScriptStartUI() {
     renderGain();
     registerSetting('nonDolbyGain', row);
   }
+  const rawSubtitleMode = configRead('subtitleMode');
+  const initialSubtitleMode =
+    rawSubtitleMode === 'native' ||
+    rawSubtitleMode === 'on' ||
+    rawSubtitleMode === 'off'
+      ? rawSubtitleMode
+      : configRead('enableAutoSubtitles') === true
+        ? 'on'
+        : 'native';
   registerSetting('autoSubtitles',
-    checkboxTools.add(
+    choiceTools.add(
       '__auto_subtitles',
-      text('autoSubtitles'),
-      configRead('enableAutoSubtitles'),
-      callbackConfig('enableAutoSubtitles')
+      text('subtitleMode'),
+      initialSubtitleMode,
+      [
+        { value: 'native', label: text('subtitleModeNative') },
+        { value: 'on', label: text('subtitleModeOn') },
+        { value: 'off', label: text('subtitleModeOff') }
+      ],
+      (mode) => {
+        configWrite('enableAutoSubtitles', mode === 'on');
+        configWrite('subtitleMode', mode);
+      }
     )
   );
   registerSetting('disableAv1',

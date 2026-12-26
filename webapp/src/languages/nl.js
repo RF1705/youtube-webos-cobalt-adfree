@@ -14,6 +14,10 @@ export default {
     sbExceptionFull: "Uitzonderingslijst is vol",
 
     autoSubtitles: "Ondertiteling automatisch inschakelen",
+    subtitleMode: "Ondertiteling",
+    subtitleModeNative: "Standaard (YouTube)",
+    subtitleModeOn: "Altijd aan",
+    subtitleModeOff: "Altijd uit",
     menuUnknown: "Onbekend",
     menuTvModel: "Tv-model",
     menuWebosVersion: "webOS-versie",

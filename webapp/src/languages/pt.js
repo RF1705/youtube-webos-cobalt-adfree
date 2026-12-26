@@ -14,6 +14,10 @@ export default {
     sbExceptionFull: "Lista de exceções cheia",
 
     autoSubtitles: "Ativar legendas automaticamente",
+    subtitleMode: "Legendas",
+    subtitleModeNative: "Padrão (YouTube)",
+    subtitleModeOn: "Sempre ativadas",
+    subtitleModeOff: "Sempre desativadas",
     menuUnknown: "Desconhecido",
     menuTvModel: "Modelo da TV",
     menuWebosVersion: "Versão do webOS",

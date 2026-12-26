@@ -20,6 +20,7 @@ const defaultConfig = {
   enableReturnYouTubeDislike: true,
   enableShorts: true,
   enableAutoSubtitles: false,
+  subtitleMode: 'native',
   qualityPreference: 'auto',
   nonDolbyGainPercent: 70,
   blueVisualizerGesture: 1,
@@ -55,6 +56,7 @@ const defaultConfig = {
 };
 
 const VISUALIZER_AUTO_START_VALID_MINUTES = [0, 15, 30, 45, 60];
+const SUBTITLE_MODES = ['native', 'on', 'off'];
 const ON_SCREEN_CLOCK_ACTIVE_MODES = ['always', 'menus', 'watch'];
 const ON_SCREEN_CLOCK_STYLES = ['framed', 'plain'];
 const BUTTON_COLOR_KEYS = ['red', 'yellow', 'blue'];
@@ -157,9 +159,35 @@ function migrateLegacyBlueConfig(cfg) {
   return migrated;
 }
 
+function normalizeSubtitleModeConfig(value) {
+  if (SUBTITLE_MODES.includes(value)) {
+    return value;
+  }
+  if (typeof value === 'boolean') {
+    return value ? 'on' : 'native';
+  }
+  return 'native';
+}
+
+function migrateLegacySubtitleMode(cfg) {
+  if (cfg && cfg.subtitleMode !== undefined) {
+    return normalizeSubtitleModeConfig(cfg.subtitleMode);
+  }
+  if (cfg && typeof cfg.enableAutoSubtitles === 'boolean') {
+    return cfg.enableAutoSubtitles ? 'on' : 'native';
+  }
+  return defaultConfig.subtitleMode;
+}
+
 function normalizeConfigValue(key, value) {
   if (key === 'visualizerAutoStartMinutes') {
     return VISUALIZER_AUTO_START_VALID_MINUTES.includes(value) ? value : 0;
+  }
+  if (key === 'subtitleMode') {
+    return normalizeSubtitleModeConfig(value);
+  }
+  if (key === 'enableAutoSubtitles') {
+    return Boolean(value);
   }
   if (key === 'onScreenClockLastActiveMode') {
     return ON_SCREEN_CLOCK_ACTIVE_MODES.includes(value) ? value : 'always';
@@ -192,6 +220,8 @@ if (!localConfig || typeof localConfig !== 'object') {
         localConfig.visualizerAutoStartMinutes
       );
     }
+    localConfig.subtitleMode = migrateLegacySubtitleMode(localConfig);
+    localConfig.enableAutoSubtitles = localConfig.subtitleMode === 'on';
     if (localConfig.onScreenClockLastActiveMode !== undefined) {
       localConfig.onScreenClockLastActiveMode = normalizeConfigValue(
         'onScreenClockLastActiveMode',
@@ -218,13 +248,17 @@ if (!localConfig || typeof localConfig !== 'object') {
 
 export function configRead(key) {
   if (localConfig[key] === undefined) {
+    const fallback =
+      key === 'subtitleMode'
+        ? migrateLegacySubtitleMode(localConfig)
+        : defaultConfig[key];
     console.warn(
       'Populating key',
       key,
       'with default value',
-      defaultConfig[key]
+      fallback
     );
-    localConfig[key] = defaultConfig[key];
+    localConfig[key] = fallback;
   } else {
     const normalized = normalizeConfigValue(key, localConfig[key]);
     if (normalized !== localConfig[key]) {
@@ -254,6 +288,18 @@ export function configWrite(key, value) {
   const normalizedValue = normalizeConfigValue(key, value);
   console.info('Setting key', key, 'to', key === 'sponsorBlockExcludedChannels' ? '[channel exceptions]' : normalizedValue);
   localConfig[key] = normalizedValue;
+  if (key === 'subtitleMode') {
+    localConfig.enableAutoSubtitles = normalizedValue === 'on';
+  } else if (key === 'enableAutoSubtitles') {
+    if (normalizedValue) {
+      localConfig.subtitleMode = 'on';
+    } else if (
+      localConfig.subtitleMode === undefined ||
+      localConfig.subtitleMode === 'on'
+    ) {
+      localConfig.subtitleMode = 'native';
+    }
+  }
   window.__ytafConfigState = localConfig;
   window.localStorage[CONFIG_KEY] = JSON.stringify(localConfig);
 

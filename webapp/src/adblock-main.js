@@ -128,7 +128,7 @@ export async function startUserScript() {
     ) {
       console.info('[ytaf] quality preference controller installed');
     }
-    installAutoSubtitles(window, () => configRead('enableAutoSubtitles'),
+    installAutoSubtitles(window, () => configRead('subtitleMode'),
       createAutoSubtitleAccess(document));
     startDebugOverlay();
     console.info('[ytaf] UI started');

@@ -14,6 +14,10 @@ export default {
     sbExceptionFull: "Ausnahmeliste ist voll",
 
     autoSubtitles: "Untertitel automatisch aktivieren",
+    subtitleMode: "Untertitel",
+    subtitleModeNative: "Standard (YouTube)",
+    subtitleModeOn: "Immer ein",
+    subtitleModeOff: "Immer aus",
     menuUnknown: "Unbekannt",
     menuTvModel: "TV-Modell",
     menuWebosVersion: "webOS-Version",

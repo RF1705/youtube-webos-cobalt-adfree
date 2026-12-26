@@ -14,6 +14,10 @@ export default {
     sbExceptionFull: "Liste des exceptions pleine",
 
     autoSubtitles: "Activer automatiquement les sous-titres",
+    subtitleMode: "Sous-titres",
+    subtitleModeNative: "Par défaut (YouTube)",
+    subtitleModeOn: "Toujours activés",
+    subtitleModeOff: "Toujours désactivés",
     menuUnknown: "Inconnu",
     menuTvModel: "Modèle du téléviseur",
     menuWebosVersion: "Version de webOS",

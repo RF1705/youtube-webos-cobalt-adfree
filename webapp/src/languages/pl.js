@@ -14,6 +14,10 @@ export default {
     sbExceptionFull: "Lista wyjątków jest pełna",
 
     autoSubtitles: "Automatycznie włączaj napisy",
+    subtitleMode: "Napisy",
+    subtitleModeNative: "Domyślne (YouTube)",
+    subtitleModeOn: "Zawsze włączone",
+    subtitleModeOff: "Zawsze wyłączone",
     menuUnknown: "Nieznane",
     menuTvModel: "Model telewizora",
     menuWebosVersion: "Wersja webOS",

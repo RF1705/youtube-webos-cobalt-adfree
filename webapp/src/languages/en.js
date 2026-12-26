@@ -14,6 +14,10 @@ export default {
     sbExceptionFull: "Exception list is full",
 
     autoSubtitles: "Automatically enable subtitles",
+    subtitleMode: "Subtitles",
+    subtitleModeNative: "Default (YouTube)",
+    subtitleModeOn: "Always on",
+    subtitleModeOff: "Always off",
     menuUnknown: "Unknown",
     menuTvModel: "TV model",
     menuWebosVersion: "webOS version",
