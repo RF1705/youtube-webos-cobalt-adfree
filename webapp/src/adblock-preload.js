@@ -240,16 +240,19 @@ if (!window.__ytafPreloadExecuted) {
 
     window.__ytafApplyShortsState = applyGuideShortsState;
 
-    function ytafParse() {
-      if (parsing) {
-        return nativeParse.apply(this, arguments);
+    const filteredResponses =
+      typeof WeakSet === 'function' ? new WeakSet() : null;
+
+    function filterParsedResponse(value) {
+      if (!value || typeof value !== 'object') {
+        return value;
       }
 
-      parsing = true;
+      if (filteredResponses && filteredResponses.has(value)) {
+        return value;
+      }
 
       try {
-        const value = downstreamParse.apply(this, arguments);
-        if (mediaDiagnostics) mediaDiagnostics.captureResponse(value);
         const guideResponse = isGuideResponse(value);
 
         rememberChannel(window, value);
@@ -284,11 +287,175 @@ if (!window.__ytafPreloadExecuted) {
           console.log('[ytaf preload] Removed endscreen cards');
         }
 
-        if (typeof window.__ytafDeArrowResponse === 'function' && configRead('enableDeArrow')) {
-          try { window.__ytafDeArrowResponse(value); }
-          catch (error) { console.warn('[DeArrow] response processing failed', error); }
+        if (
+          typeof window.__ytafDeArrowResponse === 'function' &&
+          configRead('enableDeArrow')
+        ) {
+          try {
+            window.__ytafDeArrowResponse(value);
+          } catch (error) {
+            console.warn('[DeArrow] response processing failed', error);
+          }
         }
-        return value;
+
+        if (filteredResponses) {
+          filteredResponses.add(value);
+        }
+      } catch (error) {
+        console.warn('[ytaf preload] Response filtering failed', error);
+      }
+
+      return value;
+    }
+
+    function filterInitialObject(candidate) {
+      if (!candidate || typeof candidate !== 'object') {
+        return candidate;
+      }
+
+      try {
+        filterParsedResponse(candidate);
+      } catch (error) {
+        console.warn('[ytaf preload] Initial payload filtering failed', error);
+      }
+      return candidate;
+    }
+
+    function filterEarlyBrowsePayload(early) {
+      if (!early || typeof early !== 'object') {
+        return early;
+      }
+
+      try {
+        const target =
+          early.response && typeof early.response === 'object'
+            ? early.response
+            : early;
+        filterParsedResponse(target);
+      } catch (error) {
+        console.warn('[ytaf preload] Early browse filtering failed', error);
+      }
+      return early;
+    }
+
+    function wrapPendingEarlyBrowse(candidate, observeOnly) {
+      if (
+        !candidate ||
+        typeof candidate !== 'object' ||
+        typeof candidate.then !== 'function'
+      ) {
+        return candidate;
+      }
+
+      try {
+        if (observeOnly) {
+          candidate.then(filterEarlyBrowsePayload, () => {});
+          return candidate;
+        }
+        const wrapped = candidate.then(filterEarlyBrowsePayload);
+        // Mark the derived promise handled so an ignored or already-caught
+        // original promise cannot emit an unhandled rejection while consumers
+        // awaiting window.pendingEarlyBrowse still observe the exact rejection.
+        if (wrapped && typeof wrapped.then === 'function') {
+          wrapped.then(undefined, () => {});
+        }
+        return wrapped;
+      } catch (error) {
+        console.warn('[ytaf preload] Failed to wrap pendingEarlyBrowse', error);
+        return candidate;
+      }
+    }
+
+    function installEarlyPropertyHook(propName, transform) {
+      try {
+        const propDescriptor = Object.getOwnPropertyDescriptor(
+          window,
+          propName
+        );
+        if (propDescriptor && propDescriptor.configurable === false) {
+          if (window[propName] !== undefined) {
+            transform(window[propName], true);
+          }
+          return;
+        }
+
+        const hasExistingAccessor = Boolean(
+          propDescriptor &&
+            (typeof propDescriptor.get === 'function' ||
+              typeof propDescriptor.set === 'function')
+        );
+
+        if (hasExistingAccessor) {
+          const existingGet = propDescriptor.get;
+          const existingSet = propDescriptor.set;
+          let cachedInput;
+          let cachedOutput;
+
+          Object.defineProperty(window, propName, {
+            configurable: true,
+            enumerable: propDescriptor.enumerable,
+            get() {
+              if (!existingGet) return undefined;
+              const value = existingGet.call(this);
+              if (value === cachedInput) {
+                return cachedOutput;
+              }
+              cachedInput = value;
+              cachedOutput = transform(value, false);
+              return cachedOutput;
+            },
+            set(nextValue) {
+              const transformed = transform(nextValue, false);
+              cachedInput = transformed;
+              cachedOutput = transformed;
+              if (existingSet) {
+                existingSet.call(this, transformed);
+              }
+            }
+          });
+          return;
+        }
+
+        const hasValue = Boolean(propDescriptor && 'value' in propDescriptor);
+        let currentValue = hasValue
+          ? transform(propDescriptor.value, false)
+          : undefined;
+
+        Object.defineProperty(window, propName, {
+          configurable: true,
+          enumerable: propDescriptor ? propDescriptor.enumerable : true,
+          get() {
+            return currentValue;
+          },
+          set(nextValue) {
+            currentValue = transform(nextValue, false);
+          }
+        });
+      } catch (error) {
+        console.warn(
+          '[ytaf preload] Failed to install hook for ' + propName,
+          error
+        );
+      }
+    }
+
+    function ytafParse() {
+      if (parsing) {
+        return nativeParse.apply(this, arguments);
+      }
+
+      parsing = true;
+
+      try {
+        const value = downstreamParse.apply(this, arguments);
+        if (mediaDiagnostics) {
+          try {
+            mediaDiagnostics.captureResponse(value);
+          } catch (error) {
+            console.warn('[ytaf preload] Media diagnostics failed', error);
+          }
+        }
+        return filterParsedResponse(value);
       } finally {
         parsing = false;
       }
@@ -310,6 +477,9 @@ if (!window.__ytafPreloadExecuted) {
     } else {
       JSON.parse = ytafParse;
     }
+
+    installEarlyPropertyHook('pendingEarlyBrowse', wrapPendingEarlyBrowse);
+    installEarlyPropertyHook('ytInitialData', filterInitialObject);
   }
 
   console.info('[ytaf preload] Early hooks installed');
