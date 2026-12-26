@@ -1493,6 +1493,19 @@ export function userScriptStartUI() {
     rect(layout, inset, bodyTop, innerWidth, bodyHeight);
     rect(sidebar, 0, 0, sidebarWidth, bodyHeight);
     sidebar.style.maxWidth = sidebarWidth + 'px';
+    // Mirror the right pane's explicit pixel gutters: Cobalt can size a
+    // 100%-wide child against the outer sidebar width rather than its padded
+    // content box, clipping the right focus border and rounded corners flush
+    // against the 1px divider.
+    const sidebarInset = Math.max(8, Math.round(innerWidth * 0.01));
+    const sidebarItemWidth = Math.max(1, sidebarWidth - 1 - sidebarInset * 2);
+    Object.keys(categoryControls).forEach((key) => {
+      const wrapper = categoryControls[key].parentElement;
+      if (!wrapper) return;
+      wrapper.style.marginLeft = sidebarInset + 'px';
+      wrapper.style.marginRight = sidebarInset + 'px';
+      wrapper.style.width = sidebarItemWidth + 'px';
+    });
     const viewportWidth = innerWidth - viewportLeft;
     rect(menuViewport, viewportLeft, 0, viewportWidth, bodyHeight);
     // Cobalt can size a 100%-wide child against the outer viewport rather

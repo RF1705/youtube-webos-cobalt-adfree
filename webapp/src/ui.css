@@ -85,14 +85,20 @@
   min-width: 0;
   max-width: 30%;
   box-sizing: border-box;
-  padding: .4vh 1.5vw .4vh .2vw;
+  padding: .4vh 0;
   border-right: 1px solid #343a40;
   overflow: hidden;
 }
-.ytaf-category-wrapper { width: 100%; margin-bottom: .7vh; }
+.ytaf-category-wrapper {
+  /* Fallback before explicit pixel geometry is available. The clipping
+     sidebar has no horizontal padding; each wrapper owns its own gutters. */
+  margin: 0 3% .7vh;
+  width: 94%;
+  box-sizing: border-box;
+}
 .ytaf-ui-container .ytaf-category {
   display: flex;
-  width: 100%;
+  width: auto;
   min-width: 0;
   max-width: 100%;
   margin: 0;

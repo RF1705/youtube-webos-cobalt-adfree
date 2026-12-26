@@ -571,6 +571,41 @@ test('all settings pages leave a right gutter inside the clipping viewport', () 
   assert.match(css, /\.ytaf-ui-container \.ytaf-ui-content\s*\{[^}]*width:\s*96%/);
 });
 
+test('sidebar category items keep symmetric horizontal gutters inside the clipping sidebar', () => {
+  const ui = renderUiForLocale(['de']);
+  ui.key('Green', 404);
+  const layout = ui.container.children.find((el) => el.classList.contains('ytaf-settings-layout'));
+  const sidebar = layout.children[0];
+  const px = (value) => Number.parseInt(value, 10);
+  const sidebarWidth = px(sidebar.style.width);
+  assert.ok(sidebar.children.length >= 6);
+  for (const wrapper of sidebar.children) {
+    const left = px(wrapper.style.marginLeft);
+    const right = px(wrapper.style.marginRight);
+    const itemWidth = px(wrapper.style.width);
+    assert.ok(left >= 8, 'category wrapper has left inset');
+    assert.equal(right, left, 'category wrapper has symmetric horizontal margins');
+    assert.ok(itemWidth > 0, 'category wrapper has positive width');
+    assert.equal(
+      sidebarWidth - 1 - left - itemWidth,
+      left,
+      'right edge and focus border leave symmetric room before the 1px divider'
+    );
+  }
+  const sizes = sidebar.children.map((w) => [w.style.marginLeft, w.style.marginRight, w.style.width]);
+  ui.key('ArrowDown', 40);
+  ui.key('ArrowRight', 39);
+  ui.key('ArrowLeft', 37);
+  assert.deepEqual(
+    sidebar.children.map((w) => [w.style.marginLeft, w.style.marginRight, w.style.width]),
+    sizes
+  );
+  const css = readFileSync(new URL('../src/ui.css', import.meta.url), 'utf8');
+  assert.match(css, /\.ytaf-ui-container \.ytaf-settings-sidebar\s*\{[^}]*padding:\s*\.4vh 0;/);
+  assert.match(css, /\.ytaf-category-wrapper\s*\{[^}]*width:\s*94%/);
+  assert.match(css, /\.ytaf-ui-container \.ytaf-category\s*\{[^}]*width:\s*auto;/);
+});
+
 test('Appearance skips collapsed DeArrow options and preserves individual choices', () => {
   const ui = renderUiForLocale(['de']);
   const down = () => ui.key('ArrowDown', 40);
