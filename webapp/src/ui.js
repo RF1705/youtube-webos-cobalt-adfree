@@ -75,6 +75,15 @@ export function userScriptStartUI() {
   let sponsorActivationHeld = false;
   let sponsorActivationAt = 0;
   let handledDigitKey = null;
+  let handledRawColorKey = null;
+
+  function consumeShortcutEvent(evt) {
+    evt.preventDefault();
+    evt.stopPropagation();
+    if (typeof evt.stopImmediatePropagation === 'function') {
+      evt.stopImmediatePropagation();
+    }
+  }
 
   function getDirectionFromEvent(evt) {
     const key = (evt.key || '').toLowerCase();
@@ -1070,10 +1079,13 @@ export function userScriptStartUI() {
         return true;
       }
       case 'speed_down':
+        if (!isPlaybackContext()) return false;
         return adjustPlaybackRate(-1);
       case 'speed_up':
+        if (!isPlaybackContext()) return false;
         return adjustPlaybackRate(1);
       case 'toggle_subtitles':
+        if (!isPlaybackContext()) return false;
         return toggleSubtitles(showSubtitleToast);
       case 'toggle_oled_theme': {
         const next = !configRead('oledBlackTheme');
@@ -1134,9 +1146,16 @@ export function userScriptStartUI() {
     return dot;
   }
 
+  function getVisibleColorGestures(color) {
+    if (!nativeColorSupport.nativeColor && (color === 'red' || color === 'yellow')) {
+      return ['short'];
+    }
+    return COLOR_GESTURES;
+  }
+
   function formatColorSummary(color) {
     const parts = [];
-    COLOR_GESTURES.forEach((gesture) => {
+    getVisibleColorGestures(color).forEach((gesture) => {
       const action = buttonMappings[color][gesture];
       if (action && action !== 'unassigned') {
         parts.push(actionLabel(action));
@@ -1271,7 +1290,7 @@ export function userScriptStartUI() {
     const selectableActions = buildActionOptions(
       getSelectableColorActions(color, nativeColorSupport)
     );
-    COLOR_GESTURES.forEach((gesture) => {
+    getVisibleColorGestures(color).forEach((gesture) => {
       const controlId = `__button_map_${color}_${gesture}`;
       const row = choiceTools.add(
         controlId,
@@ -1327,7 +1346,7 @@ export function userScriptStartUI() {
     const defaults = createDefaultButtonMappings();
     persistButtonMappings(defaults);
     COLOR_KEYS.forEach((color) => {
-      COLOR_GESTURES.forEach((gesture) => {
+      getVisibleColorGestures(color).forEach((gesture) => {
         choiceTools.set(`__button_map_${color}_${gesture}`, defaults[color][gesture]);
       });
     });
@@ -1785,11 +1804,7 @@ export function userScriptStartUI() {
 
     const nativeColorGesture = parseNativeColorGestureEvent(evt);
     if (nativeColorGesture) {
-      evt.preventDefault();
-      evt.stopPropagation();
-      if (typeof evt.stopImmediatePropagation === 'function') {
-        evt.stopImmediatePropagation();
-      }
+      consumeShortcutEvent(evt);
       if (evt.type === 'keydown' && !evt.repeat && !menuOpen) {
         const action =
           buttonMappings[nativeColorGesture.color][nativeColorGesture.gesture];
@@ -1798,15 +1813,26 @@ export function userScriptStartUI() {
       return false;
     }
 
-    if (!nativeColorSupport.nativeColor && !menuOpen) {
+    if (!nativeColorSupport.nativeColor) {
       const rawColor = parseRawColorKeyEvent(evt);
       if (rawColor === 'red' || rawColor === 'yellow') {
-        const action = buttonMappings[rawColor].short;
-        if (action && action !== 'unassigned' && action !== 'visualizer' && action !== 'screen_off') {
-          if (evt.type === 'keydown' && !evt.repeat && executeButtonAction(action)) {
-            evt.preventDefault();
-            evt.stopPropagation();
-            return false;
+        if (evt.type === 'keyup' && handledRawColorKey === rawColor) {
+          handledRawColorKey = null;
+          consumeShortcutEvent(evt);
+          return false;
+        }
+        if (evt.type === 'keypress' && handledRawColorKey === rawColor) {
+          consumeShortcutEvent(evt);
+          return false;
+        }
+        if (!menuOpen) {
+          const action = buttonMappings[rawColor].short;
+          if (action && action !== 'unassigned' && action !== 'visualizer' && action !== 'screen_off') {
+            if (evt.type === 'keydown' && !evt.repeat && executeButtonAction(action)) {
+              handledRawColorKey = rawColor;
+              consumeShortcutEvent(evt);
+              return false;
+            }
           }
         }
       }
@@ -1818,13 +1844,11 @@ export function userScriptStartUI() {
       if (action && action !== 'unassigned') {
         if (evt.type === 'keyup' && handledDigitKey === digit) {
           handledDigitKey = null;
-          evt.preventDefault();
-          evt.stopPropagation();
+          consumeShortcutEvent(evt);
           return false;
         }
         if (evt.type === 'keypress' && handledDigitKey === digit) {
-          evt.preventDefault();
-          evt.stopPropagation();
+          consumeShortcutEvent(evt);
           return false;
         }
         if (
@@ -1834,8 +1858,7 @@ export function userScriptStartUI() {
           executeButtonAction(action)
         ) {
           handledDigitKey = digit;
-          evt.preventDefault();
-          evt.stopPropagation();
+          consumeShortcutEvent(evt);
           return false;
         }
       }

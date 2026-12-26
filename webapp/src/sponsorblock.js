@@ -299,7 +299,10 @@ class SponsorBlockController {
   skipPollInterval = null;
   skipHandler = null;
   markerHandler = null;
+  hashChangeHandler = null;
+  navigateFinishHandler = null;
   configChangeHandler = null;
+  uiVisibilityChangeHandler = null;
   requestToken = 0;
   skipped = {};
   prompted = {};
@@ -311,8 +314,10 @@ class SponsorBlockController {
     this.syncVideoState();
     this.startSkipPoller();
     if (configRead('enableSponsorBlock')) this.observePlayerUI();
-    window.addEventListener('hashchange', () => this.syncVideoState(), true);
-    document.addEventListener('yt-navigate-finish', () => this.syncVideoState(), true);
+    this.hashChangeHandler = () => this.syncVideoState();
+    this.navigateFinishHandler = () => this.syncVideoState();
+    window.addEventListener('hashchange', this.hashChangeHandler, true);
+    document.addEventListener('yt-navigate-finish', this.navigateFinishHandler, true);
     this.configChangeHandler = (event) => {
       const key = event?.detail?.key;
       if (key !== 'enableSponsorBlock' && key !== ACTIONS_KEY && key !== EXCLUSIONS_KEY && !Object.values(categoryConfig).includes(key)) return;
@@ -326,10 +331,11 @@ class SponsorBlockController {
       } else this.reset();
     };
     document.addEventListener('ytaf-config-changed', this.configChangeHandler, true);
-    document.addEventListener('ytaf-ui-visibility-changed', event => {
+    this.uiVisibilityChangeHandler = (event) => {
       this.promptUiBlocked = Boolean(event.detail?.open);
       if (this.promptUiBlocked) this.clearPrompt();
-    });
+    };
+    document.addEventListener('ytaf-ui-visibility-changed', this.uiVisibilityChangeHandler);
   }
 
   destroy() {
@@ -369,9 +375,21 @@ class SponsorBlockController {
       }
       this.video = null;
     }
+    if (this.hashChangeHandler) {
+      window.removeEventListener('hashchange', this.hashChangeHandler, true);
+      this.hashChangeHandler = null;
+    }
+    if (this.navigateFinishHandler) {
+      document.removeEventListener('yt-navigate-finish', this.navigateFinishHandler, true);
+      this.navigateFinishHandler = null;
+    }
     if (this.configChangeHandler) {
       document.removeEventListener('ytaf-config-changed', this.configChangeHandler, true);
       this.configChangeHandler = null;
+    }
+    if (this.uiVisibilityChangeHandler) {
+      document.removeEventListener('ytaf-ui-visibility-changed', this.uiVisibilityChangeHandler);
+      this.uiVisibilityChangeHandler = null;
     }
   }
 
@@ -915,7 +933,7 @@ class SponsorBlockController {
       }
     }
     showNotification(text('sponsorBlock', 'noSegmentToSkip'), 1600, 'yellow');
-    return false;
+    return 'none';
   }
 
   cancelSkipTimer() {

@@ -1,4 +1,5 @@
 import { configRead } from './config.js';
+import { isDigitShortcutSuppressed } from './button-mapping.mjs';
 import './dearrow.css';
 import './dearrow/dearrow.css';
 
@@ -19,6 +20,14 @@ export function installDeArrow() {
   sync();
   // Diagnostic shortcut: press 7 while DeArrow is enabled to display counters.
   let panel, timer;
+  let settingsMenuOpen = false;
+  function isSettingsMenuOpen() {
+    if (settingsMenuOpen) return true;
+    const menu = typeof document.querySelector === 'function'
+      ? document.querySelector('.ytaf-ui-container')
+      : null;
+    return Boolean(menu && menu.style && menu.style.display !== 'none' && menu.style.visibility !== 'hidden');
+  }
   function hideDiagnostics() {
     if (panel && panel.parentNode) panel.parentNode.removeChild(panel);
     clearInterval(timer);
@@ -27,8 +36,20 @@ export function installDeArrow() {
   document.addEventListener('ytaf-config-changed', e => {
     if (e.detail?.key === 'enableDeArrow' && !configRead('enableDeArrow')) hideDiagnostics();
   });
+  document.addEventListener('ytaf-ui-visibility-changed', e => {
+    settingsMenuOpen = Boolean(e.detail?.open);
+  });
   document.addEventListener('keydown', e => {
-    if (!configRead('enableDeArrow') || !(e.key === '7' || e.keyCode === 55) || e.repeat) return;
+    if (
+      !configRead('enableDeArrow') ||
+      e.defaultPrevented ||
+      !(e.key === '7' || e.keyCode === 55) ||
+      e.repeat ||
+      isSettingsMenuOpen() ||
+      isDigitShortcutSuppressed(e, document, window)
+    ) {
+      return;
+    }
     if (!panel) {
       panel = document.createElement('pre');
       panel.style.cssText = 'position:fixed;top:24px;left:24px;z-index:2147483647;background:#111;color:#fff;padding:18px;font:22px monospace;pointer-events:none;';
