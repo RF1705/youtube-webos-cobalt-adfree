@@ -12,7 +12,7 @@ for path in starboard/drm.h starboard/shared/starboard/drm/drm_system_internal.h
   if [[ -n "${YTAF_COBALT_SOURCE_DIR:-}" ]]; then
     cp "$YTAF_COBALT_SOURCE_DIR/$path" "$include/$path"
   else
-    curl -fsSL "$upstream/$path" -o "$include/$path"
+    curl -fsSL --retry 5 --retry-delay 2 "$upstream/$path" -o "$include/$path"
   fi
 done
 cat > "$include/starboard/export.h" <<'HEADER'
