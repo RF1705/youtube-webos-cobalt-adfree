@@ -348,3 +348,92 @@ export function getSelectableColorActions(color, nativeSupport) {
   }
   return ['unassigned', ...WEBAPP_ACTION_IDS];
 }
+
+function createSoftReloadCommandPayload() {
+  return {
+    clickTrackingParams: '',
+    signalServiceEndpoint: {
+      signal: 'CLIENT_SIGNAL',
+      actions: [
+        {
+          clickTrackingParams: '',
+          signalAction: {
+            signal: 'SOFT_RELOAD_PAGE'
+          },
+          commandMetadata: {
+            webCommandMetadata: {
+              clientAction: true
+            }
+          }
+        }
+      ]
+    }
+  };
+}
+
+export function triggerSoftRefreshPage(doc, win) {
+  const targetDoc = doc || (typeof document !== 'undefined' ? document : null);
+  const targetWin = win || (typeof window !== 'undefined' ? window : null);
+
+  const appRoot =
+    targetDoc && typeof targetDoc.querySelector === 'function'
+      ? targetDoc.querySelector('ytlr-app')
+      : null;
+
+  if (appRoot && typeof appRoot.dispatchEvent === 'function') {
+    const CustomEventCtor =
+      targetWin && typeof targetWin.CustomEvent === 'function'
+        ? targetWin.CustomEvent
+        : typeof CustomEvent === 'function'
+          ? CustomEvent
+          : null;
+    if (CustomEventCtor) {
+      try {
+        appRoot.dispatchEvent(
+          new CustomEventCtor('innertube-command', {
+            bubbles: true,
+            cancelable: false,
+            composed: true,
+            detail: createSoftReloadCommandPayload()
+          })
+        );
+        return true;
+      } catch {
+        // Fall through to hard reload fallback below without also calling resolveCommand.
+      }
+    }
+  } else {
+    const yttv = targetWin && targetWin._yttv;
+    if (yttv && typeof yttv === 'object') {
+      const keys = Object.keys(yttv);
+      for (let i = 0; i < keys.length; i += 1) {
+        const entry = yttv[keys[i]];
+        const instance = entry && entry.instance;
+        if (instance && typeof instance.resolveCommand === 'function') {
+          try {
+            const result = instance.resolveCommand({
+              signalAction: { signal: 'SOFT_RELOAD_PAGE' }
+            });
+            if (result !== false) {
+              return true;
+            }
+          } catch {
+            // Fall through to hard reload fallback below.
+          }
+          break;
+        }
+      }
+    }
+  }
+
+  const loc = targetWin && targetWin.location;
+  if (loc && typeof loc.reload === 'function') {
+    loc.reload();
+    return true;
+  }
+  if (loc && typeof loc.replace === 'function' && typeof loc.href === 'string') {
+    loc.replace(loc.href);
+    return true;
+  }
+  return false;
+}

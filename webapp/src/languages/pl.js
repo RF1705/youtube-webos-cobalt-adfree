@@ -119,7 +119,8 @@ export default {
     seekForward10Toast: 'Przewinięto o 10 s',
     oledBlackThemeOn: 'Motyw czystej czerni OLED: WŁ.',
     oledBlackThemeOff: 'Motyw czystej czerni OLED: WYŁ.',
-    onScreenClockToast: 'Zegar na ekranie: {mode}'
+    onScreenClockToast: 'Zegar na ekranie: {mode}',
+    refreshPagePlaybackBlocked: 'Nie można odświeżyć podczas odtwarzania'
   },
   sponsorBlock: {
     askSkip: "OK · Pomiń {category}",

@@ -119,7 +119,8 @@ export default {
     seekForward10Toast: 'Avance 10 s',
     oledBlackThemeOn: 'Thème OLED noir pur : ACTIVÉ',
     oledBlackThemeOff: 'Thème OLED noir pur : DÉSACTIVÉ',
-    onScreenClockToast: 'Horloge à l’écran : {mode}'
+    onScreenClockToast: 'Horloge à l’écran : {mode}',
+    refreshPagePlaybackBlocked: 'Impossible d’actualiser pendant la lecture'
   },
   sponsorBlock: {
     askSkip: "OK · Passer {category}",

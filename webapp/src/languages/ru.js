@@ -139,7 +139,8 @@ export default {
     seekForward10Toast: 'Вперёд на 10 с',
     oledBlackThemeOn: 'Чёрная OLED-тема: ВКЛ.',
     oledBlackThemeOff: 'Чёрная OLED-тема: ВЫКЛ.',
-    onScreenClockToast: 'Часы на экране: {mode}'
+    onScreenClockToast: 'Часы на экране: {mode}',
+    refreshPagePlaybackBlocked: 'Нельзя обновить во время воспроизведения'
   },
   sponsorBlock: {
     askSkip: "OK · Пропустить {category}",
