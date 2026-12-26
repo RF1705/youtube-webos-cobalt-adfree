@@ -254,21 +254,31 @@ export function installAutoSubtitles(win, getMode, access) {
         finish(state, state.id);
         return;
       }
-      if (result === opposite && !state.dispatched) {
+      const canStageDeactivate =
+        mode === 'off' &&
+        typeof access.deactivate === 'function' &&
+        !state.deactivateExhausted;
+      if (result === opposite && (!state.dispatched || canStageDeactivate)) {
         // Mark and latch before invocation: an exception can occur after the
-        // actual toggle. Verification may continue, but never toggle twice.
-        state.dispatched = true;
+        // actual toggle. In 'on' mode never toggle twice; in 'off' mode allow
+        // staged fallback to an untried method on a later poll tick if still on.
+        const wasDispatched = state.dispatched;
         const previousLatch = latchedId;
+        state.dispatched = true;
         latchedId = state.id;
         activating = true;
         try {
           const acted =
             mode === 'off' && typeof access.deactivate === 'function'
-              ? access.deactivate(player)
+              ? access.deactivate(player, { tried: state.deactivateTried })
               : access.activate();
           if (acted === false) {
-            state.dispatched = false;
-            latchedId = previousLatch;
+            if (!wasDispatched) {
+              state.dispatched = false;
+              latchedId = previousLatch;
+            } else {
+              state.deactivateExhausted = true;
+            }
           }
         } finally {
           activating = false;
@@ -313,6 +323,8 @@ export function installAutoSubtitles(win, getMode, access) {
       polls: 0,
       settledOffPolls: 0,
       dispatched: false,
+      deactivateTried: new Set(),
+      deactivateExhausted: false,
       done: false
     };
     schedule(session);
@@ -328,9 +340,12 @@ export function installAutoSubtitles(win, getMode, access) {
       resetSession();
       session = {
         id,
+        ignoredRouteId: null,
         polls: 0,
         settledOffPolls: 0,
         dispatched: false,
+        deactivateTried: new Set(),
+        deactivateExhausted: true,
         done: true
       };
     } else if (!session.id && id) {

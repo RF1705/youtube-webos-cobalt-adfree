@@ -771,18 +771,267 @@ test('mode off with hidden controls bar: detects and disables captions via playe
   assert.equal(h2.pending(), 0);
   h2.controller.dispose();
 
-  // Case 3: Hidden controls where setOption does not clear track -> falls back to unloadModule('captions').
+  // Case 3: Hidden controls where setOption does not clear track -> escalates to textTracks on next poll tick, never calling unloadModule.
   const h3 = createHiddenControlsHarness({
     supportsSetOption: true,
     setOptionClearsTrack: false,
     supportsUnloadModule: true,
-    initialTrack: { languageCode: 'en' }
+    initialTrack: null,
+    initialTextTrackMode: 'showing'
   });
   h3.advance(500);
   assert.equal(h3.setOptionCalls.length, 1);
-  assert.deepEqual(h3.unloadCalls, ['captions']);
+  assert.equal(h3.unloadCalls.length, 0);
+  assert.equal(h3.captionTrack.mode, 'showing');
+  h3.advance(500);
+  assert.equal(h3.setOptionCalls.length, 1);
+  assert.equal(h3.unloadCalls.length, 0);
+  assert.equal(h3.captionTrack.mode, 'disabled');
   assert.equal(h3.access.read(h3.player), 'off');
+  h3.advance(500);
+  assert.equal(h3.pending(), 0);
   h3.controller.dispose();
+});
+
+test('mode off: async CC button deactivation returns without calling setOption or unloadModule and allows immediate manual re-enable', () => {
+  const source = readFileSync(
+    new URL('../src/subtitle-shortcut.js', import.meta.url),
+    'utf8'
+  ).replace(/export function /g, 'function ');
+  const ctx = vm.createContext({});
+  vm.runInContext(source, ctx);
+
+  const jobs = new Map();
+  let time = 0;
+  let seq = 0;
+  let ariaPressed = 'true';
+  let playerTrack = { languageCode: 'en' };
+  let buttonClicks = 0;
+  const setOptionCalls = [];
+  const unloadCalls = [];
+  const captionTrack = { kind: 'captions', mode: 'showing' };
+  const textTracks = Object.assign([captionTrack], target());
+  const video = { readyState: 4, paused: false, ended: false, textTracks };
+
+  const scheduleJob = (fn, delay) => {
+    jobs.set(++seq, { fn, at: time + delay });
+    return seq;
+  };
+  const advance = (ms) => {
+    const end = time + ms;
+    for (;;) {
+      const next = [...jobs.entries()].sort((a, b) => a[1].at - b[1].at)[0];
+      if (!next || next[1].at > end) break;
+      jobs.delete(next[0]);
+      time = next[1].at;
+      next[1].fn();
+    }
+    time = end;
+  };
+
+  const button = {
+    tagName: 'YTLR-CAPTIONS-BUTTON',
+    parentElement: null,
+    hasAttribute: (k) => k === 'aria-pressed',
+    getAttribute: (k) => (k === 'aria-pressed' ? ariaPressed : null),
+    querySelector: () => null,
+    click() {
+      buttonClicks++;
+      const nextOn = ariaPressed !== 'true';
+      // Simulate asynchronous TVHTML5 update 100ms after click.
+      scheduleJob(() => {
+        ariaPressed = nextOn ? 'true' : 'false';
+        playerTrack = nextOn ? { languageCode: 'en' } : {};
+        captionTrack.mode = nextOn ? 'showing' : 'disabled';
+      }, 100);
+    }
+  };
+  const player = {
+    getVideoData: () => ({ video_id: 'async-vid' }),
+    getOption: (_, key) =>
+      key === 'track' ? playerTrack : [{ languageCode: 'en' }],
+    setOption(mod, key, val) {
+      setOptionCalls.push([mod, key, val]);
+    },
+    unloadModule(mod) {
+      unloadCalls.push(mod);
+    }
+  };
+  const doc = {
+    ...target(),
+    activeElement: null,
+    body: { classList: { contains: (c) => c === 'WEB_PAGE_TYPE_WATCH' } },
+    getElementById: (id) =>
+      id === 'ytlr-player__player-container-player' ? player : null,
+    querySelector: (q) => (q === 'video' ? video : button)
+  };
+  const win = {
+    ...target(),
+    document: doc,
+    location: {
+      hostname: 'www.youtube.com',
+      pathname: '/tv',
+      href: 'https://www.youtube.com/tv#/watch?v=async-vid'
+    },
+    setTimeout: scheduleJob,
+    clearTimeout(id) {
+      jobs.delete(id);
+    }
+  };
+  ctx.doc = doc;
+  const access = vm.runInContext('createAutoSubtitleAccess(doc)', ctx);
+  const controller = installAutoSubtitles(win, () => 'off', access);
+  assert.ok(controller);
+
+  // Tick 1 (500ms): clicks CC button and returns immediately without touching setOption/unloadModule/textTracks.
+  advance(500);
+  assert.equal(buttonClicks, 1);
+  assert.equal(setOptionCalls.length, 0);
+  assert.equal(unloadCalls.length, 0);
+  assert.equal(captionTrack.mode, 'showing');
+
+  // At 600ms async button update completes; at 1000ms verification poll sees 'off' and latches.
+  advance(500);
+  assert.equal(access.read(player), 'off');
+  assert.equal(setOptionCalls.length, 0);
+  assert.equal(unloadCalls.length, 0);
+  assert.equal(jobs.size, 0);
+
+  // User immediately re-enables CC via button click -> works cleanly and sticks.
+  doc.emit('click', { target: button });
+  button.click();
+  advance(200);
+  assert.equal(access.read(player), 'on');
+  doc.emit('playing', { target: video });
+  advance(5000);
+  assert.equal(access.read(player), 'on');
+  assert.equal(buttonClicks, 2);
+  assert.equal(setOptionCalls.length, 0);
+  assert.equal(unloadCalls.length, 0);
+  controller.dispose();
+});
+
+test('mode off: staged fallback escalates across poll ticks (button -> setOption -> textTracks) without unloadModule', () => {
+  const source = readFileSync(
+    new URL('../src/subtitle-shortcut.js', import.meta.url),
+    'utf8'
+  ).replace(/export function /g, 'function ');
+  const ctx = vm.createContext({});
+  vm.runInContext(source, ctx);
+
+  const jobs = new Map();
+  let time = 0;
+  let seq = 0;
+  let ariaPressed = 'true';
+  let playerTrack = { languageCode: 'en' };
+  let buttonClicks = 0;
+  const setOptionCalls = [];
+  const unloadCalls = [];
+  const captionTrack = { kind: 'captions', mode: 'showing' };
+  const textTracks = Object.assign([captionTrack], target());
+  const video = { readyState: 4, paused: false, ended: false, textTracks };
+
+  const button = {
+    tagName: 'YTLR-CAPTIONS-BUTTON',
+    parentElement: null,
+    hasAttribute: (k) => k === 'aria-pressed',
+    getAttribute: (k) => (k === 'aria-pressed' ? ariaPressed : null),
+    querySelector: () => null,
+    click() {
+      // Simulate a stale/ignored button click that does not turn captions off.
+      buttonClicks++;
+    }
+  };
+  const player = {
+    getVideoData: () => ({ video_id: 'staged-vid' }),
+    getOption: (_, key) =>
+      key === 'track' ? playerTrack : [{ languageCode: 'en' }],
+    setOption(mod, key, val) {
+      setOptionCalls.push([mod, key, val]);
+      // Clears player track & ARIA, leaving only video.textTracks showing to test Stage 3.
+      playerTrack = val;
+      ariaPressed = 'false';
+    },
+    unloadModule(mod) {
+      unloadCalls.push(mod);
+    }
+  };
+  const doc = {
+    ...target(),
+    activeElement: null,
+    body: { classList: { contains: (c) => c === 'WEB_PAGE_TYPE_WATCH' } },
+    getElementById: (id) =>
+      id === 'ytlr-player__player-container-player' ? player : null,
+    querySelector: (q) => (q === 'video' ? video : button)
+  };
+  const win = {
+    ...target(),
+    document: doc,
+    location: {
+      hostname: 'www.youtube.com',
+      pathname: '/tv',
+      href: 'https://www.youtube.com/tv#/watch?v=staged-vid'
+    },
+    setTimeout(fn, delay) {
+      jobs.set(++seq, { fn, at: time + delay });
+      return seq;
+    },
+    clearTimeout(id) {
+      jobs.delete(id);
+    }
+  };
+  const advance = (ms) => {
+    const end = time + ms;
+    for (;;) {
+      const next = [...jobs.entries()].sort((a, b) => a[1].at - b[1].at)[0];
+      if (!next || next[1].at > end) break;
+      jobs.delete(next[0]);
+      time = next[1].at;
+      next[1].fn();
+    }
+    time = end;
+  };
+
+  ctx.doc = doc;
+  const access = vm.runInContext('createAutoSubtitleAccess(doc)', ctx);
+  const controller = installAutoSubtitles(win, () => 'off', access);
+  assert.ok(controller);
+
+  // Tick 1 (500ms): Stage 1 clicks button only; setOption & textTracks untouched.
+  advance(500);
+  assert.equal(buttonClicks, 1);
+  assert.equal(setOptionCalls.length, 0);
+  assert.equal(unloadCalls.length, 0);
+  assert.equal(captionTrack.mode, 'showing');
+
+  // Tick 2 (1000ms): Still 'on' -> Stage 2 calls setOption once; button NOT clicked again.
+  advance(500);
+  assert.equal(buttonClicks, 1);
+  assert.equal(setOptionCalls.length, 1);
+  assert.equal(unloadCalls.length, 0);
+  assert.equal(captionTrack.mode, 'showing');
+
+  // Tick 3 (1500ms): textTracks still 'showing' -> Stage 3 disables textTracks.
+  advance(500);
+  assert.equal(buttonClicks, 1);
+  assert.equal(setOptionCalls.length, 1);
+  assert.equal(unloadCalls.length, 0);
+  assert.equal(captionTrack.mode, 'disabled');
+  assert.equal(access.read(player), 'off');
+
+  // Tick 4 (2000ms): Verified 'off' -> latches cleanly; subsequent manual turn-ON sticks.
+  advance(500);
+  assert.equal(jobs.size, 0);
+  playerTrack = { languageCode: 'en' };
+  ariaPressed = 'true';
+  captionTrack.mode = 'showing';
+  doc.emit('playing', { target: video });
+  advance(5000);
+  assert.equal(buttonClicks, 1);
+  assert.equal(setOptionCalls.length, 1);
+  assert.equal(unloadCalls.length, 0);
+  assert.equal(access.read(player), 'on');
+  controller.dispose();
 });
 
 test('mode off: manual cancellation during initial polling keeps captions ON until next video', () => {
@@ -954,7 +1203,12 @@ test('shared caption adapter distinguishes unknown, off, on, sidesheet targets, 
     getAttribute: () => null
   };
   assert.equal(access.isCaptionTarget(sidesheet), true);
+  // Mere DOM presence without active/virtual focus must not report focused.
+  assert.equal(access.isCaptionFocused(), false);
+  sidesheet.className = 'ytlr-button--focused';
   assert.equal(access.isCaptionFocused(), true);
+  sidesheet.hidden = true;
+  assert.equal(access.isCaptionFocused(), false);
   const sidesheetItem = {
     tagName: 'YTLR-BUTTON',
     parentElement: {
@@ -965,6 +1219,286 @@ test('shared caption adapter distinguishes unknown, off, on, sidesheet targets, 
     getAttribute: () => null
   };
   assert.equal(access.isCaptionTarget(sidesheetItem), true);
+});
+
+test('isCaptionFocused ignores hidden captions menus and non-caption Play/Pause focus during startup, while visible focused captions menu cancels', () => {
+  const source = readFileSync(
+    new URL('../src/subtitle-shortcut.js', import.meta.url),
+    'utf8'
+  ).replace(/export function /g, 'function ');
+  const ctx = vm.createContext({});
+  vm.runInContext(source, ctx);
+
+  function createMenuFocusHarness({
+    mode = 'on',
+    initialCaptionOn = false,
+    menuHiddenProps = {},
+    ancestorStyle = {},
+    computedStyleForMenu = null,
+    menuRect = { width: 320, height: 480 },
+    menuItemFocused = true,
+    playPauseVirtualFocus = true,
+    nativeActiveElement = 'body'
+  } = {}) {
+    const jobs = new Map();
+    let time = 0;
+    let seq = 0;
+    let ariaPressed = initialCaptionOn ? 'true' : 'false';
+    let playerTrack = initialCaptionOn ? { languageCode: 'en' } : {};
+    let buttonClicks = 0;
+    const setOptionCalls = [];
+
+    const overlayAncestor = {
+      tagName: 'YTLR-ANIMATED-OVERLAY',
+      parentElement: null,
+      style: ancestorStyle,
+      hasAttribute: () => false,
+      getAttribute: () => null
+    };
+    const menuItem = {
+      tagName: 'YTLR-BUTTON',
+      parentElement: null,
+      className: menuItemFocused ? 'ytlr-button--focused' : '',
+      hasAttribute: (k) => k === 'aria-selected' && menuItemFocused,
+      getAttribute: (k) =>
+        k === 'aria-selected' && menuItemFocused ? 'true' : null
+    };
+    const captionsMenu = {
+      tagName: 'YTLR-CAPTIONS-MENU',
+      parentElement: overlayAncestor,
+      hidden: Boolean(menuHiddenProps.hidden),
+      style: menuHiddenProps.style || {},
+      className: '',
+      hasAttribute: (k) =>
+        k === 'hidden' && Boolean(menuHiddenProps.hiddenAttr),
+      getAttribute: (k) =>
+        k === 'aria-hidden' ? menuHiddenProps.ariaHidden ?? null : null,
+      getBoundingClientRect: () => menuRect,
+      querySelectorAll: () => (menuItemFocused ? [menuItem] : []),
+      querySelector: () => (menuItemFocused ? menuItem : null)
+    };
+    menuItem.parentElement = captionsMenu;
+
+    const playPauseButton = {
+      tagName: 'YTLR-PLAY-PAUSE-BUTTON',
+      parentElement: null,
+      className: playPauseVirtualFocus ? 'ytlr-button--focused' : '',
+      hasAttribute: () => false,
+      getAttribute: (k) =>
+        k === 'idomkey' ? 'TRANSPORT_CONTROLS_BUTTON_TYPE_PLAY_PAUSE' : null,
+      getBoundingClientRect: () => ({ width: 64, height: 64 })
+    };
+
+    const ccButton = {
+      tagName: 'YTLR-CAPTIONS-BUTTON',
+      parentElement: null,
+      className: '',
+      hasAttribute: (k) => k === 'aria-pressed',
+      getAttribute: (k) => (k === 'aria-pressed' ? ariaPressed : null),
+      getBoundingClientRect: () => ({ width: 64, height: 64 }),
+      querySelector: () => null,
+      click() {
+        buttonClicks++;
+        const nextOn = ariaPressed !== 'true';
+        ariaPressed = nextOn ? 'true' : 'false';
+        playerTrack = nextOn ? { languageCode: 'en' } : {};
+      }
+    };
+
+    const video = { readyState: 4, paused: false, ended: false };
+    const player = {
+      getVideoData: () => ({ video_id: 'menu-vid' }),
+      getOption: (_, key) =>
+        key === 'track' ? playerTrack : [{ languageCode: 'en' }],
+      setOption(mod, key, val) {
+        setOptionCalls.push([mod, key, val]);
+        playerTrack = val;
+        ariaPressed = 'false';
+      }
+    };
+    const body = {
+      tagName: 'BODY',
+      classList: { contains: (c) => c === 'WEB_PAGE_TYPE_WATCH' }
+    };
+    const doc = {
+      ...target(),
+      body,
+      activeElement:
+        nativeActiveElement === 'playPause'
+          ? playPauseButton
+          : nativeActiveElement === 'menuItem'
+            ? menuItem
+            : body,
+      defaultView: {
+        getComputedStyle(node) {
+          if (node === captionsMenu && computedStyleForMenu) {
+            return computedStyleForMenu;
+          }
+          return { display: 'block', visibility: 'visible', opacity: '1' };
+        }
+      },
+      getElementById: (id) =>
+        id === 'ytlr-player__player-container-player' ? player : null,
+      querySelector(sel) {
+        if (sel === 'video') return video;
+        if (sel.includes('ytlr-captions-menu')) return captionsMenu;
+        if (sel.includes('ytlr-captions-button')) return ccButton;
+        return null;
+      },
+      querySelectorAll(sel) {
+        if (sel.includes('ytlr-captions-menu')) return [captionsMenu];
+        if (sel.includes('--focused')) {
+          const list = [];
+          if (playPauseVirtualFocus) list.push(playPauseButton);
+          if (menuItemFocused) list.push(menuItem);
+          return list;
+        }
+        return [];
+      }
+    };
+    const win = {
+      ...target(),
+      document: doc,
+      location: {
+        hostname: 'www.youtube.com',
+        pathname: '/tv',
+        href: 'https://www.youtube.com/tv#/watch?v=menu-vid'
+      },
+      setTimeout(fn, delay) {
+        jobs.set(++seq, { fn, at: time + delay });
+        return seq;
+      },
+      clearTimeout(id) {
+        jobs.delete(id);
+      }
+    };
+    const advance = (ms) => {
+      const end = time + ms;
+      for (;;) {
+        const next = [...jobs.entries()].sort((a, b) => a[1].at - b[1].at)[0];
+        if (!next || next[1].at > end) break;
+        jobs.delete(next[0]);
+        time = next[1].at;
+        next[1].fn();
+      }
+      time = end;
+    };
+
+    ctx.doc = doc;
+    const access = vm.runInContext('createAutoSubtitleAccess(doc)', ctx);
+    const controller = installAutoSubtitles(win, () => mode, access);
+    assert.ok(controller);
+    return {
+      access,
+      controller,
+      doc,
+      body,
+      player,
+      advance,
+      buttonClicks: () => buttonClicks,
+      setOptionCalls
+    };
+  }
+
+  // Every hidden representation of captionsMenu must return isCaptionFocused() === false.
+  const hiddenCases = [
+    { menuHiddenProps: { hidden: true } },
+    { menuHiddenProps: { hiddenAttr: true } },
+    { menuHiddenProps: { ariaHidden: 'true' } },
+    { menuHiddenProps: { style: { display: 'none' } } },
+    { menuHiddenProps: { style: { visibility: 'hidden' } } },
+    { menuHiddenProps: { style: { opacity: '0' } } },
+    { ancestorStyle: { display: 'none' } },
+    { ancestorStyle: { opacity: '0' } },
+    { computedStyleForMenu: { display: 'none', visibility: 'visible', opacity: '1' } },
+    { computedStyleForMenu: { display: 'block', visibility: 'hidden', opacity: '1' } },
+    { computedStyleForMenu: { display: 'block', visibility: 'visible', opacity: '0' } },
+    { menuRect: { width: 0, height: 0 } }
+  ];
+
+  for (const hiddenCase of hiddenCases) {
+    // Hidden menu + Play/Pause virtual focus -> pressing OK during startup does NOT cancel 'on' mode.
+    const hOn = createMenuFocusHarness({
+      mode: 'on',
+      initialCaptionOn: false,
+      playPauseVirtualFocus: true,
+      ...hiddenCase
+    });
+    assert.equal(hOn.access.isCaptionFocused(), false);
+    hOn.doc.emit('keydown', { target: hOn.body, key: 'Enter', keyCode: 13 });
+    hOn.advance(1000);
+    assert.equal(hOn.buttonClicks(), 1);
+    assert.equal(hOn.access.read(hOn.player), 'on');
+    hOn.controller.dispose();
+
+    // Hidden menu + Play/Pause virtual focus -> pressing OK during startup does NOT cancel 'off' mode.
+    const hOff = createMenuFocusHarness({
+      mode: 'off',
+      initialCaptionOn: true,
+      playPauseVirtualFocus: true,
+      ...hiddenCase
+    });
+    assert.equal(hOff.access.isCaptionFocused(), false);
+    hOff.doc.emit('keydown', { target: hOff.body, key: 'Enter', keyCode: 13 });
+    hOff.advance(1000);
+    assert.equal(hOff.buttonClicks(), 1);
+    assert.equal(hOff.access.read(hOff.player), 'off');
+    hOff.controller.dispose();
+  }
+
+  // Native activeElement on Play/Pause also returns false even if menu is visible.
+  const hNativePlayPause = createMenuFocusHarness({
+    mode: 'on',
+    initialCaptionOn: false,
+    playPauseVirtualFocus: true,
+    nativeActiveElement: 'playPause'
+  });
+  assert.equal(hNativePlayPause.access.isCaptionFocused(), false);
+  hNativePlayPause.doc.emit('keydown', {
+    target: hNativePlayPause.body,
+    key: 'Enter',
+    keyCode: 13
+  });
+  hNativePlayPause.advance(1000);
+  assert.equal(hNativePlayPause.buttonClicks(), 1);
+  hNativePlayPause.controller.dispose();
+
+  // Visible, actively focused captions menu (virtual focus, Play/Pause NOT focused) DOES cancel startup.
+  const hVisibleVirtual = createMenuFocusHarness({
+    mode: 'on',
+    initialCaptionOn: false,
+    playPauseVirtualFocus: false,
+    menuItemFocused: true,
+    nativeActiveElement: 'body'
+  });
+  assert.equal(hVisibleVirtual.access.isCaptionFocused(), true);
+  hVisibleVirtual.doc.emit('keydown', {
+    target: hVisibleVirtual.body,
+    key: 'Enter',
+    keyCode: 13
+  });
+  hVisibleVirtual.advance(5000);
+  assert.equal(hVisibleVirtual.buttonClicks(), 0);
+  hVisibleVirtual.controller.dispose();
+
+  // Visible captions menu with native activeElement inside it DOES cancel startup in 'off' mode too.
+  const hVisibleNative = createMenuFocusHarness({
+    mode: 'off',
+    initialCaptionOn: true,
+    playPauseVirtualFocus: false,
+    menuItemFocused: true,
+    nativeActiveElement: 'menuItem'
+  });
+  assert.equal(hVisibleNative.access.isCaptionFocused(), true);
+  hVisibleNative.doc.emit('keydown', {
+    target: hVisibleNative.body,
+    key: 'Enter',
+    keyCode: 13
+  });
+  hVisibleNative.advance(5000);
+  assert.equal(hVisibleNative.buttonClicks(), 0);
+  assert.equal(hVisibleNative.setOptionCalls.length, 0);
+  hVisibleNative.controller.dispose();
 });
 
 test('all 9 locale files define non-empty subtitleMode i18n keys', () => {

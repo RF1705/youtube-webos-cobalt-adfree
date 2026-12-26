@@ -215,7 +215,7 @@ export function createAutoSubtitleAccess(doc) {
     if (tracksState === 'off') return 'off';
     return 'unknown';
   }
-  function deactivate(playerOverride) {
+  function deactivate(playerOverride, options) {
     const player = playerOverride || getPlayer(doc);
     const button = getCaptionsButton(doc);
     const buttonUsable = Boolean(
@@ -223,64 +223,157 @@ export function createAutoSubtitleAccess(doc) {
       button.getAttribute('aria-disabled') !== 'true'
     );
     const pressed = button ? getPressedState(button) : null;
-    let acted = false;
+    const tried = options && options.tried && typeof options.tried.has === 'function' ?
+      options.tried : null;
+    const hasTried = (method) => Boolean(tried && tried.has(method));
+    const markTried = (method) => {
+      if (tried && typeof tried.add === 'function') tried.add(method);
+    };
 
-    // When the CC button is mounted and explicitly pressed, toggle via the
-    // native button so Leanback's UI and persisted CC state stay in sync.
-    if (buttonUsable && pressed === true) {
+    // Stage 1: When the CC button is mounted and explicitly pressed, click it
+    // and return immediately so async player updates can settle before any
+    // fallback runs on a subsequent poll tick.
+    if (buttonUsable && pressed === true && !hasTried('button')) {
+      markTried('button');
+      if (activateCaptionsButton(button)) return 'button';
+    }
+
+    // Stage 2: Idempotent player API disable works even when TVHTML5 controls
+    // are hidden, without unloading the captions module so users can re-enable
+    // subtitles immediately afterwards.
+    if (player && typeof player.setOption === 'function' && !hasTried('playerApi')) {
+      markTried('playerApi');
       try {
-        if (activateCaptionsButton(button)) acted = true;
+        player.setOption('captions', 'track', {});
+        return 'playerApi';
       } catch (_) {
-        // Fall through to idempotent player/textTracks disable below.
+        // Fall through to textTracks / button fallback on failure.
       }
     }
 
-    // Idempotent player API disable works even when TVHTML5 controls are hidden.
-    if (player) {
-      let trackStillEnabled = !acted;
-      if (acted && typeof player.getOption === 'function') {
-        try {
-          trackStillEnabled = isTrackEnabled(player.getOption('captions', 'track'));
-        } catch (_) {
-          trackStillEnabled = true;
+    // Stage 3: Disable any showing native <video> textTracks directly.
+    if (!hasTried('textTracks') && disableTextTracks()) {
+      markTried('textTracks');
+      return 'textTracks';
+    }
+
+    // Stage 4: Button fallback if neither player API nor textTracks acted.
+    if (buttonUsable && !hasTried('button')) {
+      markTried('button');
+      if (activateCaptionsButton(button)) return 'button';
+    }
+
+    return false;
+  }
+  function isCaptionTarget(target) {
+    // Cobalt's internal onSelect may be reached through OK instead of a click.
+    for (let node = target; node && node !== doc; node = node.parentElement) {
+      const tag = String(node.tagName || '').toLowerCase();
+      const idomkey = typeof node.getAttribute === 'function' ?
+        String(node.getAttribute('idomkey') || '') : '';
+      if (tag === 'ytlr-captions-button' ||
+          tag.indexOf('ytlr-caption') === 0 ||
+          idomkey === 'TRANSPORT_CONTROLS_BUTTON_TYPE_CAPTIONS' ||
+          /caption/i.test(idomkey)) return true;
+    }
+    return false;
+  }
+  function isElementVisible(el) {
+    if (!el) return false;
+    const view = doc && doc.defaultView;
+    for (let node = el; node && node !== doc; node = node.parentElement) {
+      if (node.hidden === true) return false;
+      if (typeof node.hasAttribute === 'function' && node.hasAttribute('hidden')) {
+        return false;
+      }
+      if (typeof node.getAttribute === 'function' &&
+          node.getAttribute('aria-hidden') === 'true') {
+        return false;
+      }
+      if (node.style) {
+        if (node.style.display === 'none' ||
+            node.style.visibility === 'hidden' ||
+            node.style.visibility === 'collapse') {
+          return false;
+        }
+        if (node.style.opacity === '0' || node.style.opacity === 0) {
+          return false;
         }
       }
-      if (trackStillEnabled && typeof player.setOption === 'function') {
+      if (view && typeof view.getComputedStyle === 'function') {
         try {
-          player.setOption('captions', 'track', {});
-          acted = true;
+          const cs = view.getComputedStyle(node);
+          if (cs) {
+            if (cs.display === 'none' ||
+                cs.visibility === 'hidden' ||
+                cs.visibility === 'collapse') {
+              return false;
+            }
+            if (cs.opacity !== '' && cs.opacity !== undefined &&
+                Number(cs.opacity) === 0) {
+              return false;
+            }
+          }
         } catch (_) {
-          // Fall through to unloadModule / textTracks.
-        }
-      }
-      if (typeof player.getOption === 'function') {
-        try {
-          trackStillEnabled = isTrackEnabled(player.getOption('captions', 'track'));
-        } catch (_) {
-          trackStillEnabled = !acted;
-        }
-      } else {
-        trackStillEnabled = !acted;
-      }
-      if (trackStillEnabled && typeof player.unloadModule === 'function') {
-        try {
-          player.unloadModule('captions');
-          acted = true;
-        } catch (_) {
-          // Fall through to textTracks / button fallback.
+          // Ignore partial mocks where getComputedStyle rejects fake nodes.
         }
       }
     }
-
-    if (disableTextTracks()) {
-      acted = true;
+    if (typeof el.getBoundingClientRect === 'function') {
+      try {
+        const rect = el.getBoundingClientRect();
+        if (rect && (rect.width <= 0 || rect.height <= 0)) return false;
+      } catch (_) {
+        // Ignore transient layout errors.
+      }
     }
-
-    if (!acted && buttonUsable) {
-      return activateCaptionsButton(button);
+    return true;
+  }
+  function hasFocusMarker(el) {
+    if (!el) return false;
+    if (typeof el.getAttribute === 'function') {
+      if (el.getAttribute('aria-selected') === 'true') return true;
+      const focusedAttr = el.getAttribute('focused');
+      if (focusedAttr !== null && focusedAttr !== undefined &&
+          focusedAttr !== 'false') return true;
     }
-
-    return acted;
+    const cls = String(el.className || '');
+    return /\bfocused\b|--focused\b/i.test(cls);
+  }
+  function hasVisibleFocusedDescendant(root) {
+    if (typeof root.querySelectorAll === 'function') {
+      const items = root.querySelectorAll(
+        '[aria-selected="true"], [focused], .focused, [class*="--focused"]'
+      );
+      if (items && typeof items.length === 'number') {
+        for (let i = 0; i < items.length; i += 1) {
+          if (hasFocusMarker(items[i]) && isElementVisible(items[i])) return true;
+        }
+      }
+      return false;
+    }
+    if (typeof root.querySelector === 'function') {
+      const item = root.querySelector(
+        '[aria-selected="true"], [focused], .focused, [class*="--focused"]'
+      );
+      if (item && hasFocusMarker(item) && isElementVisible(item)) return true;
+    }
+    return false;
+  }
+  function hasFocusedNonCaptionControl() {
+    if (typeof doc.querySelectorAll !== 'function') return false;
+    const focusedNodes = doc.querySelectorAll(
+      '[focused], .focused, [class*="--focused"]'
+    );
+    if (!focusedNodes || typeof focusedNodes.length !== 'number') return false;
+    for (let i = 0; i < focusedNodes.length; i += 1) {
+      const node = focusedNodes[i];
+      if (node && hasFocusMarker(node) && isElementVisible(node) &&
+          !isCaptionTarget(node)) {
+        return true;
+      }
+    }
+    return false;
   }
   return {
     getPlayer: () => getPlayer(doc),
@@ -292,34 +385,21 @@ export function createAutoSubtitleAccess(doc) {
       return activateCaptionsButton(button);
     },
     deactivate,
-    isCaptionTarget(target) {
-      // Cobalt's internal onSelect may be reached through OK instead of a click.
-      for (let node = target; node && node !== doc; node = node.parentElement) {
-        const tag = String(node.tagName || '').toLowerCase();
-        const idomkey = typeof node.getAttribute === 'function' ?
-          String(node.getAttribute('idomkey') || '') : '';
-        if (tag === 'ytlr-captions-button' ||
-            tag.indexOf('ytlr-caption') === 0 ||
-            idomkey === 'TRANSPORT_CONTROLS_BUTTON_TYPE_CAPTIONS' ||
-            /caption/i.test(idomkey)) return true;
-      }
-      return false;
-    },
+    isCaptionTarget,
     isCaptionFocused() {
       try {
-        const hasFocusMarker = (el) => {
-          if (!el) return false;
-          if (typeof el.getAttribute === 'function') {
-            if (el.getAttribute('aria-selected') === 'true') return true;
-            const focusedAttr = el.getAttribute('focused');
-            if (focusedAttr !== null && focusedAttr !== undefined &&
-                focusedAttr !== 'false') return true;
-          }
-          const cls = String(el.className || '');
-          return /\bfocused\b|--focused\b/i.test(cls);
-        };
+        const active = doc.activeElement;
+        const hasSpecificActive = Boolean(
+          active && active !== doc.body && active !== doc.documentElement
+        );
+        if (hasSpecificActive) {
+          return isCaptionTarget(active) && isElementVisible(active);
+        }
+
+        if (hasFocusedNonCaptionControl()) return false;
+
         const button = getCaptionsButton(doc);
-        if (button) {
+        if (button && isElementVisible(button)) {
           if (hasFocusMarker(button)) return true;
           for (let node = button.parentElement; node && node !== doc;
                node = node.parentElement) {
@@ -327,20 +407,36 @@ export function createAutoSubtitleAccess(doc) {
             if (tag === 'ytlr-captions-button' ||
                 (typeof node.getAttribute === 'function' &&
                  node.getAttribute('idomkey') === 'TRANSPORT_CONTROLS_BUTTON_TYPE_CAPTIONS')) {
-              if (hasFocusMarker(node)) return true;
+              if (hasFocusMarker(node) && isElementVisible(node)) return true;
               break;
             }
           }
-          if (typeof button.querySelector === 'function' &&
-              button.querySelector('[aria-selected="true"], [focused], .focused')) {
+          if (hasVisibleFocusedDescendant(button)) return true;
+        }
+
+        const sidesheetSelector =
+          'ytlr-captions-menu, ytlr-captions-options, ytlr-captions-settings-view, ytlr-animated-overlay [idomkey*="CAPTION"]';
+        const candidates = [];
+        if (typeof doc.querySelectorAll === 'function') {
+          const matched = doc.querySelectorAll(sidesheetSelector);
+          if (matched && typeof matched.length === 'number') {
+            for (let i = 0; i < matched.length; i += 1) {
+              candidates.push(matched[i]);
+            }
+          }
+        } else if (typeof doc.querySelector === 'function') {
+          const single = doc.querySelector(sidesheetSelector);
+          if (single) candidates.push(single);
+        }
+
+        for (let i = 0; i < candidates.length; i += 1) {
+          const menu = candidates[i];
+          if (!menu || !isCaptionTarget(menu) || !isElementVisible(menu)) {
+            continue;
+          }
+          if (hasFocusMarker(menu) || hasVisibleFocusedDescendant(menu)) {
             return true;
           }
-        }
-        if (typeof doc.querySelector === 'function') {
-          const sidesheet = doc.querySelector(
-            'ytlr-captions-menu, ytlr-captions-options, ytlr-captions-settings-view, ytlr-animated-overlay [idomkey*="CAPTION"]'
-          );
-          if (sidesheet && this.isCaptionTarget(sidesheet)) return true;
         }
       } catch (_) {
         // Ignore partial DOM mocks or transient teardown errors.
