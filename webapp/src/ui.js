@@ -1071,7 +1071,9 @@ export function userScriptStartUI() {
           showNotification(text('refreshPagePlaybackBlocked'), 1800, 'yellow');
           return true;
         }
-        return triggerSoftRefreshPage(document, window);
+        return triggerSoftRefreshPage(document, window, {
+          shouldContinue: () => !isPlaybackContext()
+        });
       }
       case 'seek_backward_10':
       case 'seek_forward_10': {

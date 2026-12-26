@@ -349,6 +349,10 @@ export function getSelectableColorActions(color, nativeSupport) {
   return ['unassigned', ...WEBAPP_ACTION_IDS];
 }
 
+export const SOFT_REFRESH_PREVIEW_TEARDOWN_DELAY_MS = 80;
+
+const pendingSoftRefreshWindows = new WeakSet();
+
 function createSoftReloadCommandPayload() {
   return {
     clickTrackingParams: '',
@@ -371,10 +375,174 @@ function createSoftReloadCommandPayload() {
   };
 }
 
-export function triggerSoftRefreshPage(doc, win) {
+function hasVisibleBox(node) {
+  if (!node || typeof node.getBoundingClientRect !== 'function') {
+    return true;
+  }
+  try {
+    const rect = node.getBoundingClientRect();
+    return !rect || (rect.width > 0 && rect.height > 0);
+  } catch {
+    return true;
+  }
+}
+
+function collectVideos(doc) {
+  if (!doc) return [];
+  if (typeof doc.querySelectorAll === 'function') {
+    const list = doc.querySelectorAll('video');
+    if (list && typeof list.length === 'number') {
+      const result = [];
+      for (let i = 0; i < list.length; i += 1) {
+        const node = typeof list.item === 'function' ? list.item(i) : list[i];
+        if (node) result.push(node);
+      }
+      return result;
+    }
+  }
+  if (typeof doc.querySelector === 'function') {
+    const single = doc.querySelector('video');
+    return single ? [single] : [];
+  }
+  return [];
+}
+
+function collectDomPlayers(doc) {
+  if (!doc) return [];
+  const candidates = [];
+  const add = (node) => {
+    if (node && !candidates.includes(node)) {
+      candidates.push(node);
+    }
+  };
+  if (typeof doc.getElementById === 'function') {
+    add(doc.getElementById('ytlr-player__player-container-player'));
+    add(doc.getElementById('movie_player'));
+  }
+  if (typeof doc.querySelector === 'function') {
+    add(doc.querySelector('.html5-video-player'));
+  }
+  return candidates;
+}
+
+function isPlayerActiveForPreview(player) {
+  if (!player || typeof player.getPlayerState !== 'function') {
+    return false;
+  }
+  try {
+    const state = player.getPlayerState();
+    // 1 = PLAYING, 3 = BUFFERING, 2 = PAUSED (only while player occupies a visible box).
+    if (state === 1 || state === 3) {
+      return true;
+    }
+    if (state === 2 && hasVisibleBox(player)) {
+      return true;
+    }
+  } catch {
+    // Ignore transient player state read errors.
+  }
+  return false;
+}
+
+function isVideoActiveForPreview(video) {
+  if (!video || video.ended || video.error) {
+    return false;
+  }
+  if (!video.paused) {
+    return true;
+  }
+  return Number(video.readyState) > 0 && hasVisibleBox(video);
+}
+
+function stopPlayerObject(player) {
+  if (!player || typeof player !== 'object') {
+    return false;
+  }
+  let stopped = false;
+  if (typeof player.stopVideo === 'function') {
+    try {
+      player.stopVideo();
+      stopped = true;
+    } catch {
+      // Try cancelPlayback fallback below.
+    }
+  }
+  if (typeof player.cancelPlayback === 'function') {
+    try {
+      player.cancelPlayback();
+      stopped = true;
+    } catch {
+      // Ignore teardown errors on already-stopped players.
+    }
+  }
+  return stopped;
+}
+
+export function stopInlinePreviewPlayback(doc, win) {
   const targetDoc = doc || (typeof document !== 'undefined' ? document : null);
   const targetWin = win || (typeof window !== 'undefined' ? window : null);
 
+  const videos = collectVideos(targetDoc);
+  const domPlayers = collectDomPlayers(targetDoc);
+
+  const hasActiveVideo = videos.some(isVideoActiveForPreview);
+  const hasActivePlayer = domPlayers.some(isPlayerActiveForPreview);
+  if (!hasActiveVideo && !hasActivePlayer) {
+    return false;
+  }
+
+  // Blur the focused tile first so YouTube's inline-preview controller sees focus leave.
+  const activeElement = targetDoc && targetDoc.activeElement;
+  if (
+    activeElement &&
+    activeElement !== targetDoc.body &&
+    activeElement !== targetDoc.documentElement &&
+    typeof activeElement.blur === 'function'
+  ) {
+    try {
+      activeElement.blur();
+    } catch {
+      // Ignore blur errors on detached nodes.
+    }
+  }
+
+  let stoppedViaPlayer = false;
+  for (let i = 0; i < domPlayers.length; i += 1) {
+    if (stopPlayerObject(domPlayers[i])) {
+      stoppedViaPlayer = true;
+    }
+  }
+
+  if (!stoppedViaPlayer) {
+    const yttv = targetWin && targetWin._yttv;
+    if (yttv && typeof yttv === 'object') {
+      const keys = Object.keys(yttv);
+      for (let i = 0; i < keys.length; i += 1) {
+        const entry = yttv[keys[i]];
+        if (stopPlayerObject(entry) || stopPlayerObject(entry && entry.instance)) {
+          break;
+        }
+      }
+    }
+  }
+
+  // Gently pause any still-running preview <video> without mutating video.src
+  // (YouTube/Cobalt reuses the MSE <video> element across previews and Watch).
+  for (let i = 0; i < videos.length; i += 1) {
+    const video = videos[i];
+    if (video && !video.paused && typeof video.pause === 'function') {
+      try {
+        video.pause();
+      } catch {
+        // Ignore media pause failures.
+      }
+    }
+  }
+
+  return true;
+}
+
+function dispatchSoftReloadCommand(targetDoc, targetWin) {
   const appRoot =
     targetDoc && typeof targetDoc.querySelector === 'function'
       ? targetDoc.querySelector('ytlr-app')
@@ -436,4 +604,56 @@ export function triggerSoftRefreshPage(doc, win) {
     return true;
   }
   return false;
+}
+
+export function triggerSoftRefreshPage(doc, win, options = {}) {
+  const targetDoc = doc || (typeof document !== 'undefined' ? document : null);
+  const targetWin = win || (typeof window !== 'undefined' ? window : null);
+
+  if (targetWin && typeof targetWin === 'object' && pendingSoftRefreshWindows.has(targetWin)) {
+    return true;
+  }
+
+  const stoppedPreview = stopInlinePreviewPlayback(targetDoc, targetWin);
+  if (!stoppedPreview) {
+    return dispatchSoftReloadCommand(targetDoc, targetWin);
+  }
+
+  const delayMs =
+    typeof options.teardownDelayMs === 'number'
+      ? options.teardownDelayMs
+      : SOFT_REFRESH_PREVIEW_TEARDOWN_DELAY_MS;
+  const schedule =
+    targetWin && typeof targetWin.setTimeout === 'function'
+      ? targetWin.setTimeout.bind(targetWin)
+      : typeof setTimeout === 'function'
+        ? setTimeout
+        : null;
+
+  if (schedule && delayMs > 0) {
+    if (targetWin && typeof targetWin === 'object') {
+      pendingSoftRefreshWindows.add(targetWin);
+    }
+    try {
+      schedule(() => {
+        if (targetWin && typeof targetWin === 'object') {
+          pendingSoftRefreshWindows.delete(targetWin);
+        }
+        if (
+          typeof options.shouldContinue === 'function' &&
+          !options.shouldContinue()
+        ) {
+          return;
+        }
+        dispatchSoftReloadCommand(targetDoc, targetWin);
+      }, delayMs);
+      return true;
+    } catch {
+      if (targetWin && typeof targetWin === 'object') {
+        pendingSoftRefreshWindows.delete(targetWin);
+      }
+    }
+  }
+
+  return dispatchSoftReloadCommand(targetDoc, targetWin);
 }
