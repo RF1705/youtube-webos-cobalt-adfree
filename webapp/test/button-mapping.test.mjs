@@ -72,6 +72,7 @@ function loadConfigModule(initialStored = undefined) {
 function createUiHarness(options = {}) {
   const nativeCalls = [];
   const notifications = [];
+  const dispatchedCommands = [];
   const elementsById = new Map();
   const listeners = {};
   const frames = new Map();
@@ -80,6 +81,20 @@ function createUiHarness(options = {}) {
   let subtitleCalls = 0;
   let sponsorSkipCalls = 0;
   const bodyClasses = new Set(options.bodyClasses || ['WEB_PAGE_TYPE_WATCH']);
+  const appRoot = options.hasAppRoot === false
+    ? null
+    : {
+        dispatchEvent(evt) {
+          dispatchedCommands.push({
+            type: evt.type,
+            bubbles: evt.bubbles,
+            cancelable: evt.cancelable,
+            composed: evt.composed,
+            detail: evt.detail
+          });
+          return true;
+        }
+      };
   const video = options.video !== undefined
     ? options.video
     : {
@@ -193,6 +208,8 @@ function createUiHarness(options = {}) {
     return el;
   }
 
+  const pendingTimers = [];
+  const player = options.player || null;
   const documentMock = {
     body: {
       classList: { contains: (cls) => bodyClasses.has(cls) },
@@ -203,13 +220,26 @@ function createUiHarness(options = {}) {
     },
     createElement,
     activeElement: null,
+    getElementById(id) {
+      if (player && (id === 'ytlr-player__player-container-player' || id === 'movie_player')) {
+        return player;
+      }
+      return elementsById.get(`#${id}`) || null;
+    },
     querySelector(selector) {
       if (selector === ':focus') return this.activeElement;
       if (selector === 'video') return video;
+      if (selector === 'ytlr-app') return appRoot;
+      if (selector === '.html5-video-player') return player;
       if (selector === '.ytaf-notification-container') return null;
       return elementsById.get(selector) || null;
     },
-    querySelectorAll() { return []; },
+    querySelectorAll(selector) {
+      if (selector === 'video' && options.includePreviewVideo && video) {
+        return [video];
+      }
+      return [];
+    },
     addEventListener(type, listener) { listeners[type] = listener; }
   };
 
@@ -226,6 +256,8 @@ function createUiHarness(options = {}) {
 
   const windowMock = {
     __ytafUiInitialized: false,
+    CustomEvent,
+    _yttv: options.yttv,
     location: {
       hash: options.hash || '#/watch?v=abcdefghijk',
       href: 'https://www.youtube.com/tv#/watch?v=abcdefghijk',
@@ -253,6 +285,14 @@ function createUiHarness(options = {}) {
     navigator: { userAgent: 'Cobalt/25.lts.60-gold Starboard/14' },
     screen: { width: 1920, height: 1080 },
     getComputedStyle: () => ({ display: 'block', visibility: 'visible' }),
+    setTimeout(cb, delay) {
+      if (delay === 0) {
+        cb();
+        return 1;
+      }
+      pendingTimers.push({ cb, delay });
+      return pendingTimers.length;
+    },
     cancelAnimationFrame(id) { frames.delete(id); },
     requestAnimationFrame(cb) { frames.set(++frameId, cb); return frameId; }
   };
@@ -260,6 +300,7 @@ function createUiHarness(options = {}) {
   const context = vm.createContext({
     window: windowMock,
     document: documentMock,
+    CustomEvent,
     readTvInformation,
     applyNonDolbyGain, normalizeNonDolbyGain, NON_DOLBY_GAIN_KEY, stepNonDolbyGain,
     ...buttonMapping,
@@ -325,6 +366,12 @@ function createUiHarness(options = {}) {
   return {
     nativeCalls,
     notifications,
+    dispatchedCommands,
+    pendingTimers,
+    flushTimers() {
+      const queued = pendingTimers.splice(0);
+      queued.forEach((entry) => entry.cb());
+    },
     video,
     windowMock,
     bodyClasses,
@@ -560,9 +607,25 @@ test('all mapped webapp actions execute cleanly via native color gestures and di
   ui.pressKey({ ctrlKey: true, altKey: true, keyCode: 403 });
   assert.equal(ui.video.paused, false);
 
-  // Refresh page via RED double
+  // Refresh page via RED double is blocked during Watch playback and shows toast
   ui.pressKey({ ctrlKey: true, altKey: true, shiftKey: true, keyCode: 403 });
-  assert.equal(ui.getReloadCount(), 1);
+  assert.equal(ui.dispatchedCommands.length, 0);
+  assert.equal(ui.getReloadCount(), 0);
+  assert.equal(ui.notifications.at(-1)?.msg, 'Cannot refresh during playback');
+
+  // On Browse pages, RED double dispatches SOFT_RELOAD_PAGE without restarting via location.reload()
+  ui.bodyClasses.delete('WEB_PAGE_TYPE_WATCH');
+  ui.bodyClasses.add('WEB_PAGE_TYPE_BROWSE');
+  ui.pressKey({ ctrlKey: true, altKey: true, shiftKey: true, keyCode: 403 });
+  assert.equal(ui.dispatchedCommands.length, 1);
+  assert.equal(ui.dispatchedCommands[0].type, 'innertube-command');
+  assert.equal(
+    ui.dispatchedCommands[0].detail.signalServiceEndpoint.actions[0].signalAction.signal,
+    'SOFT_RELOAD_PAGE'
+  );
+  assert.equal(ui.getReloadCount(), 0);
+  ui.bodyClasses.delete('WEB_PAGE_TYPE_BROWSE');
+  ui.bodyClasses.add('WEB_PAGE_TYPE_WATCH');
 
   // Seek -10s / +10s with clamping
   ui.video.currentTime = 5;
@@ -654,7 +717,8 @@ test('all 9 locales define and translate new button mapping and SponsorBlock man
     'seekForward10Toast',
     'oledBlackThemeOn',
     'oledBlackThemeOff',
-    'onScreenClockToast'
+    'onScreenClockToast',
+    'refreshPagePlaybackBlocked'
   ];
   for (const code of LOCALES) {
     const locale = loadLocale(code);
@@ -670,6 +734,11 @@ test('all 9 locales define and translate new button mapping and SponsorBlock man
     if (code !== 'en') {
       assert.notEqual(locale.ui.buttonRestoreDefaults, en.ui.buttonRestoreDefaults, `${code} restore defaults`);
       assert.notEqual(locale.ui.actionRefreshPage, en.ui.actionRefreshPage, `${code} refresh page`);
+      assert.notEqual(
+        locale.ui.refreshPagePlaybackBlocked,
+        en.ui.refreshPagePlaybackBlocked,
+        `${code} refresh page playback blocked`
+      );
     }
   }
 });
@@ -823,4 +892,411 @@ test('non-native color fallback hides Red/Yellow Double/Long rows and suppresses
   assert.ok(uiNative.getElement('__button_map_yellow_short'));
   assert.ok(uiNative.getElement('__button_map_yellow_double'));
   assert.ok(uiNative.getElement('__button_map_yellow_long'));
+});
+
+test('triggerSoftRefreshPage uses innertube-command on ytlr-app, falls back to _yttv.resolveCommand, then location.reload without double-reloading', () => {
+  // Primary: ytlr-app present dispatches innertube-command with SOFT_RELOAD_PAGE and ignores _yttv/location.reload.
+  const primaryEvents = [];
+  let primaryResolveCalls = 0;
+  let primaryReloadCalls = 0;
+  const primaryDoc = {
+    querySelector(sel) {
+      if (sel !== 'ytlr-app') return null;
+      return {
+        dispatchEvent(evt) {
+          primaryEvents.push(evt);
+          return true;
+        }
+      };
+    }
+  };
+  const primaryWin = {
+    CustomEvent,
+    _yttv: {
+      ab: {
+        instance: {
+          resolveCommand() {
+            primaryResolveCalls += 1;
+            return true;
+          }
+        }
+      }
+    },
+    location: {
+      reload() { primaryReloadCalls += 1; }
+    }
+  };
+  assert.equal(buttonMapping.triggerSoftRefreshPage(primaryDoc, primaryWin), true);
+  assert.equal(primaryEvents.length, 1);
+  assert.equal(primaryEvents[0].type, 'innertube-command');
+  assert.equal(primaryEvents[0].bubbles, true);
+  assert.equal(primaryEvents[0].cancelable, false);
+  assert.equal(primaryEvents[0].composed, true);
+  assert.deepEqual(primaryEvents[0].detail, {
+    clickTrackingParams: '',
+    signalServiceEndpoint: {
+      signal: 'CLIENT_SIGNAL',
+      actions: [
+        {
+          clickTrackingParams: '',
+          signalAction: { signal: 'SOFT_RELOAD_PAGE' },
+          commandMetadata: { webCommandMetadata: { clientAction: true } }
+        }
+      ]
+    }
+  });
+  assert.equal(primaryResolveCalls, 0);
+  assert.equal(primaryReloadCalls, 0);
+
+  // Fallback 1: ytlr-app absent -> calls window._yttv[*].instance.resolveCommand without location.reload.
+  const resolvedCommands = [];
+  let fallback1ReloadCalls = 0;
+  const noAppDoc = { querySelector: () => null };
+  const fallback1Win = {
+    CustomEvent,
+    _yttv: {
+      other: { instance: {} },
+      cmd: {
+        instance: {
+          resolveCommand(payload) {
+            resolvedCommands.push(payload);
+            return true;
+          }
+        }
+      }
+    },
+    location: {
+      reload() { fallback1ReloadCalls += 1; }
+    }
+  };
+  assert.equal(buttonMapping.triggerSoftRefreshPage(noAppDoc, fallback1Win), true);
+  assert.deepEqual(resolvedCommands, [{ signalAction: { signal: 'SOFT_RELOAD_PAGE' } }]);
+  assert.equal(fallback1ReloadCalls, 0);
+
+  // Fallback 2a: neither ytlr-app nor resolveCommand -> falls back to location.reload().
+  let fallback2ReloadCalls = 0;
+  const fallback2Win = {
+    CustomEvent,
+    location: {
+      reload() { fallback2ReloadCalls += 1; }
+    }
+  };
+  assert.equal(buttonMapping.triggerSoftRefreshPage(noAppDoc, fallback2Win), true);
+  assert.equal(fallback2ReloadCalls, 1);
+
+  // Fallback 2b: ytlr-app dispatchEvent throws -> falls back to location.reload() without also calling resolveCommand.
+  let throwResolveCalls = 0;
+  let throwReloadCalls = 0;
+  const throwingDoc = {
+    querySelector: (sel) => (sel === 'ytlr-app'
+      ? { dispatchEvent() { throw new Error('dispatch failed'); } }
+      : null)
+  };
+  const throwingWin = {
+    CustomEvent,
+    _yttv: {
+      cmd: {
+        instance: {
+          resolveCommand() {
+            throwResolveCalls += 1;
+            return true;
+          }
+        }
+      }
+    },
+    location: {
+      reload() { throwReloadCalls += 1; }
+    }
+  };
+  assert.equal(buttonMapping.triggerSoftRefreshPage(throwingDoc, throwingWin), true);
+  assert.equal(throwResolveCalls, 0);
+  assert.equal(throwReloadCalls, 1);
+
+  // Fallback 2c: resolveCommand throws -> falls back to location.replace(href) when reload is absent.
+  let replacedHref = null;
+  const replaceWin = {
+    _yttv: {
+      cmd: {
+        instance: {
+          resolveCommand() { throw new Error('resolver failed'); }
+        }
+      }
+    },
+    location: {
+      href: 'https://www.youtube.com/tv#/',
+      replace(url) { replacedHref = url; }
+    }
+  };
+  assert.equal(buttonMapping.triggerSoftRefreshPage(noAppDoc, replaceWin), true);
+  assert.equal(replacedHref, 'https://www.youtube.com/tv#/');
+});
+
+test('refresh_page shortcut is blocked with toast during Watch and Shorts playback and consumes bound digit', () => {
+  const mappings = buttonMapping.createDefaultButtonMappings();
+  mappings['5'] = 'refresh_page';
+
+  for (const pageClass of ['WEB_PAGE_TYPE_WATCH', 'WEB_PAGE_TYPE_SHORTS']) {
+    const ui = createUiHarness({
+      bodyClasses: [pageClass],
+      config: { buttonMappings: mappings }
+    });
+    const down = ui.dispatchKey('keydown', { key: '5', keyCode: 53 });
+    const press = ui.dispatchKey('keypress', { key: '5', keyCode: 53 });
+    const up = ui.dispatchKey('keyup', { key: '5', keyCode: 53 });
+
+    assert.equal(down.prevented, true, `${pageClass} keydown prevented`);
+    assert.equal(down.immediateStopped, true, `${pageClass} keydown stopped`);
+    assert.equal(press.prevented, true, `${pageClass} keypress prevented`);
+    assert.equal(up.prevented, true, `${pageClass} keyup prevented`);
+    assert.equal(ui.dispatchedCommands.length, 0, `${pageClass} no soft reload`);
+    assert.equal(ui.getReloadCount(), 0, `${pageClass} no hard reload`);
+    assert.equal(ui.notifications.length, 1, `${pageClass} toast shown`);
+    assert.equal(ui.notifications[0].msg, 'Cannot refresh during playback');
+    assert.equal(ui.notifications[0].variant, 'yellow');
+  }
+
+  // On Browse pages, digit 5 dispatches SOFT_RELOAD_PAGE via ytlr-app without calling location.reload().
+  const uiBrowse = createUiHarness({
+    bodyClasses: ['WEB_PAGE_TYPE_BROWSE'],
+    config: { buttonMappings: mappings }
+  });
+  const browsePress = uiBrowse.pressKey({ key: '5', keyCode: 53 });
+  assert.equal(browsePress.down.prevented, true);
+  assert.equal(uiBrowse.dispatchedCommands.length, 1);
+  assert.equal(uiBrowse.dispatchedCommands[0].type, 'innertube-command');
+  assert.equal(
+    uiBrowse.dispatchedCommands[0].detail.signalServiceEndpoint.actions[0].signalAction.signal,
+    'SOFT_RELOAD_PAGE'
+  );
+  assert.equal(uiBrowse.getReloadCount(), 0);
+  assert.equal(uiBrowse.notifications.length, 0);
+
+  // On Browse pages without ytlr-app, falls back to window._yttv[*].instance.resolveCommand.
+  const resolved = [];
+  const uiFallback = createUiHarness({
+    bodyClasses: ['WEB_PAGE_TYPE_BROWSE'],
+    hasAppRoot: false,
+    yttv: {
+      ab: {
+        instance: {
+          resolveCommand(cmd) {
+            resolved.push(cmd);
+            return true;
+          }
+        }
+      }
+    },
+    config: { buttonMappings: mappings }
+  });
+  uiFallback.pressKey({ key: '5', keyCode: 53 });
+  assert.deepEqual(resolved, [{ signalAction: { signal: 'SOFT_RELOAD_PAGE' } }]);
+  assert.equal(uiFallback.getReloadCount(), 0);
+});
+
+test('triggerSoftRefreshPage tears down active inline preview via player API before deferred SOFT_RELOAD_PAGE', () => {
+  const order = [];
+  const timers = [];
+  const previewVideo = {
+    paused: false,
+    ended: false,
+    readyState: 4,
+    src: 'blob:https://www.youtube.com/preview-stream',
+    getBoundingClientRect: () => ({ width: 480, height: 270 }),
+    pause() {
+      order.push('video.pause');
+      this.paused = true;
+    }
+  };
+  const focusedTile = {
+    blur() {
+      order.push('tile.blur');
+    }
+  };
+  const player = {
+    getPlayerState: () => 1,
+    stopVideo() {
+      order.push('player.stopVideo');
+    },
+    cancelPlayback() {
+      order.push('player.cancelPlayback');
+    }
+  };
+  const doc = {
+    body: {},
+    documentElement: {},
+    activeElement: focusedTile,
+    getElementById: (id) => (id === 'ytlr-player__player-container-player' ? player : null),
+    querySelector(sel) {
+      if (sel === 'ytlr-app') {
+        return {
+          dispatchEvent(evt) {
+            order.push(`dispatch:${evt.type}:${evt.detail.signalServiceEndpoint.actions[0].signalAction.signal}`);
+            return true;
+          }
+        };
+      }
+      return null;
+    },
+    querySelectorAll: (sel) => (sel === 'video' ? [previewVideo] : [])
+  };
+  const win = {
+    CustomEvent,
+    setTimeout(cb, delay) {
+      timers.push({ cb, delay });
+      return timers.length;
+    },
+    location: {
+      reload() {
+        order.push('location.reload');
+      }
+    }
+  };
+
+  // First press tears down inline preview immediately and schedules deferred SOFT_RELOAD_PAGE.
+  assert.equal(buttonMapping.triggerSoftRefreshPage(doc, win), true);
+  assert.deepEqual(order, [
+    'tile.blur',
+    'player.stopVideo',
+    'player.cancelPlayback',
+    'video.pause'
+  ]);
+  // Never mutates video.src destructively (Cobalt reuses the MSE <video> element).
+  assert.equal(previewVideo.src, 'blob:https://www.youtube.com/preview-stream');
+  assert.equal(timers.length, 1);
+  assert.equal(timers[0].delay, buttonMapping.SOFT_REFRESH_PREVIEW_TEARDOWN_DELAY_MS);
+
+  // Rapid second press while deferred soft-refresh is pending is ignored (no double reload).
+  assert.equal(buttonMapping.triggerSoftRefreshPage(doc, win), true);
+  assert.equal(timers.length, 1);
+  assert.equal(order.length, 4);
+
+  // Once the teardown tick fires, SOFT_RELOAD_PAGE dispatches exactly once.
+  timers.shift().cb();
+  assert.deepEqual(order, [
+    'tile.blur',
+    'player.stopVideo',
+    'player.cancelPlayback',
+    'video.pause',
+    'dispatch:innertube-command:SOFT_RELOAD_PAGE'
+  ]);
+
+  // Subsequent refresh when no inline preview is active dispatches immediately with zero delay.
+  previewVideo.readyState = 0;
+  player.getPlayerState = () => -1;
+  assert.equal(buttonMapping.triggerSoftRefreshPage(doc, win), true);
+  assert.equal(timers.length, 0);
+  assert.equal(order.at(-1), 'dispatch:innertube-command:SOFT_RELOAD_PAGE');
+});
+
+test('stopInlinePreviewPlayback falls back to window._yttv player stopVideo when DOM player lacks teardown methods', () => {
+  const calls = [];
+  const video = {
+    paused: false,
+    ended: false,
+    readyState: 3,
+    pause() {
+      calls.push('video.pause');
+      this.paused = true;
+    }
+  };
+  const doc = {
+    querySelectorAll: (sel) => (sel === 'video' ? [video] : []),
+    getElementById: () => ({}),
+    querySelector: () => null
+  };
+  const win = {
+    _yttv: {
+      Gn: {
+        stopVideo() {
+          calls.push('yttv.stopVideo');
+        }
+      }
+    }
+  };
+  assert.equal(buttonMapping.stopInlinePreviewPlayback(doc, win), true);
+  assert.deepEqual(calls, ['yttv.stopVideo', 'video.pause']);
+});
+
+test('refresh_page UI flow stops inline preview before SOFT_RELOAD_PAGE, aborts if playback starts during delay, and never stops Watch/Shorts playback', () => {
+  const mappings = buttonMapping.createDefaultButtonMappings();
+  mappings['5'] = 'refresh_page';
+
+  // Case 1: Active Watch playback -> blocked with toast, player.stopVideo and video.pause NEVER called.
+  const watchCalls = [];
+  const watchPlayer = {
+    getPlayerState: () => 1,
+    stopVideo() { watchCalls.push('stopVideo'); },
+    cancelPlayback() { watchCalls.push('cancelPlayback'); }
+  };
+  const watchVideo = {
+    paused: false,
+    ended: false,
+    readyState: 4,
+    currentTime: 30,
+    duration: 120,
+    playbackRate: 1,
+    pause() { watchCalls.push('video.pause'); this.paused = true; }
+  };
+  const uiWatch = createUiHarness({
+    bodyClasses: ['WEB_PAGE_TYPE_WATCH'],
+    video: watchVideo,
+    includePreviewVideo: true,
+    player: watchPlayer,
+    config: { buttonMappings: mappings }
+  });
+  uiWatch.pressKey({ key: '5', keyCode: 53 });
+  assert.deepEqual(watchCalls, []);
+  assert.equal(watchVideo.paused, false);
+  assert.equal(uiWatch.dispatchedCommands.length, 0);
+  assert.equal(uiWatch.pendingTimers.length, 0);
+  assert.equal(uiWatch.notifications.at(-1)?.msg, 'Cannot refresh during playback');
+
+  // Case 2: Browse page with active inline preview -> stops preview immediately, defers SOFT_RELOAD_PAGE.
+  const browseCalls = [];
+  const browsePlayer = {
+    getPlayerState: () => 1,
+    stopVideo() { browseCalls.push('stopVideo'); },
+    cancelPlayback() { browseCalls.push('cancelPlayback'); }
+  };
+  const browseVideo = {
+    paused: false,
+    ended: false,
+    readyState: 4,
+    getBoundingClientRect: () => ({ width: 480, height: 270 }),
+    pause() { browseCalls.push('video.pause'); this.paused = true; }
+  };
+  const uiBrowse = createUiHarness({
+    bodyClasses: ['WEB_PAGE_TYPE_BROWSE'],
+    video: browseVideo,
+    includePreviewVideo: true,
+    player: browsePlayer,
+    config: { buttonMappings: mappings }
+  });
+  uiBrowse.setActive({ blur() { browseCalls.push('tile.blur'); } });
+  uiBrowse.pressKey({ key: '5', keyCode: 53 });
+  assert.deepEqual(browseCalls, ['tile.blur', 'stopVideo', 'cancelPlayback', 'video.pause']);
+  assert.equal(uiBrowse.dispatchedCommands.length, 0);
+  assert.equal(uiBrowse.pendingTimers.length, 1);
+
+  // Rapid second press while pending does not queue a duplicate refresh.
+  uiBrowse.pressKey({ key: '5', keyCode: 53 });
+  assert.equal(uiBrowse.pendingTimers.length, 1);
+
+  uiBrowse.flushTimers();
+  assert.equal(uiBrowse.dispatchedCommands.length, 1);
+  assert.equal(
+    uiBrowse.dispatchedCommands[0].detail.signalServiceEndpoint.actions[0].signalAction.signal,
+    'SOFT_RELOAD_PAGE'
+  );
+  assert.equal(uiBrowse.getReloadCount(), 0);
+
+  // Case 3: Entering Watch playback during the teardown delay aborts the pending SOFT_RELOAD_PAGE.
+  browseVideo.paused = false;
+  browseVideo.readyState = 4;
+  uiBrowse.pressKey({ key: '5', keyCode: 53 });
+  assert.equal(uiBrowse.pendingTimers.length, 1);
+  uiBrowse.bodyClasses.delete('WEB_PAGE_TYPE_BROWSE');
+  uiBrowse.bodyClasses.add('WEB_PAGE_TYPE_WATCH');
+  uiBrowse.flushTimers();
+  assert.equal(uiBrowse.dispatchedCommands.length, 1);
 });

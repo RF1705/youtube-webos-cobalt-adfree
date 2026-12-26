@@ -21,7 +21,8 @@ import {
   parseRawColorKeyEvent,
   parseDigitKeyEvent,
   isDigitShortcutSuppressed,
-  getSelectableColorActions
+  getSelectableColorActions,
+  triggerSoftRefreshPage
 } from './button-mapping.mjs';
 import { text as languageText } from './languages/index.js';
 import { ACTIONS, ACTIONS_KEY, EXCLUSIONS_KEY, categoryAction, currentChannel, normalizeExceptions, enrichExceptions, displayChannelName } from './sponsorblock-policy.mjs';
@@ -1066,16 +1067,13 @@ export function userScriptStartUI() {
         return true;
       }
       case 'refresh_page': {
-        const location = window.location;
-        if (location && typeof location.reload === 'function') {
-          location.reload();
+        if (isPlaybackContext()) {
+          showNotification(text('refreshPagePlaybackBlocked'), 1800, 'yellow');
           return true;
         }
-        if (location && typeof location.replace === 'function' && typeof location.href === 'string') {
-          location.replace(location.href);
-          return true;
-        }
-        return false;
+        return triggerSoftRefreshPage(document, window, {
+          shouldContinue: () => !isPlaybackContext()
+        });
       }
       case 'seek_backward_10':
       case 'seek_forward_10': {

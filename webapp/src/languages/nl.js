@@ -119,7 +119,8 @@ export default {
     seekForward10Toast: '10 s vooruit',
     oledBlackThemeOn: 'Diepzwart OLED-thema: AAN',
     oledBlackThemeOff: 'Diepzwart OLED-thema: UIT',
-    onScreenClockToast: 'Klok op scherm: {mode}'
+    onScreenClockToast: 'Klok op scherm: {mode}',
+    refreshPagePlaybackBlocked: 'Kan niet vernieuwen tijdens afspelen'
   },
   sponsorBlock: {
     askSkip: "OK · {category} overslaan",
