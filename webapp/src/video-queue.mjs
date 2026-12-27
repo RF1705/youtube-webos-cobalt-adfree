@@ -207,6 +207,16 @@ export function upNextCards(response) {
   return cards;
 }
 
+// Endpoints behind the player's "next video" button. Only their watchEndpoint
+// may be replaced: the button does nothing when the endpoint itself is new.
+export function nextButtonEndpoints(response) {
+  const sets = response?.contents?.singleColumnWatchNextResults?.autoplay?.autoplay?.sets;
+  return (Array.isArray(sets) ? sets : [])
+    .map(set => set?.nextVideoRenderer?.maybeHistoryEndpointRenderer?.endpoint)
+    .filter(endpoint => endpoint?.watchEndpoint)
+    .map(endpoint => ({ endpoint, original: endpoint.watchEndpoint }));
+}
+
 // Announce the next queued video, or YouTube's own choice for an empty queue.
 export function updateUpNextCard({ card, original }, entry) {
   if (!entry) { Object.assign(card, original); return; }
@@ -424,20 +434,39 @@ export function installVideoQueue(win, t) {
       send(command);
       return true;
     }, changed: entries => {
-      for (const record of watchRows) {
-        try {
-          const before = record.rows.length;
-          updateQueueRows(record.rows, entries, record.id, t);
-          redrawQueueRows(doc, record.rows, record.rows.length > before);
-        } catch (_) { /* stale/frozen cached view */ }
-      }
+      adoptVisibleRows();
+      watchRows.forEach(record => updateRows(record, entries));
       upNext.forEach(updateUpNext);
       panel?.changed();
     } });
 
-  function updateUpNext({ id, cards }) {
+  function updateRows(record, entries) {
+    try {
+      const before = record.rows.length;
+      updateQueueRows(record.rows, entries, record.id, t);
+      redrawQueueRows(doc, record.rows, record.rows.length > before);
+    } catch (_) { /* stale/frozen cached view */ }
+  }
+  function rememberRows(rows, id) {
+    if (watchRows.some(record => record.rows === rows)) return null;
+    const record = { rows, id };
+    watchRows.push(record);
+    if (watchRows.length > 3) watchRows.shift();
+    return record;
+  }
+  // The displayed response can be one that was not seen or already forgotten.
+  function adoptVisibleRows() {
+    const id = watchRouteId(win);
+    const rows = id && doc.querySelector('ytlr-pivot')?.__instance?.props?.data?.contents;
+    return Array.isArray(rows) ? rememberRows(rows, id) : null;
+  }
+
+  function updateUpNext({ id, cards, next }) {
     const entry = queue.snapshot().find(candidate => candidate.id !== id);
     cards.forEach(card => updateUpNextCard(card, entry));
+    next.forEach(({ endpoint, original }) => {
+      endpoint.watchEndpoint = entry ? { videoId: entry.id } : original;
+    });
   }
 
   function ensureResolver() {
@@ -514,7 +543,11 @@ export function installVideoQueue(win, t) {
       try { player?.removeEventListener('onStateChange', onState); } catch (_) { /* detached */ }
       player = current;
     }
-    if (event.type === 'playing') onState(1);
+    if (event.type === 'playing') {
+      const adopted = adoptVisibleRows();
+      if (adopted) updateRows(adopted, queue.snapshot());
+      onState(1);
+    }
     else if (event.type === 'ended' && event.target.ended) onState(0);
   }
   function prepareFocusedCard(event) {
@@ -582,8 +615,9 @@ export function installVideoQueue(win, t) {
     const rows = response.contents?.singleColumnWatchNextResults?.pivot?.sectionListRenderer?.contents;
     const id = response.currentVideoEndpoint?.watchEndpoint?.videoId || null;
     const cards = upNextCards(response);
-    if (cards.length) {
-      const record = { id, cards };
+    const next = nextButtonEndpoints(response);
+    if (cards.length || next.length) {
+      const record = { id, cards, next };
       updateUpNext(record);
       upNext.push(record);
       if (upNext.length > 3) upNext.shift();
@@ -591,10 +625,7 @@ export function installVideoQueue(win, t) {
     // Also before the resolver is found: it is long before anyone can press OK.
     if (Array.isArray(rows)) {
       updateQueueRows(rows, queue.snapshot(), id, t);
-      if (!watchRows.some(record => record.rows === rows)) {
-        watchRows.push({ rows, id });
-        if (watchRows.length > 3) watchRows.shift();
-      }
+      rememberRows(rows, id);
     }
     // Only skip a refused queued video when the response positively identifies
     // that exact video. Age checks or content warnings are left to the viewer.

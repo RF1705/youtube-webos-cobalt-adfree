@@ -9,6 +9,7 @@ const OPEN_GUARD_MS = 500;
 const FOCUS_CHECK_MS = 100;
 const SEARCH = -1;
 const SEARCH_OPEN_MS = 400;
+const SEARCH_WAIT_MS = 3000;
 const PLAY = 0, UP = 1, REMOVE = 2; // columns of a row
 
 export function panelKey(event) {
@@ -30,6 +31,7 @@ export function installQueuePanel({ win, queue, t }) {
   // enters it, and until then every key belongs to YouTube.
   let entered = true;
   let focusTimer = null;
+  let searchTimer = null;
   let entries = [];
   let selectedId = null; // follows the video when the queue advances
   let selected = 0; // entries.length selects "Clear queue", SEARCH the search field
@@ -200,9 +202,27 @@ export function installQueuePanel({ win, queue, t }) {
     forwarding = false;
   }
 
+  // Back from the search returns to our navigation entry, but YouTube does not
+  // run its command again, so show the page from here.
+  function watchSearch() {
+    const started = now();
+    let opened = false, focused = true;
+    win.clearInterval(searchTimer);
+    searchTimer = win.setInterval(() => {
+      const searching = /^#\/search/.test(win.location.hash);
+      if (searching) opened = true;
+      else if (opened || now() - started > SEARCH_WAIT_MS) { win.clearInterval(searchTimer); return; }
+      const before = focused;
+      focused = queue.entryFocused();
+      if (opened && focused && !before && !root) preview();
+    }, FOCUS_CHECK_MS);
+  }
+
   function search() {
     close();
-    if (queue.search()) win.setTimeout(forwardRight, SEARCH_OPEN_MS);
+    if (!queue.search()) return;
+    win.setTimeout(forwardRight, SEARCH_OPEN_MS);
+    watchSearch();
   }
 
   function activate() {

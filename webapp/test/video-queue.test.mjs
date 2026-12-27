@@ -161,8 +161,9 @@ test('installed preload integration handles native menus and updates an existing
   const win = { location: { hash: `#/watch?v=${A}` }, _yttv: { registry: Object.assign(function () {}, { instance: registry }) },
     setTimeout: fn => { timers.set(++seq, fn); return seq; }, clearTimeout: id => timers.delete(id),
     addEventListener: (name, fn) => { events[name] = fn; }, document: {
-      addEventListener: (name, fn) => { docEvents[name] = fn; }, getElementById: () => player, querySelector: () => null
+      addEventListener: (name, fn) => { docEvents[name] = fn; }, getElementById: () => player, querySelector: name => name === 'ytlr-pivot' ? pivot : null
     } };
+  let pivot = null;
   const api = installVideoQueue(win, t);
   api.start(msg => notices.push(msg));
   const tile = makeTile(B);
@@ -179,6 +180,21 @@ test('installed preload integration handles native menus and updates an existing
   win.location.hash = `#/watch?v=${B}`; events.hashchange();
   playerId = B; playerState = 1; listeners.onStateChange(1);
   assert.equal(rows.length, 1);
+  // A displayed response that was never seen gets the row and the next button.
+  const nextEndpoint = { clickTrackingParams: 'x', watchEndpoint: { videoId: D } };
+  const response = { currentVideoEndpoint: endpoint(B), contents: { singleColumnWatchNextResults: { autoplay: { autoplay: {
+    sets: [{ nextVideoRenderer: { maybeHistoryEndpointRenderer: { endpoint: nextEndpoint } } }] } } } } };
+  api.filterResponse(response);
+  assert.equal(nextEndpoint.watchEndpoint.videoId, D);
+  const unseen = [{}];
+  pivot = { __instance: { props: { data: { contents: unseen } } } };
+  registry.resolveCommand({ playlistEditEndpoint: { ytafQueueAction: action('add', C, 'C') } });
+  assert.equal(unseen.length, 2);
+  assert.equal(nextEndpoint.watchEndpoint.videoId, C);
+  assert.equal(nextEndpoint.clickTrackingParams, 'x');
+  api.clear();
+  assert.equal(unseen.length, 1);
+  assert.equal(nextEndpoint.watchEndpoint.videoId, D);
 });
 
 test('all supported locales include queue labels, with matching region selection', async () => {
