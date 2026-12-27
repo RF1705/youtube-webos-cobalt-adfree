@@ -9,27 +9,32 @@ sdl_version="${SDL2_WEBOS_VERSION:-2.30.12}"
 source_dir="${SDL2_SOURCE_DIR:-$repo_root/workdir/deps/SDL-webOS-$sdl_version-src}"
 build_dir="${SDL2_BUILD_DIR:-$repo_root/workdir/deps/SDL-webOS-$sdl_version-build}"
 bundle_dir="${SDL2_BUNDLE_DIR:-$repo_root/workdir/deps/SDL2-$sdl_version-webos-abi}"
-patch_file="$repo_root/cobalt-platform/SDL-webOS-2.30.12-relaunch-sigcont.patch"
+patch_files=(
+  "$repo_root/cobalt-platform/SDL-webOS-2.30.12-relaunch-sigcont.patch"
+  "$repo_root/cobalt-platform/SDL-webOS-2.30.12-osk-keep-active-on-hide.patch"
+)
 parallel="${SDL2_BUILD_PARALLEL:-${NINJA_PARALLEL:-4}}"
 docker_image="${COBALT_BUILD_DOCKER_IMAGE:-cobalt-build-evergreen:latest}"
 force_rebuild="${SDL2_FORCE_REBUILD:-0}"
 stamp_file="$bundle_dir/.ytaf-sdl-build"
 
-sha256_file() {
+sha256_files() {
   if command -v sha256sum >/dev/null 2>&1; then
-    sha256sum "$1" | awk '{print $1}'
+    cat "$@" | sha256sum | awk '{print $1}'
   elif command -v shasum >/dev/null 2>&1; then
-    shasum -a 256 "$1" | awk '{print $1}'
+    cat "$@" | shasum -a 256 | awk '{print $1}'
   else
     echo "sha256sum or shasum is required" >&2
     return 1
   fi
 }
 
-if [[ ! -f "$patch_file" ]]; then
-  echo "Missing SDL lifecycle patch: $patch_file" >&2
-  exit 2
-fi
+for pf in "${patch_files[@]}"; do
+  if [[ ! -f "$pf" ]]; then
+    echo "Missing SDL patch: $pf" >&2
+    exit 2
+  fi
+done
 if ! command -v git >/dev/null 2>&1; then
   echo "git is required to prepare SDL-webOS." >&2
   exit 2
@@ -39,7 +44,7 @@ if ! command -v docker >/dev/null 2>&1; then
   exit 2
 fi
 
-patch_sha256="$(sha256_file "$patch_file")"
+patch_sha256="$(sha256_files "${patch_files[@]}")"
 
 bundle_is_current() {
   [[ -f "$bundle_dir/lib/libSDL2.a" ]] || return 1
@@ -96,11 +101,13 @@ if [[ "$detected_version" != "$sdl_version" ]]; then
   exit 5
 fi
 
-if ! git -C "$source_dir" apply --check "$patch_file"; then
-  echo "SDL lifecycle patch no longer applies cleanly to $sdl_ref." >&2
-  exit 6
-fi
-git -C "$source_dir" apply "$patch_file"
+for pf in "${patch_files[@]}"; do
+  if ! git -C "$source_dir" apply --check "$pf"; then
+    echo "SDL patch no longer applies cleanly to $sdl_ref: $pf" >&2
+    exit 6
+  fi
+  git -C "$source_dir" apply "$pf"
+done
 
 grep -Fq 'kill(getpid(), SIGCONT);' "$source_dir/src/core/webos/SDL_webos_init.c" || {
   echo "SDL lifecycle patch verification failed." >&2
@@ -110,6 +117,11 @@ grep -Fq 'data->surface, 255, 255);' "$source_dir/src/video/wayland/SDL_waylandm
   echo "SDL webOS default cursor patch verification failed." >&2
   exit 6
 }
+if grep -Fq 'text_model_deactivate(text_model, osk_data->seat);' \
+  "$source_dir/src/video/wayland/SDL_waylandwebos_osk.c"; then
+  echo "SDL webOS OSK keep-active patch verification failed." >&2
+  exit 6
+fi
 
 rm -rf "$build_dir" "$bundle_dir"
 mkdir -p "$build_dir" "$bundle_dir"
