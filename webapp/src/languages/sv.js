@@ -60,6 +60,7 @@ export default {
     dearrow: "Aktivera DeArrow",
     dearrowTitles: "Ersätt videotitlar",
     dearrowThumbnails: "Ersätt miniatyrer",
+    originalVideoTitles: "Originaltitlar för videor",
     hideYouTubeLogo: "Dölj YouTube-logotypen",
     title: "YouTube webOS Cobalt AdFree",
     adblock: "Blockera annonser",

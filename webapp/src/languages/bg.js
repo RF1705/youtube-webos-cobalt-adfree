@@ -60,6 +60,7 @@ export default {
     dearrow: "Активирай DeArrow",
     dearrowTitles: "Замени заглавията",
     dearrowThumbnails: "Замени миниатюрите",
+    originalVideoTitles: "Оригинални заглавия на видеоклиповете",
     hideYouTubeLogo: "Скрий логото на YouTube",
     title: "YouTube webOS Cobalt AdFree",
     adblock: "Блокирай рекламите",

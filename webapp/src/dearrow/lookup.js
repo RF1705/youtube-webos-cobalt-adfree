@@ -121,14 +121,14 @@ async function resolve(videoId, video) {
   // what the DeArrow badge marks (tiles.js).
   video.crowdTitle = !!title && !!crowdsourcedTitle(video);
   video.resolved = true;
-  onChange(video);
+  onChange(video, videoId);
 
   await resolveThumb(videoId, video, gen, (thumb, crowdsourced) => {
     if (gen !== currentGeneration()) return;
     const changed = video.thumb !== thumb;
     video.thumb = thumb;
     video.crowdThumb = !!thumb && !!crowdsourced;
-    if (changed) onChange(video);
+    if (changed) onChange(video, videoId);
   });
 }
 

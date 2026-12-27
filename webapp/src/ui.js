@@ -448,7 +448,7 @@ export function userScriptStartUI() {
     general: ['adblock', 'startupPage', 'autoLogin', 'muteStartupSound'],
     playback: ['quality', 'disableAv1', 'nonDolbyGain', 'autoSubtitles', 'visualizerAutoStart'],
     appearance: ['oledTheme', 'hideLogo', 'shorts', 'hideEndscreenCards', 'dislikes',
-      'dearrow', 'dearrowOptions', 'clock', 'clockOptions'],
+      'dearrow', 'dearrowOptions', 'originalVideoTitles', 'clock', 'clockOptions'],
     sponsorblock: ['sponsorBlock', 'channelTitle', 'channelToggle', 'channelMenu',
       'channelExceptions', 'sponsorBlockCategories'],
     remote: [
@@ -678,6 +678,14 @@ export function userScriptStartUI() {
   });
   registerSetting('dearrowOptions', deArrowOptions);
   showDeArrowOptions(configRead('enableDeArrow'));
+  registerSetting('originalVideoTitles',
+    checkboxTools.add(
+      '__original_video_titles',
+      text('originalVideoTitles'),
+      configRead('enableOriginalVideoTitles'),
+      callbackConfig('enableOriginalVideoTitles')
+    )
+  );
   registerSetting('hideLogo',
     checkboxTools.add('__hide_youtube_logo', text('hideYouTubeLogo'),
       configRead('hideYouTubeLogo'), callbackConfig('hideYouTubeLogo'))

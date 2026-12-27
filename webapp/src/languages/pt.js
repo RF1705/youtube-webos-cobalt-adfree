@@ -60,6 +60,7 @@ export default {
     dearrow: "Ativar DeArrow",
     dearrowTitles: "Substituir títulos",
     dearrowThumbnails: "Substituir miniaturas",
+    originalVideoTitles: "Títulos originais dos vídeos",
     hideYouTubeLogo: "Ocultar logotipo do YouTube",
     title: 'YouTube webOS Cobalt AdFree',
     adblock: 'Bloquear anúncios', startupPage: 'Página inicial', startupPageHome: 'Início', startupPageSubscriptions: 'Subscrições', startupPageShorts: 'Shorts', startupPageLibrary: 'Biblioteca', muteStartupSound: 'Silenciar som de arranque', autoLogin: 'Ignorar automaticamente a seleção de conta', sponsorblock: 'Ativar SponsorBlock', ryd: 'Mostrar contagem de não gostei', shorts: 'Bloquear YouTube Shorts', oledBlackTheme: 'Menus OLED em preto puro',

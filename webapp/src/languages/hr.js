@@ -60,6 +60,7 @@ export default {
     dearrow: "Uključi DeArrow",
     dearrowTitles: "Zamijeni naslove videozapisa",
     dearrowThumbnails: "Zamijeni minijature",
+    originalVideoTitles: "Izvorni naslovi videozapisa",
     hideYouTubeLogo: "Sakrij logotip YouTubea",
     title: "YouTube webOS Cobalt AdFree",
     adblock: "Blokiraj oglase",

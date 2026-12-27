@@ -60,6 +60,7 @@ export default {
     dearrow: "Bật DeArrow",
     dearrowTitles: "Thay tiêu đề video",
     dearrowThumbnails: "Thay hình thu nhỏ",
+    originalVideoTitles: "Tiêu đề video gốc",
     hideYouTubeLogo: "Ẩn biểu trưng YouTube",
     title: "YouTube webOS Cobalt AdFree",
     adblock: "Chặn quảng cáo",

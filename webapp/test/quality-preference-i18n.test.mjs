@@ -588,7 +588,10 @@ test('Appearance skips collapsed DeArrow options and preserves individual choice
   for (let i = 0; i < 4; i++) down();
   assert.equal(ui.active().id, '__dearrow');
   down();
+  assert.equal(ui.active().id, '__original_video_titles');
+  down();
   assert.equal(ui.active().id, '__on_screen_clock_mode');
+  up();
   up();
   enter();
   down();
@@ -600,7 +603,7 @@ test('Appearance skips collapsed DeArrow options and preserves individual choice
   up();
   enter();
   down();
-  assert.equal(ui.active().id, '__on_screen_clock_mode');
+  assert.equal(ui.active().id, '__original_video_titles');
   up();
   enter();
   down();
@@ -761,7 +764,7 @@ test('Appearance skips collapsed on-screen clock sub-options when off and persis
   ui.key('Green', 404);
   ui.click('__ytaf_category_appearance');
   ui.key('ArrowRight', 39);
-  for (let i = 0; i < 6; i += 1) down();
+  for (let i = 0; i < 7; i += 1) down();
   assert.equal(ui.active(), modeControl);
   assert.equal(modeControl.textContent, 'Off');
 
@@ -937,7 +940,7 @@ test('green menu groups all settings in the intended DOM and D-pad order', () =>
     ]);
     assert.deepEqual(focusIds('appearance'), [
       '__oled_black_theme', '__hide_youtube_logo', '__shorts', '__hide_endscreen_cards',
-      '__return_youtube_dislike', '__dearrow', '__on_screen_clock_mode'
+      '__return_youtube_dislike', '__dearrow', '__original_video_titles', '__on_screen_clock_mode'
     ]);
     const remote = ui.getElement('__ytaf_page_remote');
     assert.equal(ui.getElement('__ytaf_category_remote').children[1].textContent, 'Tastenbelegung');

@@ -60,6 +60,7 @@ export default {
     dearrow: "DeArrow bekapcsolása",
     dearrowTitles: "Videócímek cseréje",
     dearrowThumbnails: "Bélyegképek cseréje",
+    originalVideoTitles: "Eredeti videócímek",
     hideYouTubeLogo: "YouTube-logó elrejtése",
     title: "YouTube webOS Cobalt AdFree",
     adblock: "Hirdetések blokkolása",
