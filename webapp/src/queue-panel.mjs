@@ -7,6 +7,8 @@ const REPEAT_MS = 110;
 const RELEASE_MS = 700;
 const OPEN_GUARD_MS = 500;
 const FOCUS_CHECK_MS = 100;
+const SEARCH = -1;
+const SEARCH_OPEN_MS = 400;
 const PLAY = 0, UP = 1, REMOVE = 2; // columns of a row
 
 export function panelKey(event) {
@@ -30,7 +32,8 @@ export function installQueuePanel({ win, queue, t }) {
   let focusTimer = null;
   let entries = [];
   let selectedId = null; // follows the video when the queue advances
-  let selected = 0; // entries.length selects "Clear queue"
+  let selected = 0; // entries.length selects "Clear queue", SEARCH the search field
+  let forwarding = false;
   let column = PLAY;
   let first = 0;
   let openedAt = 0;
@@ -111,6 +114,8 @@ export function installQueuePanel({ win, queue, t }) {
     root.style.left = edge > 0 && edge < win.innerWidth * 0.4 ? `${Math.round(edge)}px` : '0';
   }
 
+  const lowest = () => (page && queue.searchLabel() ? SEARCH : 0);
+
   function render() {
     if (!root) return;
     if (page) placePage();
@@ -125,9 +130,10 @@ export function installQueuePanel({ win, queue, t }) {
       column = PLAY;
       selected = Math.min(selected, entries.length - 1);
     }
-    selected = Math.max(0, Math.min(entries.length, selected));
-    if (selected === entries.length) column = PLAY;
-    const anchor = Math.min(selected, Math.max(0, entries.length - 1));
+    if (page && !entries.length) selected = SEARCH;
+    selected = Math.max(lowest(), Math.min(entries.length, selected));
+    if (!entries[selected]) column = PLAY;
+    const anchor = Math.max(0, Math.min(selected, entries.length - 1));
     if (anchor < first) first = anchor;
     if (anchor >= first + visible) first = anchor - visible + 1;
     first = Math.max(0, Math.min(first, entries.length - visible));
@@ -135,10 +141,17 @@ export function installQueuePanel({ win, queue, t }) {
     root.textContent = '';
     painted = [];
     const header = element('ytaf-queue-header', '', root);
-    const count = `${t('queue')} (${entries.length})`;
-    const next = entries.length ? `${t('next')}: ${entries[0].title}` : '';
-    element('ytaf-queue-next', (page ? entries.length && count : next) || t('queue'), header);
-    element('ytaf-queue-count', entries.length ? (page ? next : count) : t('empty'), header);
+    if (page) {
+      if (queue.searchLabel()) {
+        const field = element('ytaf-queue-search', queue.searchLabel(), header);
+        pointer(field, SEARCH, PLAY, search);
+        painted.push({ index: SEARCH, row: field, buttons: [] });
+      }
+      if (!entries.length) element('ytaf-queue-empty', t('empty'), root);
+    } else {
+      element('ytaf-queue-next', entries.length ? `${t('next')}: ${entries[0].title}` : t('queue'), header);
+      element('ytaf-queue-count', entries.length ? `${t('queue')} (${entries.length})` : t('empty'), header);
+    }
     if (current && !page) videoRow(current, '▶', true);
     entries.slice(first, first + visible).forEach((entry, offset) => {
       const index = first + offset;
@@ -161,7 +174,7 @@ export function installQueuePanel({ win, queue, t }) {
   }
 
   function move(delta) {
-    const next = Math.max(0, Math.min(entries.length, selected + delta));
+    const next = Math.max(lowest(), Math.min(entries.length ? entries.length : lowest(), selected + delta));
     if (next === selected) return;
     selected = next;
     selectedId = null;
@@ -173,7 +186,27 @@ export function installQueuePanel({ win, queue, t }) {
     queue.play(entry.id);
   }
 
+  // YouTube leaves the focus in its navigation when the search opens this way;
+  // Right moves it on to the keyboard, as it does for the viewer.
+  function forwardRight() {
+    forwarding = true;
+    ['keydown', 'keyup'].forEach(type => {
+      const event = doc.createEvent('Event');
+      event.initEvent(type, true, true);
+      event.key = 'ArrowRight';
+      event.keyCode = event.which = 39;
+      (doc.activeElement || doc.body).dispatchEvent(event);
+    });
+    forwarding = false;
+  }
+
+  function search() {
+    close();
+    if (queue.search()) win.setTimeout(forwardRight, SEARCH_OPEN_MS);
+  }
+
   function activate() {
+    if (selected === SEARCH) { search(); return; }
     const entry = entries[selected];
     if (entry && column === UP) queue.moveUp(entry.id);
     else if (entry && column === REMOVE) queue.remove(entry.id);
@@ -233,6 +266,7 @@ export function installQueuePanel({ win, queue, t }) {
   }
 
   function onKey(event) {
+    if (forwarding) return;
     const key = panelKey(event);
     if (!key) return;
     const previous = held[key];
@@ -275,7 +309,7 @@ export function installQueuePanel({ win, queue, t }) {
     }
     if (key === 'up') move(-1);
     else if (key === 'down') move(1);
-    else if (key === 'right') { if (selected < entries.length) column = Math.min(REMOVE, column + 1); paintSelection(); }
+    else if (key === 'right') { if (entries[selected]) column = Math.min(REMOVE, column + 1); paintSelection(); }
     else if (key === 'left' && page && column === PLAY) {
       if (queue.entryFocused()) enter(false); // back to the navigation
       else close();

@@ -136,10 +136,33 @@ html.ytaf-oled-black .ytaf-queue-page { background: #000; }
   padding: 0 0 2vh;
   background: transparent;
 }
-.ytaf-queue-page .ytaf-queue-next { font-size: 4vh; }
-.ytaf-queue-page .ytaf-queue-count {
-  color: #aaa;
-  font-size: 2.2vh;
+.ytaf-queue-page .ytaf-queue-header {
+  height: 11.4vh;
+  box-sizing: border-box;
+}
+/* Same size and colours as YouTube's search field on its start page. */
+.ytaf-queue-search {
+  width: 32.8vw;
+  height: 6.7vh;
+  line-height: 6.7vh;
+  margin-top: 2.1vh;
+  padding: 0 1.7vw;
+  box-sizing: border-box;
+  border-radius: 3.35vh;
+  overflow: hidden;
+  white-space: nowrap;
+  font-size: 3.3vh;
+  font-weight: 700;
+  color: rgba(255, 255, 255, 0.7);
+  background: rgba(255, 255, 255, 0.1);
+}
+.ytaf-queue-search.ytaf-queue-row--selected {
+  color: #0f0f0f;
+  background: #f1f1f1;
+}
+.ytaf-queue-page .ytaf-queue-empty {
+  padding: 2vh 0;
+  font-size: 2.6vh;
 }
 .ytaf-queue-page .ytaf-queue-row {
   height: 14.4vh;

@@ -33,7 +33,7 @@ function setup(t, count = 3) {
     play: id => played.push(id), remove: id => change(entries.filter(entry => entry.id !== id)),
     moveUp: id => { const i = entries.findIndex(entry => entry.id === id);
       if (i > 0) { const next = [...entries]; [next[i - 1], next[i]] = [next[i], next[i - 1]]; change(next); } },
-    entryFocused: () => focused, clear: () => change([]), bindPanel: value => { bound = value; } };
+    entryFocused: () => focused, searchLabel: () => 'Search', search: () => played.push('search') && false, clear: () => change([]), bindPanel: value => { bound = value; } };
   const win = { innerWidth: 1920, setInterval: fn => { tick = fn; return 1; }, clearInterval: () => { tick = null; }, addEventListener: (name, fn) => { listeners[name] = fn; }, document: { body,
     querySelector: () => ({ getBoundingClientRect: () => ({ right: 400 }) }),
     createElement: () => new Node(), addEventListener: (name, fn) => { docListeners[name] = fn; } } };
@@ -150,7 +150,12 @@ test('page previews with the navigation focus and takes keys only after OK or Ri
   assert.equal(p.panel.isOpen(), false);
   assert.equal(p.press(OK), false);
   p.focus(true);
+  p.press(RIGHT); p.press(UP);
+  assert.equal(p.selected(), 'Search');
   p.press(RIGHT); p.press(OK);
-  assert.deepEqual(p.played, ['id0']);
+  assert.deepEqual(p.played, ['search']);
+  assert.equal(p.panel.isOpen(), false);
+  p.press(RIGHT); p.press(OK);
+  assert.deepEqual(p.played, ['search', 'id0']);
   assert.equal(p.panel.isOpen(), false);
 });

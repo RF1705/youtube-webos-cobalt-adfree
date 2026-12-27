@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createVideoQueue, extendGuide, redrawQueueRows, extendQueueMenus, queueShelf, updateQueueRows,
+import { createVideoQueue, extendGuide, redrawQueueRows, upNextCards, updateUpNextCard, extendQueueMenus, queueShelf, updateQueueRows,
   wrapQueueCommands, findCommandResolver, installVideoQueue, watchRouteId } from '../src/video-queue.mjs';
 
 const A = 'aaaaaaaaaaa', B = 'bbbbbbbbbbb', C = 'ccccccccccc', D = 'ddddddddddd';
@@ -267,4 +267,22 @@ test('visible native rows are redrawn through the discovered method only for our
   assert.deepEqual([draws, view.props.data.version, view.props.data.selectedIndex], [2, 2, 1]);
   assert.equal(redrawQueueRows(doc, [], false), false);
   assert.equal(redrawQueueRows({ querySelector: () => null }, rows, false), false);
+});
+
+test('up-next card announces the queued video and gets YouTube\'s own choice back', () => {
+  const card = { contentId: A, contentImage: { thumbnailViewModel: { image: {}, keep: 1 } },
+    metadata: { lockupMetadataViewModel: { title: { content: 'Own' } } }, rendererContext: { own: true } };
+  const before = JSON.stringify(card);
+  const overlay = type => ({ timelyActionRenderer: { type, actionButtons: [
+    { itemSectionRenderer: { contents: [{ lockupViewModel: card }] } }] } });
+  const response = types => ({ playerOverlays: { playerOverlayRenderer: { timelyActionRenderers: types.map(overlay) } } });
+  assert.equal(upNextCards(response(['OTHER'])).length, 0);
+  const [record] = upNextCards(response(['TIMELY_ACTION_TYPE_UP_NEXT']));
+  updateUpNextCard(record, { id: B, title: 'Queued', channel: 'Channel', duration: '3:00' });
+  assert.equal(card.contentId, B);
+  assert.equal(card.metadata.lockupMetadataViewModel.title.content, 'Queued');
+  assert.deepEqual(card.rendererContext.commandContext.onTap.innertubeCommand, endpoint(B));
+  assert.equal(card.contentImage.thumbnailViewModel.keep, 1);
+  updateUpNextCard(record, null);
+  assert.equal(JSON.stringify(card), before);
 });

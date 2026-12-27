@@ -187,6 +187,43 @@ export function updateQueueRows(rows, entries, exceptId, t) {
   if (next) rows.unshift(next);
 }
 
+// The cards YouTube shows shortly before the end of a video ("up next").
+export function upNextCards(response) {
+  const cards = [];
+  const actions = response?.playerOverlays?.playerOverlayRenderer?.timelyActionRenderers;
+  for (const action of Array.isArray(actions) ? actions : []) {
+    const renderer = action?.timelyActionRenderer;
+    if (renderer?.type !== 'TIMELY_ACTION_TYPE_UP_NEXT') continue;
+    for (const button of Array.isArray(renderer.actionButtons) ? renderer.actionButtons : []) {
+      for (const item of button?.itemSectionRenderer?.contents || []) {
+        const card = item?.lockupViewModel;
+        if (card) {
+          const { contentId, contentImage, metadata, rendererContext } = card;
+          cards.push({ card, original: { contentId, contentImage, metadata, rendererContext } });
+        }
+      }
+    }
+  }
+  return cards;
+}
+
+// Announce the next queued video, or YouTube's own choice for an empty queue.
+export function updateUpNextCard({ card, original }, entry) {
+  if (!entry) { Object.assign(card, original); return; }
+  const badge = { thumbnailBadgeViewModel: { text: entry.duration, badgeStyle: 'THUMBNAIL_OVERLAY_BADGE_STYLE_DEFAULT' } };
+  Object.assign(card, {
+    contentId: entry.id,
+    contentImage: { ...original.contentImage, thumbnailViewModel: { ...original.contentImage?.thumbnailViewModel,
+      image: { sources: [{ url: `https://i.ytimg.com/vi/${entry.id}/hqdefault.jpg`, width: 480, height: 360 }] },
+      overlays: entry.duration ? [{ thumbnailBottomOverlayViewModel: { badges: [badge] } }] : [] } },
+    metadata: { lockupMetadataViewModel: { ...original.metadata?.lockupMetadataViewModel,
+      title: { content: entry.title }, metadata: { contentMetadataViewModel: {
+        ...original.metadata?.lockupMetadataViewModel?.metadata?.contentMetadataViewModel,
+        metadataRows: entry.channel ? [{ metadataParts: [{ text: { content: entry.channel } }] }] : [] } } } },
+    rendererContext: { commandContext: { onTap: { innertubeCommand: { watchEndpoint: { videoId: entry.id } } } } }
+  });
+}
+
 // The native list keeps drawing its old tiles after a change of its data. Its
 // redraw method has a minified name, so find it by what it does.
 export function redrawQueueRows(doc, rows, inserted) {
@@ -376,6 +413,8 @@ export function installVideoQueue(win, t) {
   let refusalTimer = null;
   let lastOpened = null;
   let panel = null;
+  let searchLabel = '';
+  const upNext = [];
   // Titles from player responses: the TV player's getVideoData() has none.
   const knownVideos = new Map();
   const watchRows = [];
@@ -392,8 +431,14 @@ export function installVideoQueue(win, t) {
           redrawQueueRows(doc, record.rows, record.rows.length > before);
         } catch (_) { /* stale/frozen cached view */ }
       }
+      upNext.forEach(updateUpNext);
       panel?.changed();
     } });
+
+  function updateUpNext({ id, cards }) {
+    const entry = queue.snapshot().find(candidate => candidate.id !== id);
+    cards.forEach(card => updateUpNextCard(card, entry));
+  }
 
   function ensureResolver() {
     if (resolver && send) return true;
@@ -513,6 +558,9 @@ export function installVideoQueue(win, t) {
       const entry = doc.querySelector('ytlr-guide-entry-renderer.zylon-focus');
       return Boolean(isLocalCommand(entry?.__instance?.props?.data?.navigationEndpoint));
     },
+    // YouTube's own, already translated name of its search.
+    searchLabel: () => searchLabel,
+    search: () => ensureResolver() && (send({ searchEndpoint: { query: '' } }), true),
     bindPanel(value) { panel = value; },
     togglePanel() {
       if (!panel) return false;
@@ -521,14 +569,27 @@ export function installVideoQueue(win, t) {
     }, filterResponse(response) {
     if (!response || typeof response !== 'object') return;
     extendGuide(response, t);
+    for (const section of Array.isArray(response.items) ? response.items : []) {
+      const items = section?.guideSectionRenderer?.items;
+      const search = Array.isArray(items) && items.find(item => item?.guideEntryRenderer?.icon?.iconType === 'SEARCH');
+      if (search) searchLabel = textOf(search.guideEntryRenderer.formattedTitle) || searchLabel;
+    }
     const relevant = response.contents || response.continuationContents || response.onResponseReceivedActions || response.onResponseReceivedEndpoints || response.onResponseReceivedCommands;
     const ready = relevant && ensureResolver();
     if (ready) {
       extendQueueMenus(response, t);
     }
     const rows = response.contents?.singleColumnWatchNextResults?.pivot?.sectionListRenderer?.contents;
-    if (ready && Array.isArray(rows)) {
-      const id = response.currentVideoEndpoint?.watchEndpoint?.videoId || null;
+    const id = response.currentVideoEndpoint?.watchEndpoint?.videoId || null;
+    const cards = upNextCards(response);
+    if (cards.length) {
+      const record = { id, cards };
+      updateUpNext(record);
+      upNext.push(record);
+      if (upNext.length > 3) upNext.shift();
+    }
+    // Also before the resolver is found: it is long before anyone can press OK.
+    if (Array.isArray(rows)) {
       updateQueueRows(rows, queue.snapshot(), id, t);
       if (!watchRows.some(record => record.rows === rows)) {
         watchRows.push({ rows, id });
