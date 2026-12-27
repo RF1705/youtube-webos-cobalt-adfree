@@ -210,6 +210,11 @@ if (!localConfig || typeof localConfig !== 'object') {
     );
   } catch (err) {
     console.warn('Config read failed:', err);
+    localConfig = null;
+  }
+
+  // Valid JSON is not necessarily a usable config, e.g. a stored "null".
+  if (!localConfig || typeof localConfig !== 'object' || Array.isArray(localConfig)) {
     localConfig = { ...defaultConfig, buttonMappings: cloneDefaultButtonMappings() };
   }
 
@@ -301,7 +306,12 @@ export function configWrite(key, value) {
     }
   }
   window.__ytafConfigState = localConfig;
-  window.localStorage[CONFIG_KEY] = JSON.stringify(localConfig);
+  try {
+    window.localStorage[CONFIG_KEY] = JSON.stringify(localConfig);
+  } catch (err) {
+    // Keep the setting for this session even if it cannot be stored.
+    console.warn('Config write failed:', err);
+  }
 
   let applyResult = null;
 

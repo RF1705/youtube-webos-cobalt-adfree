@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import * as policy from '../src/sponsorblock-policy.mjs';
+import * as request from '../src/sponsorblock-request.mjs';
 import { getSponsorBlockSkipTarget } from '../src/sponsorblock-skip-target.mjs';
 
 const source = readFileSync(new URL('../src/sponsorblock.js', import.meta.url), 'utf8');
@@ -26,7 +27,7 @@ function setup(action = 'ask') {
     '\nthis.controller = new SponsorBlockController();', ctx);
   const controller = ctx.controller;
   Object.assign(controller, {video, videoID:'abcdefghijk', segments:[{category:'sponsor',segment:[10,20]}]});
-  return {controller, video, config, hints, window};
+  return {controller, video, config, hints, window, ctx};
 }
 
 test('ask hint leaves playback untouched until OK; OK consumes the prompt once', () => {
@@ -201,4 +202,31 @@ test('start registers hashchange, yt-navigate-finish, config, and UI visibility 
   assert.equal(controller.navigateFinishHandler, null);
   assert.equal(controller.configChangeHandler, null);
   assert.equal(controller.uiVisibilityChangeHandler, null);
+});
+
+test('loadVideo requests by hash prefix and keeps only its own segments', () => {
+  const {controller, ctx} = setup('auto');
+  let url = '';
+  let respond;
+  Object.assign(ctx, {
+    categories: ['sponsor'],
+    sponsorblockAPI: 'https://example.test/api',
+    skipSegmentsUrl: request.skipSegmentsUrl,
+    segmentsForVideo: request.segmentsForVideo,
+    requestJSON(requestUrl, onSuccess) { url = requestUrl; respond = onSuccess; },
+    normalizeSegments: results => results,
+    extractHighlightTime: () => null
+  });
+  controller.attachVideo = () => {};
+  controller.scheduleSkip = () => {};
+  controller.observePlayerUI = () => {};
+  controller.loadVideo('abcdefghijk');
+  assert.match(url, /\/skipSegments\/[0-9a-f]{4}\?/);
+  assert.equal(url.includes('abcdefghijk'), false);
+  const own = [{category: 'sponsor', segment: [1, 2]}];
+  respond([{videoID: 'zzzzzzzzzzz', segments: [{category: 'sponsor', segment: [5, 6]}]},
+    {videoID: 'abcdefghijk', segments: own}], 200);
+  assert.equal(controller.segments, own);
+  assert.equal(controller.fetchStatus, 'segments-loaded');
+  assert.equal(controller.lastBody.includes('zzzzzzzzzzz'), false);
 });

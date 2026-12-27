@@ -7,6 +7,7 @@ import {
   sponsorBlockCategoryColors as categoryColors
 } from './sponsorblock-categories.js';
 import { getSponsorBlockSkipTarget } from './sponsorblock-skip-target.mjs';
+import { segmentsForVideo, skipSegmentsUrl } from './sponsorblock-request.mjs';
 
 import {
   ACTIONS_KEY, EXCLUSIONS_KEY, categoryAction, currentChannel, playbackVideoId,
@@ -671,17 +672,15 @@ class SponsorBlockController {
     this.progressSegment = null;
 
     const requestCategories = [...enabledCategories(), 'poi_highlight'];
-    const categoryParams = requestCategories
-      .map((category) => `category=${encodeURIComponent(category)}`)
-      .join('&');
-    const actionParams = 'actionType=skip&actionType=poi';
-    this.requestUrl = `${sponsorblockAPI}/skipSegments?videoID=${encodeURIComponent(
-      videoId
-    )}&${categoryParams}&${actionParams}`;
+    this.requestUrl = skipSegmentsUrl(sponsorblockAPI, videoId, requestCategories);
 
     requestJSON(
       this.requestUrl,
-      (results, status = 200, body = '') => this.handleSegments(results, status, body, requestToken),
+      (results, status = 200) => {
+        // The response also covers other videos; keep only the current one.
+        const segments = segmentsForVideo(results, videoId);
+        this.handleSegments(segments, status, JSON.stringify(segments), requestToken);
+      },
       (err, status = 'n/a', body = '') => this.handleError(err, status, body, requestToken)
     );
   }
@@ -990,7 +989,7 @@ class SponsorBlockController {
         if (!configRead('enableSponsorBlock')) return;
         const id = getCurrentVideoId();
         if (id !== this.videoID) this.syncVideoState();
-        else if (id) this.scheduleSkip();
+        else if (id && this.segments.length) this.scheduleSkip();
       } catch (err) {
         console.warn('[SponsorBlock] skip poll failed:', err);
       }

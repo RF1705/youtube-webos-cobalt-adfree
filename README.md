@@ -109,6 +109,16 @@ Under **Appearance** (from v3.1.0; **General** in v3.0.1), enable DeArrow to sho
 
 DeArrow uses the [SponsorBlock/DeArrow API](https://wiki.sponsor.ajay.app/w/API_Docs/DeArrow) and its thumbnail service. When enabled, video IDs are sent to these services; original branding is kept when no replacement is available. Community branding is provided by DeArrow contributors. See [DeArrow](https://dearrow.ajay.app/) for attribution and service information.
 
+### Video lookup services
+
+These community services are contacted to look up videos. Each can be switched off in the **GREEN** menu.
+
+| Service | Default | What identifies the video |
+| --- | --- | --- |
+| SponsorBlock | On | The first 4 characters of a hash of the video ID, not the ID itself |
+| Return YouTube Dislike | On | The video ID |
+| DeArrow | Off | The video ID |
+
 ## Installation
 
 Download the stable `.ipk` from the [GitHub releases page](https://github.com/RF1705/youtube-webos-cobalt-adfree/releases/latest) and install it using Homebrew Channel, webOS Device Manager, `ares-cli`, or the webOS app install service on rooted devices.
