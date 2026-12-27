@@ -56,6 +56,9 @@ test('queue shelf preserves recommendations, excludes current video, and include
   const tiles = shelf.content.horizontalListRenderer.items;
   assert.equal(tiles[0].tileRenderer.onSelectCommand.playlistEditEndpoint.ytafQueueAction.action, 'clear');
   assert.equal(tiles[1].tileRenderer.onSelectCommand.playlistEditEndpoint.ytafQueueAction.action, 'show');
+  for (const item of tiles.slice(0, 2)) {
+    assert.match(item.tileRenderer.header.tileHeaderRenderer.thumbnail.thumbnails[0].url, /^data:image\/png;base64,/);
+  }
   assert.equal(tiles[2].tileRenderer.contentId, B);
   assert.equal(custom(menu(tiles[2].tileRenderer.onLongPressCommand)[1]).action, 'remove');
   assert.equal(shelf.content.horizontalListRenderer.selectedIndex, 2);

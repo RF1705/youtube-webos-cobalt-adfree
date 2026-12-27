@@ -4,6 +4,8 @@
 // src/long-press-menu.js and src/app_api/index.ts (via MickLesk and TizenTube).
 // Queue state and playback lifecycle are specific to the Cobalt webapp.
 
+import { CLEAR_TILE_IMAGE, SHOW_TILE_IMAGE } from './queue-tile-images.mjs';
+
 const VIDEO_ID = /^[\w-]{11}$/;
 const ACTION = 'ytafQueueAction';
 const SHELF = 'ytafVideoQueueShelf';
@@ -139,6 +141,14 @@ export function extendQueueMenus(response, t) {
   }
 }
 
+function actionTile(title, action, image) {
+  const item = tile(title, queueCommand(action));
+  item.tileRenderer.header = { tileHeaderRenderer: { thumbnail: { thumbnails: [
+    { url: image, width: 480, height: 270 }
+  ] } } };
+  return item;
+}
+
 function tile(title, endpoint, videoId) {
   const renderer = { style: 'TILE_STYLE_YTLR_DEFAULT', contentType: 'TILE_CONTENT_TYPE_VIDEO',
     metadata: { tileMetadataRenderer: { title: { simpleText: title } } }, onSelectCommand: endpoint };
@@ -154,7 +164,7 @@ function tile(title, endpoint, videoId) {
 export function queueShelf(entries, exceptId, t) {
   const videos = entries.filter(entry => entry.id !== exceptId);
   if (!videos.length) return null;
-  const items = [tile(t('clear'), queueCommand('clear')), tile(t('show'), queueCommand('show'))];
+  const items = [actionTile(t('clear'), 'clear', CLEAR_TILE_IMAGE), actionTile(t('show'), 'show', SHOW_TILE_IMAGE)];
   for (const entry of videos) {
     const item = tile(entry.title, { watchEndpoint: { videoId: entry.id } }, entry.id);
     const info = cardInfo(item);
