@@ -132,6 +132,7 @@ export default {
     actionToggleOledTheme: "Helt sorte OLED-menuer (Til / Fra)",
     actionSponsorBlockSkip: "SponsorBlock: Spring over",
     actionToggleClock: "Ur på skærmen (Til / Fra)",
+    actionToggleQueue: 'Vis køen som playliste',
     buttonRestoreDefaults: "Gendan standardknapper",
     buttonDefaultsRestored: "Standardknapper gendannet",
     seekBackward10Toast: "10 s tilbage",

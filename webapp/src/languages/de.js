@@ -132,6 +132,7 @@ export default {
     actionToggleOledTheme: 'Tiefschwarzes OLED-Design umschalten',
     actionSponsorBlockSkip: 'SponsorBlock manuell überspringen',
     actionToggleClock: 'Bildschirmuhr umschalten',
+    actionToggleQueue: 'Warteschlange als Playlist anzeigen',
     buttonRestoreDefaults: 'Standardbelegung wiederherstellen',
     buttonDefaultsRestored: 'Standard-Tastenbelegung wiederhergestellt',
     seekBackward10Toast: '10 s zurück',

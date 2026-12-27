@@ -133,6 +133,7 @@ export default {
     actionToggleOledTheme: 'Переключить чёрную OLED-тему',
     actionSponsorBlockSkip: 'Ручной пропуск SponsorBlock',
     actionToggleClock: 'Переключить часы на экране',
+    actionToggleQueue: 'Показать очередь как плейлист',
     buttonRestoreDefaults: 'Сбросить к значениям по умолчанию',
     buttonDefaultsRestored: 'Назначения по умолчанию восстановлены',
     seekBackward10Toast: 'Назад на 10 с',

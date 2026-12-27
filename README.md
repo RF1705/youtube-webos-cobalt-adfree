@@ -104,7 +104,7 @@ Hold **OK** on a video tile and choose **Add to queue**. Add more videos from th
 
 The **Queue** row under the player lists the remaining videos. Select a video to play it now, long-press a queued video to remove it, or select **Clear queue** to empty the list. The queue row is built from YouTube TV's watch-next response; cached views may refresh the row on the next navigation. The feature is independent of ad blocking and SponsorBlock.
 
-Native menu and queue-shelf integration adapted from [Foxtended](https://github.com/foxi69/youtube-webos/tree/f757374cf03ca661f7553f8bf89e5dad9b0d6b9e) (GPL-3.0), which credits MickLesk and TizenTube. The Cobalt queue lifecycle is implemented separately.
+Select **Show queue as playlist** in that row to open the queue as a column on the right, similar to a playlist on the YouTube website. **Up/Down** selects a video and **OK** plays it, **Right** then **OK** removes it, and **Back** closes the column. The video keeps playing. You can also assign the same action to a remote button under **GREEN → Button mapping**.
 
 ### SponsorBlock settings
 

@@ -113,6 +113,7 @@ export default {
     actionToggleOledTheme: 'Diepzwart OLED-thema wisselen',
     actionSponsorBlockSkip: 'SponsorBlock handmatig overslaan',
     actionToggleClock: 'Klok op scherm wisselen',
+    actionToggleQueue: 'Wachtrij als playlist tonen',
     buttonRestoreDefaults: 'Standaardinstellingen herstellen',
     buttonDefaultsRestored: 'Standaardtoewijzingen hersteld',
     seekBackward10Toast: '10 s terug',

@@ -132,6 +132,7 @@ export default {
     actionToggleOledTheme: "Tiszta fekete OLED-menük (Be / Ki)",
     actionSponsorBlockSkip: "SponsorBlock: Átugrás",
     actionToggleClock: "Képernyőóra (Be / Ki)",
+    actionToggleQueue: 'Sor megjelenítése lejátszási listaként',
     buttonRestoreDefaults: "Alapértelmezett gombkiosztás visszaállítása",
     buttonDefaultsRestored: "Gombkiosztás visszaállítva",
     seekBackward10Toast: "10 mp vissza",

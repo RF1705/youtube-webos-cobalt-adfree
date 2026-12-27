@@ -1002,7 +1002,8 @@ export function userScriptStartUI() {
     toggle_subtitles: 'actionToggleSubtitles',
     toggle_oled_theme: 'actionToggleOledTheme',
     sponsorblock_skip: 'actionSponsorBlockSkip',
-    toggle_clock: 'actionToggleClock'
+    toggle_clock: 'actionToggleClock',
+    toggle_queue: 'actionToggleQueue'
   };
   const COLOR_LABEL_KEYS = {
     red: 'buttonRed',
@@ -1144,6 +1145,8 @@ export function userScriptStartUI() {
         );
         return true;
       }
+      case 'toggle_queue':
+        return Boolean(window.__ytafVideoQueue?.togglePanel?.());
       case 'visualizer':
       case 'screen_off':
         // Handled natively in C++ on builds with Ytaf.ColorBindings / Ytaf.BlueBindings.

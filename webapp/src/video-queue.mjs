@@ -8,6 +8,7 @@ const VIDEO_ID = /^[\w-]{11}$/;
 const ACTION = 'ytafQueueAction';
 const SHELF = 'ytafVideoQueueShelf';
 const MAX_QUEUE = 100;
+const OPENING_TIMEOUT = 10000;
 const SKIP_KEYS = new Set(['responseContext', 'frameworkUpdates', 'trackingParams',
   'onSelectCommand', 'onLongPressCommand', 'navigationEndpoint', 'rendererContext']);
 const validId = id => typeof id === 'string' && VIDEO_ID.test(id);
@@ -22,10 +23,10 @@ export function watchRouteId(win) {
   return match ? match[1] : null;
 }
 
-function queueCommand(action, videoId, title) {
+function queueCommand(action, videoId, title, details) {
   // The TV menu accepts native endpoint types, not arbitrary local commands.
   // No API metadata, playlist ID or edit actions: this is intercepted locally.
-  return { clickTrackingParams: null, playlistEditEndpoint: { [ACTION]: { action, videoId, title } } };
+  return { clickTrackingParams: null, playlistEditEndpoint: { [ACTION]: { action, videoId, title, ...details } } };
 }
 
 function localAction(command) {
@@ -37,14 +38,40 @@ function isLocalCommand(command) {
   return endpoint && Object.prototype.hasOwnProperty.call(endpoint, ACTION);
 }
 
-function service(label, action, id, title) {
+function service(label, action, id, title, details) {
   return { menuServiceItemRenderer: {
-    text: { runs: [{ text: label }] }, serviceEndpoint: queueCommand(action, id, title), trackingParams: null
+    text: { runs: [{ text: label }] }, serviceEndpoint: queueCommand(action, id, title, details), trackingParams: null
   } };
 }
 
 function navigation(label, endpoint) {
   return { menuNavigationItemRenderer: { text: { runs: [{ text: label }] }, navigationEndpoint: endpoint, trackingParams: null } };
+}
+
+// Only fields the card really has, so that rows never show placeholders.
+function cardDetails(channel, duration) {
+  const details = {};
+  if (textOf(channel)) details.channel = textOf(channel);
+  if (/^\d+(:\d\d)+$/.test(textOf(duration))) details.duration = textOf(duration);
+  return details;
+}
+
+function tileDetails(tile) {
+  const line = tile.metadata?.tileMetadataRenderer?.lines?.[0]?.lineRenderer?.items?.[0]?.lineItemRenderer;
+  const overlays = tile.header?.tileHeaderRenderer?.thumbnailOverlays;
+  const time = Array.isArray(overlays) &&
+    overlays.find(overlay => overlay?.thumbnailOverlayTimeStatusRenderer)?.thumbnailOverlayTimeStatusRenderer;
+  return cardDetails(line?.text, time?.text);
+}
+
+function lockupDetails(lockup) {
+  const row = lockup.metadata?.lockupMetadataViewModel?.metadata?.contentMetadataViewModel?.metadataRows?.[0];
+  let duration = null;
+  for (const overlay of lockup.contentImage?.thumbnailViewModel?.overlays || []) {
+    const model = overlay?.thumbnailBottomOverlayViewModel?.badges || overlay?.thumbnailOverlayBadgeViewModel?.thumbnailBadges;
+    if (Array.isArray(model)) duration = duration || model[0]?.thumbnailBadgeViewModel?.text;
+  }
+  return cardDetails(row?.metadataParts?.[0]?.text, duration);
 }
 
 function cardInfo(item) {
@@ -54,7 +81,7 @@ function cardInfo(item) {
     const id = endpoint?.watchEndpoint?.videoId;
     if (!validId(id)) return null;
     return { id, title: textOf(tile.metadata?.tileMetadataRenderer?.title) || id,
-      thumbnail: tile.header?.tileHeaderRenderer?.thumbnail, endpoint,
+      thumbnail: tile.header?.tileHeaderRenderer?.thumbnail, endpoint, details: () => tileDetails(tile),
       holder: tile, key: 'onLongPressCommand', wrapped: false };
   }
   const lockup = item.lockupViewModel;
@@ -65,7 +92,7 @@ function cardInfo(item) {
     if (!validId(id)) return null;
     return { id, title: textOf(lockup.metadata?.lockupMetadataViewModel?.title) || id,
       thumbnail: { thumbnails: lockup.contentImage?.thumbnailViewModel?.image?.sources || [] },
-      endpoint, holder: context, key: 'onLongPress', wrapped: true };
+      endpoint, details: () => lockupDetails(lockup), holder: context, key: 'onLongPress', wrapped: true };
   }
   return null;
 }
@@ -82,14 +109,14 @@ function extendCard(info, t) {
   const items = command?.showMenuCommand?.menu?.menuRenderer?.items;
   if (Array.isArray(items)) {
     if (!items.some(item => localAction(item?.menuServiceItemRenderer?.serviceEndpoint))) {
-      items.push(service(t('add'), 'add', info.id, info.title));
+      items.push(service(t('add'), 'add', info.id, info.title, info.details()));
     }
     return;
   }
   // Keep the original feedback panel accessible rather than replacing its
   // actions with guesses or making any requests on the user's behalf.
   if (command && !command.showEngagementPanelEndpoint) return;
-  const choices = [navigation(t('play'), info.endpoint), service(t('add'), 'add', info.id, info.title)];
+  const choices = [navigation(t('play'), info.endpoint), service(t('add'), 'add', info.id, info.title, info.details())];
   if (command) choices.push(navigation(t('more'), command));
   const menu = menuCommand(info, choices);
   info.holder[info.key] = info.wrapped ? { ...(raw || {}), innertubeCommand: menu } : menu;
@@ -127,7 +154,7 @@ function tile(title, endpoint, videoId) {
 export function queueShelf(entries, exceptId, t) {
   const videos = entries.filter(entry => entry.id !== exceptId);
   if (!videos.length) return null;
-  const items = [tile(t('clear'), queueCommand('clear'))];
+  const items = [tile(t('clear'), queueCommand('clear')), tile(t('show'), queueCommand('show'))];
   for (const entry of videos) {
     const item = tile(entry.title, { watchEndpoint: { videoId: entry.id } }, entry.id);
     const info = cardInfo(item);
@@ -139,7 +166,7 @@ export function queueShelf(entries, exceptId, t) {
   return { shelfRenderer: { [SHELF]: true,
     headerRenderer: { shelfHeaderRenderer: header }, shelfHeaderRenderer: header,
     tvhtml5ShelfRendererType: 'TVHTML5_SHELF_RENDERER_TYPE_GRID',
-    content: { horizontalListRenderer: { items, selectedIndex: 1, visibleItemCount: 3 } } } };
+    content: { horizontalListRenderer: { items, selectedIndex: 2, visibleItemCount: 3 } } } };
 }
 
 export function updateQueueRows(rows, entries, exceptId, t) {
@@ -193,7 +220,7 @@ export function wrapQueueCommands(resolver, run) {
   return command => original.call(resolver, command);
 }
 
-export function createVideoQueue({ t, notify, watchId, dispatch, changed }) {
+export function createVideoQueue({ t, notify, watchId, dispatch, changed, now = Date.now }) {
   const entries = [];
   let opening = null;
   let endedId = null;
@@ -206,10 +233,14 @@ export function createVideoQueue({ t, notify, watchId, dispatch, changed }) {
     changed(snapshot());
     return true;
   }
+  // A command that YouTube silently drops must not block the queue for good.
+  const isOpening = () => Boolean(opening) && now() - opening.at < OPENING_TIMEOUT;
   function playNext() {
-    if (opening || !entries.length) return false;
-    const entry = entries[0];
-    opening = { id: entry.id, from: watchId() };
+    if (isOpening() || !entries.length) return false;
+    return open(entries[0]);
+  }
+  function open(entry) {
+    opening = { id: entry.id, from: watchId(), at: now() };
     try {
       if (!dispatch({ watchEndpoint: { videoId: entry.id } })) throw new Error('No TV command resolver');
       return true;
@@ -221,7 +252,7 @@ export function createVideoQueue({ t, notify, watchId, dispatch, changed }) {
     }
   }
   function action(value) {
-    const { action: name, videoId: id, title } = value || {};
+    const { action: name, videoId: id, title, channel, duration } = value || {};
     if (name === 'clear') {
       entries.length = 0;
       opening = null;
@@ -229,10 +260,14 @@ export function createVideoQueue({ t, notify, watchId, dispatch, changed }) {
       notify(t('cleared'));
     } else if (name === 'remove' && validId(id)) {
       if (remove(id)) notify(t('removed'));
+    } else if (name === 'play' && validId(id)) {
+      const entry = entries.find(candidate => candidate.id === id);
+      if (entry) open(entry);
     } else if (name === 'add' && validId(id)) {
       if (entries.some(entry => entry.id === id) || id === watchId()) { notify(t('duplicate')); return; }
       if (entries.length >= MAX_QUEUE) { notify(t('full')); return; }
-      entries.push({ id, title: (typeof title === 'string' && title.trim() ? title : id).slice(0, 300) });
+      entries.push({ id, title: (typeof title === 'string' && title.trim() ? title : id).slice(0, 300),
+        ...cardDetails(channel, duration) });
       changed(snapshot());
       notify(`${t('added')} (${entries.length})`);
     }
@@ -253,7 +288,7 @@ export function createVideoQueue({ t, notify, watchId, dispatch, changed }) {
       remove(id);
       return false;
     }
-    if (state !== 0 || playingId !== id || endedId === id || opening) return false;
+    if (state !== 0 || playingId !== id || endedId === id || isOpening()) return false;
     endedId = id;
     return playNext();
   }
@@ -281,6 +316,8 @@ export function installVideoQueue(win, t) {
   let timer = null;
   let attempts = 0;
   let refusalTimer = null;
+  let lastOpened = null;
+  let panel = null;
   const watchRows = [];
   const queue = createVideoQueue({ t, notify: message => api.notify?.(message),
     watchId: () => watchRouteId(win), dispatch: command => {
@@ -291,6 +328,7 @@ export function installVideoQueue(win, t) {
       for (const record of watchRows) {
         try { updateQueueRows(record.rows, entries, record.id, t); } catch (_) { /* stale/frozen cached view */ }
       }
+      panel?.changed();
     } });
 
   function ensureResolver() {
@@ -316,6 +354,8 @@ export function installVideoQueue(win, t) {
     lastPlayerId = id;
     lastPlayerState = state;
     queue.state(state, id);
+    // The title of the new video is known only once its player is running.
+    if (state === 1) panel?.changed();
     if (!queue.hasEntries() && player) detachPlayer();
   }
   function getPlayer() {
@@ -347,8 +387,12 @@ export function installVideoQueue(win, t) {
     if (timer === null) timer = win.setTimeout(poll, 250);
   }
   function routeChanged() {
+    const route = watchRouteId(win);
+    const queued = queue.snapshot().find(entry => entry.id === route);
+    if (queued) lastOpened = queued;
     queue.routeChanged();
     lastPlayerState = null;
+    panel?.changed();
     if (watchRouteId(win) && queue.hasEntries()) schedule();
     else if (player) detachPlayer();
   }
@@ -374,7 +418,30 @@ export function installVideoQueue(win, t) {
     if (card.tagName === 'YTLR-PLAYLIST-PANEL-VIDEO-WRAPPER-RENDERER') extendQueueMenus(data.primaryRenderer, t);
     else extendQueueMenus(card.tagName === 'YTLR-TILE-RENDERER' ? { tileRenderer: data } : { lockupViewModel: data }, t);
   }
-  const api = { notify: null, filterResponse(response) {
+  function currentVideo() {
+    const id = watchRouteId(win);
+    if (!id) return null;
+    let data = null;
+    try { data = getPlayer()?.getVideoData?.(); } catch (_) { /* transitioning */ }
+    // During a change the player can still report the previous video.
+    const known = data?.video_id === id ? data : null;
+    const queued = queue.snapshot().find(entry => entry.id === id) || lastOpened;
+    const entry = queued?.id === id ? queued : null;
+    return { ...entry, id, title: known?.title || entry?.title || '',
+      ...cardDetails(known?.author || entry?.channel) };
+  }
+  const api = { notify: null,
+    entries: queue.snapshot,
+    current: currentVideo,
+    play: videoId => queue.action({ action: 'play', videoId }),
+    remove: videoId => queue.action({ action: 'remove', videoId }),
+    clear: () => queue.action({ action: 'clear' }),
+    bindPanel(value) { panel = value; },
+    togglePanel() {
+      if (!panel) return false;
+      panel.toggle();
+      return true;
+    }, filterResponse(response) {
     if (!response || typeof response !== 'object') return;
     const relevant = response.contents || response.continuationContents || response.onResponseReceivedActions || response.onResponseReceivedEndpoints || response.onResponseReceivedCommands;
     const ready = relevant && ensureResolver();
@@ -411,6 +478,7 @@ export function installVideoQueue(win, t) {
   // Start polling when an item is added while a video is already playing.
   const originalAction = queue.action;
   queue.action = action => {
+    if (action?.action === 'show') { panel?.open(); return; }
     originalAction(action);
     if (watchRouteId(win) && queue.hasEntries()) {
       if (timer !== null) win.clearTimeout(timer);

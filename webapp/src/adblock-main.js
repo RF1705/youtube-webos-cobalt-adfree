@@ -22,6 +22,9 @@ import { createAutoSubtitleAccess } from './subtitle-shortcut.js';
 import { userScriptStartOledBlackTheme } from './oled-black-theme.js';
 import { userScriptStartEndscreenCards } from './endscreen-cards.js';
 import { userScriptStartOnScreenClock } from './on-screen-clock.js';
+import { installQueuePanel } from './queue-panel.mjs';
+import './queue-panel.css';
+import { queueText } from './languages/queue.mjs';
 import { userScriptStartVisualizerAutoStart } from './visualizer-auto-start.js';
 
 console.info('[ytaf] adblock-main.js LOADED, all imports successful');
@@ -114,7 +117,10 @@ export async function startUserScript() {
 
   try {
     userScriptStartUI();
-    window.__ytafVideoQueue?.start(showNotification);
+    if (window.__ytafVideoQueue) {
+      window.__ytafVideoQueue.start(showNotification);
+      installQueuePanel({ win: window, queue: window.__ytafVideoQueue, t: queueText });
+    }
     installDeArrow();
     userScriptStartShortsBlockUI();
     userScriptStartSponsoredQrCodeUI();

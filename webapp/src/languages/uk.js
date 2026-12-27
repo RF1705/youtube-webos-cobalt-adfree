@@ -132,6 +132,7 @@ export default {
     actionToggleOledTheme: "Чисто чорні меню OLED (Увімкнено / Вимкнено)",
     actionSponsorBlockSkip: "SponsorBlock: Пропустити",
     actionToggleClock: "Годинник на екрані (Увімкнено / Вимкнено)",
+    actionToggleQueue: 'Показати чергу як плейлист',
     buttonRestoreDefaults: "Відновити стандартні призначення",
     buttonDefaultsRestored: "Стандартні призначення відновлено",
     seekBackward10Toast: "Назад на 10 с",

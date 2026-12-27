@@ -132,6 +132,7 @@ export default {
     actionToggleOledTheme: "Tam siyah OLED menüleri (Açık / Kapalı)",
     actionSponsorBlockSkip: "SponsorBlock: Atla",
     actionToggleClock: "Ekran saati (Açık / Kapalı)",
+    actionToggleQueue: 'Sırayı oynatma listesi olarak göster',
     buttonRestoreDefaults: "Varsayılan tuşlara dön",
     buttonDefaultsRestored: "Varsayılan tuşlar geri yüklendi",
     seekBackward10Toast: "10 sn geri",

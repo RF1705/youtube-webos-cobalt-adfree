@@ -132,6 +132,7 @@ export default {
     actionToggleOledTheme: "Κατάμαυρα μενού OLED (Ενεργό / Ανενεργό)",
     actionSponsorBlockSkip: "SponsorBlock: Παράλειψη",
     actionToggleClock: "Ρολόι στην οθόνη (Ενεργό / Ανενεργό)",
+    actionToggleQueue: 'Εμφάνιση ουράς ως playlist',
     buttonRestoreDefaults: "Επαναφορά προεπιλεγμένων πλήκτρων",
     buttonDefaultsRestored: "Έγινε επαναφορά πλήκτρων",
     seekBackward10Toast: "10 δευτ. πίσω",

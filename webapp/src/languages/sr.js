@@ -132,6 +132,7 @@ export default {
     actionToggleOledTheme: "Потпуно црни OLED менији (Укључено / Искључено)",
     actionSponsorBlockSkip: "SponsorBlock: Прескочи",
     actionToggleClock: "Сат на екрану (Укључено / Искључено)",
+    actionToggleQueue: 'Prikaži red čekanja kao plejlistu',
     buttonRestoreDefaults: "Врати подразумевану дугмад",
     buttonDefaultsRestored: "Подразумевана дугмад су враћена",
     seekBackward10Toast: "10 с уназад",

@@ -55,9 +55,10 @@ test('queue shelf preserves recommendations, excludes current video, and include
   assert.equal(shelf.headerRenderer.shelfHeaderRenderer.title.simpleText, 'queue (1)');
   const tiles = shelf.content.horizontalListRenderer.items;
   assert.equal(tiles[0].tileRenderer.onSelectCommand.playlistEditEndpoint.ytafQueueAction.action, 'clear');
-  assert.equal(tiles[1].tileRenderer.contentId, B);
-  assert.equal(custom(menu(tiles[1].tileRenderer.onLongPressCommand)[1]).action, 'remove');
-  assert.equal(shelf.content.horizontalListRenderer.selectedIndex, 1);
+  assert.equal(tiles[1].tileRenderer.onSelectCommand.playlistEditEndpoint.ytafQueueAction.action, 'show');
+  assert.equal(tiles[2].tileRenderer.contentId, B);
+  assert.equal(custom(menu(tiles[2].tileRenderer.onLongPressCommand)[1]).action, 'remove');
+  assert.equal(shelf.content.horizontalListRenderer.selectedIndex, 2);
   updateQueueRows(rows, [], A, t);
   assert.deepEqual(rows, [recommendations]);
   assert.equal(queueShelf([entries[0]], A, t), null);
@@ -182,7 +183,45 @@ test('all supported locales include queue labels, with matching region selection
   assert.equal(queueText('add', ['de-DE']), 'Zur Warteschlange hinzufügen');
   assert.equal(queueText('add', ['pt-BR']), 'Adicionar à fila');
   assert.equal(queueText('queue', ['xx']), 'Queue');
-  for (const locale of queueLanguages) for (const key of ['queue','add','remove','clear','play','more','added','duplicate','full','failed','removed','cleared']) {
+  for (const locale of queueLanguages) for (const key of ['queue','add','remove','clear','play','more','added','duplicate','full','failed','removed','cleared','show','next','empty']) {
     assert.ok(queueText(key, [locale]).trim());
   }
+});
+
+test('channel and duration are kept when the card has them', () => {
+  const tile = makeTile(B);
+  tile.tileRenderer.metadata.tileMetadataRenderer.lines = [
+    { lineRenderer: { items: [{ lineItemRenderer: { text: { simpleText: 'Channel' } } }] } }];
+  tile.tileRenderer.header = { tileHeaderRenderer: { thumbnailOverlays: [
+    { thumbnailOverlayTimeStatusRenderer: { text: { simpleText: '1:08:38' } } }] } };
+  const lockup = { lockupViewModel: { contentType: 'LOCKUP_CONTENT_TYPE_VIDEO',
+    metadata: { lockupMetadataViewModel: { title: { content: 'C' }, metadata: { contentMetadataViewModel: {
+      metadataRows: [{ metadataParts: [{ text: { content: 'Other' } }] }] } } } },
+    contentImage: { thumbnailViewModel: { overlays: [{ thumbnailOverlayBadgeViewModel: { thumbnailBadges: [
+      { thumbnailBadgeViewModel: { text: '35:34' } }] } }] } },
+    rendererContext: { commandContext: { onTap: { innertubeCommand: endpoint(C) } } } } };
+  extendQueueMenus({ contents: [tile, lockup] }, t);
+  const { queue } = setup();
+  queue.action(custom(menu(tile.tileRenderer.onLongPressCommand)[1]));
+  queue.action(custom(menu(lockup.lockupViewModel.rendererContext.commandContext.onLongPress.innertubeCommand)[1]));
+  assert.deepEqual(queue.snapshot(), [
+    { id: B, title: `Title ${B}`, channel: 'Channel', duration: '1:08:38' },
+    { id: C, title: 'C', channel: 'Other', duration: '35:34' }]);
+});
+
+test('a chosen queue entry plays out of order, and a dropped command does not block the queue', () => {
+  let time = 0;
+  const calls = [];
+  const queue = createVideoQueue({ t, watchId: () => A, notify() {}, changed() {}, now: () => time,
+    dispatch: command => { calls.push(command); return true; } });
+  queue.action(action('add', B, 'B'));
+  queue.action(action('add', C, 'C'));
+  queue.state(1, A);
+  queue.action(action('play', D));
+  queue.action(action('play', C));
+  assert.deepEqual(calls, [endpoint(C)]);
+  assert.equal(queue.state(0, A), false);
+  time = 11000;
+  assert.equal(queue.state(0, A), true);
+  assert.deepEqual(calls, [endpoint(C), endpoint(B)]);
 });
