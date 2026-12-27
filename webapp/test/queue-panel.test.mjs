@@ -27,14 +27,14 @@ function setup(t, count = 3) {
   t.mock.timers.enable({ apis: ['Date'], now: 100000 });
   const body = new Node(), listeners = {}, docListeners = {}, played = [];
   let entries = Array.from({ length: count }, (_, i) => ({ id: `id${i}`, title: `Video ${i}` }));
-  let bound;
+  let bound, focused = false, tick = null;
   const change = next => { entries = next; bound.changed(); };
   const queue = { entries: () => entries, current: () => ({ id: 'now', title: 'Now' }),
     play: id => played.push(id), remove: id => change(entries.filter(entry => entry.id !== id)),
     moveUp: id => { const i = entries.findIndex(entry => entry.id === id);
       if (i > 0) { const next = [...entries]; [next[i - 1], next[i]] = [next[i], next[i - 1]]; change(next); } },
-    clear: () => change([]), bindPanel: value => { bound = value; } };
-  const win = { innerWidth: 1920, addEventListener: (name, fn) => { listeners[name] = fn; }, document: { body,
+    entryFocused: () => focused, clear: () => change([]), bindPanel: value => { bound = value; } };
+  const win = { innerWidth: 1920, setInterval: fn => { tick = fn; return 1; }, clearInterval: () => { tick = null; }, addEventListener: (name, fn) => { listeners[name] = fn; }, document: { body,
     querySelector: () => ({ getBoundingClientRect: () => ({ right: 400 }) }),
     createElement: () => new Node(), addEventListener: (name, fn) => { docListeners[name] = fn; } } };
   const panel = installQueuePanel({ win, queue, t: key => key });
@@ -51,7 +51,8 @@ function setup(t, count = 3) {
     return down;
   };
   const selected = () => body.all('ytaf-queue-row--selected').map(row => row.textContent).join();
-  return { body, panel, played, send, press, selected, change, docListeners, entries: () => entries, tick: ms => t.mock.timers.tick(ms) };
+  return { body, panel, played, send, press, selected, change, docListeners, entries: () => entries,
+    focus: value => { focused = value; tick?.(); }, tick: ms => t.mock.timers.tick(ms) };
 }
 const UP = 38, DOWN = 40, RIGHT = 39, OK = 13, BACK = 461;
 
@@ -126,19 +127,30 @@ test('selection never moves to "Clear queue" when the selected last video leaves
   assert.equal(p.entries().length, 2);
 });
 
-test('page sits right of the navigation; Left returns there and playing leaves the page', t => {
+test('page previews with the navigation focus and takes keys only after OK or Right', t => {
+  const LEFT = 37;
   const p = setup(t, 30);
-  p.panel.open(true);
+  p.focus(true);
+  p.panel.preview();
   const root = p.body.children[0];
   assert.equal(root.style.left, '400px');
   assert.equal(root.all('ytaf-queue-remove').length, PAGE_ROWS);
-  assert.equal(root.all('ytaf-queue-row--current').length, 0);
-  p.press(39); p.press(37);
-  assert.equal(p.panel.isOpen(), true);
-  p.press(37);
+  assert.equal(p.selected(), '');
+  assert.equal(p.press(DOWN), false);
+  assert.equal(p.press(BACK), false);
+  assert.equal(p.press(OK), true);
+  assert.deepEqual(p.played, []);
+  assert.match(p.selected(), /Video 0/);
+  p.press(RIGHT); p.press(LEFT);
+  assert.match(p.selected(), /Video 0/);
+  p.press(LEFT);
+  assert.equal(p.selected(), '');
+  assert.equal(p.press(UP), false);
+  p.focus(false);
   assert.equal(p.panel.isOpen(), false);
-  p.panel.open(true);
-  p.press(OK);
+  assert.equal(p.press(OK), false);
+  p.focus(true);
+  p.press(RIGHT); p.press(OK);
   assert.deepEqual(p.played, ['id0']);
   assert.equal(p.panel.isOpen(), false);
 });

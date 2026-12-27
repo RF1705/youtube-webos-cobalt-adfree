@@ -6,6 +6,7 @@ export const PAGE_ROWS = 5;
 const REPEAT_MS = 110;
 const RELEASE_MS = 700;
 const OPEN_GUARD_MS = 500;
+const FOCUS_CHECK_MS = 100;
 const PLAY = 0, UP = 1, REMOVE = 2; // columns of a row
 
 export function panelKey(event) {
@@ -23,6 +24,10 @@ export function installQueuePanel({ win, queue, t }) {
   const doc = win.document;
   let root = null;
   let page = false;
+  // The page only shows while its navigation entry has the focus; OK or Right
+  // enters it, and until then every key belongs to YouTube.
+  let entered = true;
+  let focusTimer = null;
   let entries = [];
   let selectedId = null; // follows the video when the queue advances
   let selected = 0; // entries.length selects "Clear queue"
@@ -46,7 +51,8 @@ export function installQueuePanel({ win, queue, t }) {
 
   function pointer(node, index, target, activate) {
     node.addEventListener('mousemove', () => {
-      if (selected === index && column === target) return;
+      if (entered && selected === index && column === target) return;
+      entered = true;
       selected = index;
       column = target;
       paintSelection();
@@ -92,9 +98,9 @@ export function installQueuePanel({ win, queue, t }) {
   function paintSelection() {
     selectedId = entries[selected]?.id || null;
     painted.forEach(({ index, row, buttons }) => {
-      row.classList.toggle('ytaf-queue-row--selected', index === selected);
+      row.classList.toggle('ytaf-queue-row--selected', entered && index === selected);
       buttons.forEach((button, offset) => button.classList.toggle('ytaf-queue-button--selected',
-        index === selected && column === offset + UP));
+        entered && index === selected && column === offset + UP));
     });
   }
 
@@ -178,6 +184,7 @@ export function installQueuePanel({ win, queue, t }) {
   function open(asPage = false) {
     if (root) close();
     page = asPage;
+    entered = true;
     openedAt = now();
     selected = 0;
     selectedId = null;
@@ -195,8 +202,24 @@ export function installQueuePanel({ win, queue, t }) {
     render();
   }
 
+  function enter(value) {
+    entered = value;
+    column = PLAY;
+    paintSelection();
+    win.clearInterval(focusTimer);
+    // The pointer can move the focus too, so watch it instead of the keys.
+    if (!value) focusTimer = win.setInterval(() => { if (!entered && !queue.entryFocused()) close(); }, FOCUS_CHECK_MS);
+  }
+
+  function preview() {
+    if (root && page) return;
+    open(true);
+    enter(false);
+  }
+
   function close() {
     if (!root) return;
+    win.clearInterval(focusTimer);
     root.parentNode?.removeChild(root);
     root = null;
     fitted = new Map();
@@ -224,10 +247,15 @@ export function installQueuePanel({ win, queue, t }) {
     const time = now();
     // Cobalt may repeat keydown without KeyboardEvent.repeat.
     const repeating = event.repeat || Boolean(previous && time - previous.seen < RELEASE_MS);
-    if (!root) {
+    if (!root || !entered) {
       if (previous && repeating) {
         previous.seen = time;
         consume(event);
+      } else if (event.type === 'keydown' && (key === 'ok' || key === 'right') && queue.entryFocused()) {
+        consume(event);
+        held[key] = { seen: time, acted: time };
+        if (!root) open(true);
+        enter(true);
       }
       return;
     }
@@ -248,9 +276,13 @@ export function installQueuePanel({ win, queue, t }) {
     if (key === 'up') move(-1);
     else if (key === 'down') move(1);
     else if (key === 'right') { if (selected < entries.length) column = Math.min(REMOVE, column + 1); paintSelection(); }
-    else if (key === 'left' && page && column === PLAY) close(); // back to the navigation
+    else if (key === 'left' && page && column === PLAY) {
+      if (queue.entryFocused()) enter(false); // back to the navigation
+      else close();
+    }
     else if (key === 'left') { column = Math.max(PLAY, column - 1); paintSelection(); }
     else if (key === 'ok') activate();
+    else if (page && queue.entryFocused()) enter(false);
     else close();
   }
 
@@ -265,7 +297,7 @@ export function installQueuePanel({ win, queue, t }) {
   }, true);
   // Titles of videos outside the queue are known only once they are running.
   doc.addEventListener('playing', render, true);
-  const panel = { open, close, isOpen, toggle: () => (root ? close() : open()) };
-  queue.bindPanel({ open, toggle: panel.toggle, changed: render });
+  const panel = { open, preview, close, isOpen, toggle: () => (root ? close() : open()) };
+  queue.bindPanel({ open, preview, toggle: panel.toggle, changed: render });
   return panel;
 }

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createVideoQueue, extendGuide, extendQueueMenus, queueShelf, updateQueueRows,
+import { createVideoQueue, extendGuide, redrawQueueRows, extendQueueMenus, queueShelf, updateQueueRows,
   wrapQueueCommands, findCommandResolver, installVideoQueue, watchRouteId } from '../src/video-queue.mjs';
 
 const A = 'aaaaaaaaaaa', B = 'bbbbbbbbbbb', C = 'ccccccccccc', D = 'ddddddddddd';
@@ -251,4 +251,20 @@ test('an entry can be moved up, but not beyond the top', () => {
   queue.action(action('up', C));
   queue.action(action('up', C));
   assert.deepEqual(queue.snapshot().map(item => item.id), [C, B]);
+});
+
+test('visible native rows are redrawn through the discovered method only for our data', () => {
+  const rows = [{}];
+  let draws = 0;
+  class View {
+    other() { return 1; }
+    Ha() { draws++; return { nextState: this.state }; }
+  }
+  const view = Object.assign(new View(), { props: { data: { contents: rows } } });
+  const doc = { querySelector: () => ({ __instance: view }) };
+  assert.equal(redrawQueueRows(doc, rows, true), true);
+  assert.equal(redrawQueueRows(doc, rows, false), true);
+  assert.deepEqual([draws, view.props.data.version, view.props.data.selectedIndex], [2, 2, 1]);
+  assert.equal(redrawQueueRows(doc, [], false), false);
+  assert.equal(redrawQueueRows({ querySelector: () => null }, rows, false), false);
 });

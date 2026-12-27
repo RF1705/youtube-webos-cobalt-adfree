@@ -100,7 +100,10 @@
   text-align: center;
   color: #aaa;
 }
-.ytaf-queue-up { right: 3.2vw; }
+.ytaf-queue-up {
+  right: 3.2vw;
+  font-size: 1.5em;
+}
 .ytaf-queue-button--selected {
   color: #0f0f0f;
   background: #f1f1f1;

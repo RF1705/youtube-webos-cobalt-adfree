@@ -187,6 +187,28 @@ export function updateQueueRows(rows, entries, exceptId, t) {
   if (next) rows.unshift(next);
 }
 
+// The native list keeps drawing its old tiles after a change of its data. Its
+// redraw method has a minified name, so find it by what it does.
+export function redrawQueueRows(doc, rows, inserted) {
+  const view = doc.querySelector('ytlr-pivot ytlr-section-list-renderer')?.__instance;
+  const data = view?.props?.data;
+  // A hidden list draws the current data itself when it is shown.
+  if (!data || data.contents !== rows) return false;
+  for (let proto = Object.getPrototypeOf(view); proto && proto !== Object.prototype; proto = Object.getPrototypeOf(proto)) {
+    for (const key of Object.getOwnPropertyNames(proto)) {
+      const method = Object.getOwnPropertyDescriptor(proto, key).value;
+      if (key === 'constructor' || typeof method !== 'function' || method.length ||
+        !/nextState:\s*this\.state\b/.test(Function.prototype.toString.call(method))) continue;
+      data.version = (data.version || 0) + 1;
+      // Keep the focus on the row the viewer is in when ours is put above it.
+      if (inserted) data.selectedIndex = (data.selectedIndex || 0) + 1;
+      method.call(view);
+      return true;
+    }
+  }
+  return false;
+}
+
 // "Queue" entry in YouTube's left navigation, directly below Subscriptions.
 export function extendGuide(response, t) {
   const sections = Array.isArray(response?.items) ? response.items : [];
@@ -364,7 +386,11 @@ export function installVideoQueue(win, t) {
       return true;
     }, changed: entries => {
       for (const record of watchRows) {
-        try { updateQueueRows(record.rows, entries, record.id, t); } catch (_) { /* stale/frozen cached view */ }
+        try {
+          const before = record.rows.length;
+          updateQueueRows(record.rows, entries, record.id, t);
+          redrawQueueRows(doc, record.rows, record.rows.length > before);
+        } catch (_) { /* stale/frozen cached view */ }
       }
       panel?.changed();
     } });
@@ -456,6 +482,13 @@ export function installVideoQueue(win, t) {
     if (card.tagName === 'YTLR-PLAYLIST-PANEL-VIDEO-WRAPPER-RENDERER') extendQueueMenus(data.primaryRenderer, t);
     else extendQueueMenus(card.tagName === 'YTLR-TILE-RENDERER' ? { tileRenderer: data } : { lockupViewModel: data }, t);
   }
+  function remember(id, title, author, duration) {
+    if (!validId(id) || !title) return;
+    knownVideos.delete(id);
+    knownVideos.set(id, { title, author, duration });
+    if (knownVideos.size > KNOWN_VIDEOS) knownVideos.delete(knownVideos.keys().next().value);
+    if (id === watchRouteId(win)) panel?.changed();
+  }
   function currentVideo() {
     const id = watchRouteId(win);
     if (!id) return null;
@@ -466,7 +499,7 @@ export function installVideoQueue(win, t) {
     const queued = queue.snapshot().find(entry => entry.id === id) || lastOpened;
     const entry = queued?.id === id ? queued : null;
     return { ...entry, id, title: known?.title || entry?.title || '',
-      ...cardDetails(known?.author || entry?.channel) };
+      ...cardDetails(known?.author || entry?.channel, known?.duration || entry?.duration) };
   }
   const api = { notify: null,
     entries: queue.snapshot,
@@ -475,6 +508,11 @@ export function installVideoQueue(win, t) {
     moveUp: videoId => queue.action({ action: 'up', videoId }),
     remove: videoId => queue.action({ action: 'remove', videoId }),
     clear: () => queue.action({ action: 'clear' }),
+    // YouTube runs a navigation entry's command as soon as it has the focus.
+    entryFocused() {
+      const entry = doc.querySelector('ytlr-guide-entry-renderer.zylon-focus');
+      return Boolean(isLocalCommand(entry?.__instance?.props?.data?.navigationEndpoint));
+    },
     bindPanel(value) { panel = value; },
     togglePanel() {
       if (!panel) return false;
@@ -501,12 +539,11 @@ export function installVideoQueue(win, t) {
     // that exact video. Age checks or content warnings are left to the viewer.
     const payload = response.playerResponse || response;
     const failedId = payload.videoDetails?.videoId;
-    if (validId(failedId) && payload.videoDetails.title) {
-      const { title, author } = payload.videoDetails;
-      knownVideos.delete(failedId);
-      knownVideos.set(failedId, { title, author });
-      if (knownVideos.size > KNOWN_VIDEOS) knownVideos.delete(knownVideos.keys().next().value);
-      if (failedId === watchRouteId(win)) panel?.changed();
+    remember(failedId, payload.videoDetails?.title, payload.videoDetails?.author);
+    const replay = response.contents?.singleColumnWatchNextResults?.autoplay?.autoplay
+      ?.replayVideoRenderer?.pivotVideoRenderer;
+    if (replay) {
+      remember(replay.videoId, textOf(replay.title), textOf(replay.shortBylineText), textOf(replay.lengthText));
     }
     const status = payload.playabilityStatus?.status;
     if (validId(failedId) && queue.openingId() === failedId && (status === 'UNPLAYABLE' || status === 'ERROR')) {
@@ -526,7 +563,7 @@ export function installVideoQueue(win, t) {
   const originalAction = queue.action;
   queue.action = action => {
     if (action?.action === 'show') { panel?.open(false); return; }
-    if (action?.action === 'page') { panel?.open(true); return; }
+    if (action?.action === 'page') { if (api.entryFocused()) panel?.preview(); return; }
     originalAction(action);
     if (watchRouteId(win) && queue.hasEntries()) {
       if (timer !== null) win.clearTimeout(timer);
