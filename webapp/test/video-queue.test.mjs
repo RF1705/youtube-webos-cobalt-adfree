@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createVideoQueue, extendQueueMenus, queueShelf, updateQueueRows,
+import { createVideoQueue, extendGuide, extendQueueMenus, queueShelf, updateQueueRows,
   wrapQueueCommands, findCommandResolver, installVideoQueue, watchRouteId } from '../src/video-queue.mjs';
 
 const A = 'aaaaaaaaaaa', B = 'bbbbbbbbbbb', C = 'ccccccccccc', D = 'ddddddddddd';
@@ -171,6 +171,9 @@ test('installed preload integration handles native menus and updates an existing
   registry.resolveCommand(menu(tile.tileRenderer.onLongPressCommand)[1].menuServiceItemRenderer.serviceEndpoint);
   assert.deepEqual(notices, ['added (1)']);
   assert.equal(rows[0].shelfRenderer.headerRenderer.shelfHeaderRenderer.title.simpleText, 'queue (1)');
+  assert.equal(api.current().title, '');
+  api.filterResponse({ videoDetails: { videoId: A, title: 'Real title', author: 'Channel' } });
+  assert.deepEqual(api.current(), { id: A, title: 'Real title', channel: 'Channel' });
   playerState = 0; listeners.onStateChange(0); docEvents.ended({ target: video, type: 'ended' });
   assert.deepEqual(native, [endpoint(B)]);
   win.location.hash = `#/watch?v=${B}`; events.hashchange();
@@ -227,4 +230,25 @@ test('a chosen queue entry plays out of order, and a dropped command does not bl
   time = 11000;
   assert.equal(queue.state(0, A), true);
   assert.deepEqual(calls, [endpoint(C), endpoint(B)]);
+});
+
+test('guide gets one queue entry below subscriptions and other responses stay untouched', () => {
+  const entry = id => ({ guideEntryRenderer: { navigationEndpoint: { browseEndpoint: { browseId: id } } } });
+  const items = [entry('default'), entry('FEsubscriptions'), entry('FElibrary')];
+  const guide = { items: [{ guideSectionRenderer: { items: [] } }, { guideSectionRenderer: { items } }] };
+  assert.equal(extendGuide(guide, t), true);
+  assert.equal(extendGuide(guide, t), false);
+  assert.equal(items.length, 4);
+  assert.equal(items[2].guideEntryRenderer.formattedTitle.simpleText, 'queue');
+  assert.equal(items[2].guideEntryRenderer.navigationEndpoint.playlistEditEndpoint.ytafQueueAction.action, 'show');
+  assert.equal(extendGuide({ items: 'x' }, t), false);
+});
+
+test('an entry can be moved up, but not beyond the top', () => {
+  const { queue } = setup();
+  queue.action(action('add', B, 'B'));
+  queue.action(action('add', C, 'C'));
+  queue.action(action('up', C));
+  queue.action(action('up', C));
+  assert.deepEqual(queue.snapshot().map(item => item.id), [C, B]);
 });

@@ -11,6 +11,7 @@ const ACTION = 'ytafQueueAction';
 const SHELF = 'ytafVideoQueueShelf';
 const MAX_QUEUE = 100;
 const OPENING_TIMEOUT = 10000;
+const KNOWN_VIDEOS = 20;
 const SKIP_KEYS = new Set(['responseContext', 'frameworkUpdates', 'trackingParams',
   'onSelectCommand', 'onLongPressCommand', 'navigationEndpoint', 'rendererContext']);
 const validId = id => typeof id === 'string' && VIDEO_ID.test(id);
@@ -186,6 +187,25 @@ export function updateQueueRows(rows, entries, exceptId, t) {
   if (next) rows.unshift(next);
 }
 
+// "Queue" entry in YouTube's left navigation, directly below Subscriptions.
+export function extendGuide(response, t) {
+  const sections = Array.isArray(response?.items) ? response.items : [];
+  for (const section of sections) {
+    const items = section?.guideSectionRenderer?.items;
+    if (!Array.isArray(items)) continue;
+    if (items.some(item => isLocalCommand(item?.guideEntryRenderer?.navigationEndpoint))) return false;
+    const index = items.findIndex(item =>
+      item?.guideEntryRenderer?.navigationEndpoint?.browseEndpoint?.browseId === 'FEsubscriptions');
+    if (index < 0) continue;
+    items.splice(index + 1, 0, { guideEntryRenderer: {
+      formattedTitle: { simpleText: t('queue') }, icon: { iconType: 'PLAYLISTS' },
+      navigationEndpoint: queueCommand('show'), trackingParams: null
+    } });
+    return true;
+  }
+  return false;
+}
+
 // Native TV renderer commands are resolved in a singleton whose minified name
 // changes between clients. Do not rely on that name or on hash navigation.
 export function findCommandResolver(win) {
@@ -270,6 +290,12 @@ export function createVideoQueue({ t, notify, watchId, dispatch, changed, now = 
       notify(t('cleared'));
     } else if (name === 'remove' && validId(id)) {
       if (remove(id)) notify(t('removed'));
+    } else if (name === 'up' && validId(id)) {
+      const index = entries.findIndex(entry => entry.id === id);
+      if (index > 0) {
+        entries.splice(index - 1, 0, entries.splice(index, 1)[0]);
+        changed(snapshot());
+      }
     } else if (name === 'play' && validId(id)) {
       const entry = entries.find(candidate => candidate.id === id);
       if (entry) open(entry);
@@ -328,6 +354,8 @@ export function installVideoQueue(win, t) {
   let refusalTimer = null;
   let lastOpened = null;
   let panel = null;
+  // Titles from player responses: the TV player's getVideoData() has none.
+  const knownVideos = new Map();
   const watchRows = [];
   const queue = createVideoQueue({ t, notify: message => api.notify?.(message),
     watchId: () => watchRouteId(win), dispatch: command => {
@@ -434,7 +462,7 @@ export function installVideoQueue(win, t) {
     let data = null;
     try { data = getPlayer()?.getVideoData?.(); } catch (_) { /* transitioning */ }
     // During a change the player can still report the previous video.
-    const known = data?.video_id === id ? data : null;
+    const known = knownVideos.get(id) || (data?.video_id === id ? data : null);
     const queued = queue.snapshot().find(entry => entry.id === id) || lastOpened;
     const entry = queued?.id === id ? queued : null;
     return { ...entry, id, title: known?.title || entry?.title || '',
@@ -444,6 +472,7 @@ export function installVideoQueue(win, t) {
     entries: queue.snapshot,
     current: currentVideo,
     play: videoId => queue.action({ action: 'play', videoId }),
+    moveUp: videoId => queue.action({ action: 'up', videoId }),
     remove: videoId => queue.action({ action: 'remove', videoId }),
     clear: () => queue.action({ action: 'clear' }),
     bindPanel(value) { panel = value; },
@@ -453,6 +482,7 @@ export function installVideoQueue(win, t) {
       return true;
     }, filterResponse(response) {
     if (!response || typeof response !== 'object') return;
+    extendGuide(response, t);
     const relevant = response.contents || response.continuationContents || response.onResponseReceivedActions || response.onResponseReceivedEndpoints || response.onResponseReceivedCommands;
     const ready = relevant && ensureResolver();
     if (ready) {
@@ -471,6 +501,13 @@ export function installVideoQueue(win, t) {
     // that exact video. Age checks or content warnings are left to the viewer.
     const payload = response.playerResponse || response;
     const failedId = payload.videoDetails?.videoId;
+    if (validId(failedId) && payload.videoDetails.title) {
+      const { title, author } = payload.videoDetails;
+      knownVideos.delete(failedId);
+      knownVideos.set(failedId, { title, author });
+      if (knownVideos.size > KNOWN_VIDEOS) knownVideos.delete(knownVideos.keys().next().value);
+      if (failedId === watchRouteId(win)) panel?.changed();
+    }
     const status = payload.playabilityStatus?.status;
     if (validId(failedId) && queue.openingId() === failedId && (status === 'UNPLAYABLE' || status === 'ERROR')) {
       win.clearTimeout(refusalTimer);

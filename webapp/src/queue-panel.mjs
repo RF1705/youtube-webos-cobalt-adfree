@@ -4,6 +4,7 @@ export const VISIBLE_ROWS = 7;
 const REPEAT_MS = 110;
 const RELEASE_MS = 700;
 const OPEN_GUARD_MS = 500;
+const PLAY = 0, UP = 1, REMOVE = 2; // columns of a row
 
 export function panelKey(event) {
   const code = event.keyCode || event.which || 0;
@@ -22,11 +23,12 @@ export function installQueuePanel({ win, queue, t }) {
   let entries = [];
   let selectedId = null; // follows the video when the queue advances
   let selected = 0; // entries.length selects "Clear queue"
-  let removing = false;
+  let column = PLAY;
   let first = 0;
   let openedAt = 0;
   let painted = [];
   const held = {};
+  let fitted = new Map();
 
   const now = () => Date.now();
   const isOpen = () => root !== null;
@@ -39,11 +41,11 @@ export function installQueuePanel({ win, queue, t }) {
     return node;
   }
 
-  function pointer(node, index, remove, activate) {
+  function pointer(node, index, target, activate) {
     node.addEventListener('mousemove', () => {
-      if (selected === index && removing === remove) return;
+      if (selected === index && column === target) return;
       selected = index;
-      removing = remove;
+      column = target;
       paintSelection();
     });
     node.addEventListener('click', event => {
@@ -55,6 +57,23 @@ export function installQueuePanel({ win, queue, t }) {
     });
   }
 
+  // Cobalt cannot end a two-line text with an ellipsis itself.
+  function fitTitle(node, title) {
+    const overflows = () => node.scrollHeight > node.clientHeight + 2;
+    if (fitted.has(title)) { node.textContent = fitted.get(title); return; }
+    if (overflows()) {
+      let low = 0, high = title.length;
+      while (low < high) {
+        const middle = Math.ceil((low + high) / 2);
+        node.textContent = `${title.slice(0, middle).trim()}…`;
+        if (overflows()) high = middle - 1;
+        else low = middle;
+      }
+      node.textContent = `${title.slice(0, low).trim()}…`;
+    }
+    fitted.set(title, node.textContent);
+  }
+
   function videoRow(entry, label, current) {
     const row = element(`ytaf-queue-row${current ? ' ytaf-queue-row--current' : ''}`, '', root);
     element('ytaf-queue-index', label, row);
@@ -62,16 +81,17 @@ export function installQueuePanel({ win, queue, t }) {
     thumb.style.backgroundImage = `url(https://i.ytimg.com/vi/${entry.id}/mqdefault.jpg)`;
     if (entry.duration) element('ytaf-queue-duration', entry.duration, thumb);
     const text = element('ytaf-queue-text', '', row);
-    element('ytaf-queue-title', entry.title, text);
+    fitTitle(element('ytaf-queue-title', entry.title, text), entry.title);
     if (entry.channel) element('ytaf-queue-channel', entry.channel, text);
     return row;
   }
 
   function paintSelection() {
     selectedId = entries[selected]?.id || null;
-    painted.forEach(({ index, row, remove }) => {
+    painted.forEach(({ index, row, buttons }) => {
       row.classList.toggle('ytaf-queue-row--selected', index === selected);
-      if (remove) remove.classList.toggle('ytaf-queue-remove--selected', index === selected && removing);
+      buttons.forEach((button, offset) => button.classList.toggle('ytaf-queue-button--selected',
+        index === selected && column === offset + UP));
     });
   }
 
@@ -82,9 +102,13 @@ export function installQueuePanel({ win, queue, t }) {
     entries = queue.entries().filter(entry => !current || entry.id !== current.id);
     const kept = entries.findIndex(entry => entry.id === selectedId);
     if (kept >= 0) selected = kept;
-    else if (selectedId) removing = false;
+    else if (selectedId) {
+      // The selected video has left: never land on "Clear queue" by itself.
+      column = PLAY;
+      selected = Math.min(selected, entries.length - 1);
+    }
     selected = Math.max(0, Math.min(entries.length, selected));
-    if (selected === entries.length) removing = false;
+    if (selected === entries.length) column = PLAY;
     const anchor = Math.min(selected, Math.max(0, entries.length - 1));
     if (anchor < first) first = anchor;
     if (anchor >= first + VISIBLE_ROWS) first = anchor - VISIBLE_ROWS + 1;
@@ -99,17 +123,19 @@ export function installQueuePanel({ win, queue, t }) {
     entries.slice(first, first + VISIBLE_ROWS).forEach((entry, offset) => {
       const index = first + offset;
       const row = videoRow(entry, String(index + 1), false);
-      const remove = element('ytaf-queue-remove', '✕', row);
-      pointer(row, index, false, () => queue.play(entry.id));
-      pointer(remove, index, true, () => queue.remove(entry.id));
+      const up = element('ytaf-queue-button ytaf-queue-up', '↑', row);
+      const remove = element('ytaf-queue-button ytaf-queue-remove', '✕', row);
+      pointer(row, index, PLAY, () => queue.play(entry.id));
+      pointer(up, index, UP, () => queue.moveUp(entry.id));
+      pointer(remove, index, REMOVE, () => queue.remove(entry.id));
       // Keep the row's own handler from switching the selection back.
-      remove.addEventListener('mousemove', event => event.stopPropagation());
-      painted.push({ index, row, remove });
+      [up, remove].forEach(button => button.addEventListener('mousemove', event => event.stopPropagation()));
+      painted.push({ index, row, buttons: [up, remove] });
     });
     if (entries.length) {
       const row = element('ytaf-queue-row ytaf-queue-row--clear', t('clear'), root);
-      pointer(row, entries.length, false, () => queue.clear());
-      painted.push({ index: entries.length, row });
+      pointer(row, entries.length, PLAY, () => queue.clear());
+      painted.push({ index: entries.length, row, buttons: [] });
     }
     paintSelection();
   }
@@ -124,7 +150,8 @@ export function installQueuePanel({ win, queue, t }) {
 
   function activate() {
     const entry = entries[selected];
-    if (entry && removing) queue.remove(entry.id);
+    if (entry && column === UP) queue.moveUp(entry.id);
+    else if (entry && column === REMOVE) queue.remove(entry.id);
     else if (entry) queue.play(entry.id);
     else if (entries.length) queue.clear();
   }
@@ -135,7 +162,7 @@ export function installQueuePanel({ win, queue, t }) {
     selected = 0;
     selectedId = null;
     first = 0;
-    removing = false;
+    column = PLAY;
     root = element('ytaf-queue-panel', '');
     root.setAttribute('role', 'region');
     root.setAttribute('aria-label', t('queue'));
@@ -152,6 +179,7 @@ export function installQueuePanel({ win, queue, t }) {
     if (!root) return;
     root.parentNode?.removeChild(root);
     root = null;
+    fitted = new Map();
     painted = [];
   }
 
@@ -199,8 +227,8 @@ export function installQueuePanel({ win, queue, t }) {
     }
     if (key === 'up') move(-1);
     else if (key === 'down') move(1);
-    else if (key === 'right') { removing = selected < entries.length; paintSelection(); }
-    else if (key === 'left') { removing = false; paintSelection(); }
+    else if (key === 'right') { if (selected < entries.length) column = Math.min(REMOVE, column + 1); paintSelection(); }
+    else if (key === 'left') { column = Math.max(PLAY, column - 1); paintSelection(); }
     else if (key === 'ok') activate();
     else close();
   }

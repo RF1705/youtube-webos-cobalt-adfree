@@ -31,6 +31,8 @@ function setup(t, count = 3) {
   const change = next => { entries = next; bound.changed(); };
   const queue = { entries: () => entries, current: () => ({ id: 'now', title: 'Now' }),
     play: id => played.push(id), remove: id => change(entries.filter(entry => entry.id !== id)),
+    moveUp: id => { const i = entries.findIndex(entry => entry.id === id);
+      if (i > 0) { const next = [...entries]; [next[i - 1], next[i]] = [next[i], next[i - 1]]; change(next); } },
     clear: () => change([]), bindPanel: value => { bound = value; } };
   const win = { addEventListener: (name, fn) => { listeners[name] = fn; }, document: { body,
     createElement: () => new Node(), addEventListener: (name, fn) => { docListeners[name] = fn; } } };
@@ -61,10 +63,13 @@ test('closed panel leaves every key to YouTube; open panel plays, removes, clear
   p.press(DOWN); p.press(OK);
   assert.deepEqual(p.played, ['id1']);
   p.press(RIGHT); p.press(OK);
+  assert.deepEqual(p.entries().map(entry => entry.id), ['id1', 'id0', 'id2']);
+  assert.match(p.selected(), /Video 1/);
+  p.press(RIGHT); p.press(OK);
   assert.deepEqual(p.entries().map(entry => entry.id), ['id0', 'id2']);
   p.press(OK); // The remove selection must not carry over to the next video.
-  assert.deepEqual(p.played, ['id1', 'id2']);
-  p.press(DOWN); p.press(OK);
+  assert.deepEqual(p.played, ['id1', 'id0']);
+  p.press(DOWN); p.press(DOWN); p.press(OK);
   assert.deepEqual(p.entries(), []);
   assert.match(p.body.textContent, /empty/);
   assert.equal(p.press(BACK), true);
@@ -107,4 +112,15 @@ test('selection follows its video when the queue advances; settings menu closes 
   assert.match(p.selected(), /Video 1/);
   p.docListeners['ytaf-ui-visibility-changed']({ detail: { open: true } });
   assert.equal(p.body.children.length, 0);
+});
+
+test('selection never moves to "Clear queue" when the selected last video leaves', t => {
+  const p = setup(t);
+  p.panel.open();
+  p.press(DOWN); p.press(DOWN); p.press(OK);
+  p.change(p.entries().slice(0, 2));
+  assert.match(p.selected(), /Video 1/);
+  p.press(OK);
+  assert.deepEqual(p.played, ['id2', 'id1']);
+  assert.equal(p.entries().length, 2);
 });

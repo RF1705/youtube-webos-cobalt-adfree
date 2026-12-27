@@ -77,7 +77,7 @@
 .ytaf-queue-text {
   position: absolute;
   left: 11.4vw;
-  right: 3.2vw;
+  right: 6.2vw;
   top: 0.6vh;
 }
 .ytaf-queue-title {
@@ -89,7 +89,7 @@
   color: #aaa;
   font-size: 1.7vh;
 }
-.ytaf-queue-remove {
+.ytaf-queue-button {
   position: absolute;
   right: 0.4vw;
   top: 2.4vh;
@@ -100,7 +100,8 @@
   text-align: center;
   color: #aaa;
 }
-.ytaf-queue-remove--selected {
+.ytaf-queue-up { right: 3.2vw; }
+.ytaf-queue-button--selected {
   color: #0f0f0f;
   background: #f1f1f1;
 }

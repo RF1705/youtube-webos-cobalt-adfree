@@ -222,6 +222,11 @@ if (!window.__ytafPreloadExecuted) {
         stripAdditionalYouTubeAds(guideResponse);
         stripYouTubeAds(guideResponse);
       }
+      try {
+        window.__ytafVideoQueue?.filterResponse(guideResponse);
+      } catch (error) {
+        console.warn('[ytaf queue] Guide processing failed', error);
+      }
 
       try {
         // The caller only identifies the target and its argument shape. It may
