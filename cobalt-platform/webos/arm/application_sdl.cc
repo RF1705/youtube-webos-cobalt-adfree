@@ -31,7 +31,9 @@
 #include "starboard/webos/arm/sdl_wheel_input.h"
 #include "starboard/webos/arm/launch_parameters.h"
 #include "starboard/webos/arm/lg_native_bus.h"
+#include "starboard/webos/arm/lg_voice_capture.h"
 #include "starboard/webos/arm/system_platform_error.h"
+#include "starboard/webos/arm/voice_ime_session.h"
 #include "starboard/webos/arm/window_internal.h"
 
 namespace starboard {
@@ -62,6 +64,8 @@ std::atomic<bool> background_auto_visualizer_requested{false};
 // Consume a whole gesture, including autorepeat and keyup after exiting.
 std::set<std::pair<int, int>> visualizer_keys;
 std::set<Uint8> visualizer_mouse_buttons;
+VoiceImeSession voice_ime_state;
+std::set<std::pair<int, int>> voice_ime_swallowed_keys;
 
 void SyncActiveScreenOffId() {
   background_screen_off_active_id.store(background_screen_off.request_id());
@@ -497,7 +501,8 @@ ApplicationSdl::ApplicationSdl()
       gl_context_(nullptr),
       egl_surface_(nullptr),
       egl_config_id_(0),
-      wake_event_type_(0) {}
+      wake_event_type_(static_cast<Uint32>(-1)),
+      voice_ime_event_type_(static_cast<Uint32>(-1)) {}
 
 ApplicationSdl::~ApplicationSdl() = default;
 
@@ -523,11 +528,20 @@ void ApplicationSdl::Initialize() {
   }
   sdl_initialized_ = true;
   wake_event_type_ = SDL_RegisterEvents(1);
+  voice_ime_event_type_ = SDL_RegisterEvents(1);
+  SetLgVoiceImeFallbackHandler([]() {
+    if (auto* app = ApplicationSdl::Get()) {
+      app->RequestVoiceImeFallback();
+    }
+  });
   SB_LOG(INFO) << "webOS SDL initialized with driver "
                << SDL_GetCurrentVideoDriver();
 }
 
 void ApplicationSdl::Teardown() {
+  SetLgVoiceImeFallbackHandler(nullptr);
+  StopVoiceImeSession("teardown");
+  voice_ime_swallowed_keys.clear();
   ShutdownBackgroundAudio();
   ClearPendingSyntheticEvents();
   ShutdownPlatformErrorRetry();
@@ -635,6 +649,9 @@ SbWindow ApplicationSdl::CreateWindow(const SbWindowOptions* options) {
   window_ = new SbWindowPrivate(sdl_window, info.info.wl.display,
                                 info.info.wl.egl_window, width, height,
                                 video_pixel_ratio);
+  // SDL_VideoInit() on webOS enables SDL_TEXTINPUT without showing the OSK.
+  // Clear that startup state so OSK dismissal tracking starts clean.
+  SDL_StopTextInput();
   return window_;
 }
 
@@ -642,6 +659,8 @@ bool ApplicationSdl::DestroyWindow(SbWindow window) {
   if (!SbWindowIsValid(window) || window != window_) {
     return false;
   }
+  StopVoiceImeSession("destroy-window");
+  voice_ime_swallowed_keys.clear();
   ClearPendingSyntheticEvents();
   if (gl_context_) {
     SDL_GL_DeleteContext(gl_context_);
@@ -972,6 +991,98 @@ void ApplicationSdl::EnqueueColorGestureEvent(ColorKey key,
   }
 }
 
+void ApplicationSdl::RequestVoiceImeFallback() {
+  if (!sdl_initialized_ || voice_ime_event_type_ == static_cast<Uint32>(-1)) {
+    return;
+  }
+  SDL_Event event;
+  SDL_zero(event);
+  event.type = voice_ime_event_type_;
+  SDL_PushEvent(&event);
+}
+
+void ApplicationSdl::StartVoiceImeSession() {
+  if (!sdl_initialized_ || !SbWindowIsValid(window_)) {
+    SB_LOG(WARNING) << "Voice IME fallback skipped: no active SDL window.";
+    return;
+  }
+  if (SDL_HasScreenKeyboardSupport() != SDL_TRUE) {
+    SB_LOG(WARNING) << "Voice IME fallback skipped: SDL OSK unsupported.";
+    return;
+  }
+#ifdef SDL_HINT_RETURN_KEY_HIDES_IME
+  SDL_SetHint(SDL_HINT_RETURN_KEY_HIDES_IME, "0");
+#else
+  SDL_SetHint("SDL_RETURN_KEY_HIDES_IME", "0");
+#endif
+  SDL_StopTextInput();
+  voice_ime_state.Start(SDL_GetTicks());
+  SDL_StartTextInput();
+  SB_LOG(INFO) << "Started webOS voice IME fallback session.";
+}
+
+void ApplicationSdl::StopVoiceImeSession(const char* reason) {
+  if (!voice_ime_state.active()) return;
+  const size_t buffered = voice_ime_state.buffer().size();
+  voice_ime_state.Reset();
+  if (sdl_initialized_) {
+    SDL_StopTextInput();
+  }
+  SB_LOG(INFO) << "Stopped webOS voice IME fallback session (reason="
+               << (reason ? reason : "reset") << ", discarded_bytes=" << buffered
+               << ").";
+}
+
+void ApplicationSdl::DrainPendingTextInputEvents() {
+  if (!voice_ime_state.active() || !sdl_initialized_) return;
+  SDL_PumpEvents();
+  SDL_Event queued[16];
+  for (;;) {
+    const int count = SDL_PeepEvents(queued, 16, SDL_GETEVENT, SDL_TEXTINPUT,
+                                     SDL_TEXTINPUT);
+    if (count <= 0) break;
+    for (int i = 0; i < count; ++i) {
+      voice_ime_state.AppendText(queued[i].text.text, SDL_GetTicks());
+    }
+  }
+}
+
+void ApplicationSdl::SubmitVoiceImeQuery(const std::string& query,
+                                         const char* reason) {
+  const std::string url = BuildVoiceSearchUrl(query);
+  SB_LOG(INFO) << "Submitting webOS voice IME query (reason="
+               << (reason ? reason : "unknown")
+               << ", query_bytes=" << query.size() << ").";
+  if (!url.empty()) {
+    Link(url.c_str());
+  }
+}
+
+void ApplicationSdl::PollVoiceImeDismissal() {
+  if (!voice_ime_state.active() || !sdl_initialized_ ||
+      !SbWindowIsValid(window_)) {
+    return;
+  }
+  const bool panel_shown =
+      SDL_IsScreenKeyboardShown(window_->sdl_window) == SDL_TRUE;
+  const bool text_active = SDL_IsTextInputActive() == SDL_TRUE;
+  if (!text_active || voice_ime_state.stt_auto_submit_armed()) {
+    DrainPendingTextInputEvents();
+  }
+  const size_t buf_before = voice_ime_state.buffer().size();
+  const auto poll_event =
+      voice_ime_state.Poll(SDL_GetTicks(), panel_shown, text_active);
+  if (poll_event.result.action == VoiceImeSession::Action::kNone) return;
+  SDL_StopTextInput();
+  if (poll_event.result.action == VoiceImeSession::Action::kSubmit) {
+    SubmitVoiceImeQuery(poll_event.result.query, poll_event.result.reason);
+  } else {
+    SB_LOG(INFO) << "Cancelled webOS voice IME session (reason="
+                 << poll_event.result.reason << ", buf_bytes=" << buf_before
+                 << ").";
+  }
+}
+
 ApplicationSdl::Event* ApplicationSdl::WaitForSystemEventWithTimeout(
     SbTime time) {
   auto pop_synthetic = [this]() -> Event* {
@@ -981,6 +1092,7 @@ ApplicationSdl::Event* ApplicationSdl::WaitForSystemEventWithTimeout(
     return queued;
   };
   ProcessBackgroundDeadline();
+  PollVoiceImeDismissal();
   if (Event* queued = pop_synthetic()) {
     return queued;
   }
@@ -999,13 +1111,20 @@ ApplicationSdl::Event* ApplicationSdl::WaitForSystemEventWithTimeout(
     timeout_ms = std::min(timeout_ms, static_cast<int>(
         background_screen_off.Remaining(SDL_GetTicks())));
   }
+  if (voice_ime_state.stt_auto_submit_armed()) {
+    timeout_ms = std::min(timeout_ms, 50);
+  } else if (voice_ime_state.active()) {
+    timeout_ms = std::min(timeout_ms, 100);
+  }
   if (!SDL_WaitEventTimeout(&event, timeout_ms)) {
     ProcessBackgroundDeadline();
+    PollVoiceImeDismissal();
     return pop_synthetic();
   }
   if (Event* translated = TranslateEvent(event)) {
     return translated;
   }
+  PollVoiceImeDismissal();
   return pop_synthetic();
 }
 
@@ -1030,6 +1149,10 @@ ApplicationSdl::Event* ApplicationSdl::TranslateEvent(const SDL_Event& event) {
     }
     return nullptr;
   }
+  if (event.type == voice_ime_event_type_) {
+    StartVoiceImeSession();
+    return nullptr;
+  }
   if (event.type == wake_event_type_) {
     ProcessBackgroundDeadline();
     return nullptr;
@@ -1039,6 +1162,8 @@ ApplicationSdl::Event* ApplicationSdl::TranslateEvent(const SDL_Event& event) {
     return nullptr;
   }
   if (event.type == SDL_APP_WILLENTERBACKGROUND) {
+    StopVoiceImeSession("background");
+    voice_ime_swallowed_keys.clear();
     StopBackgroundOverlays();
     CancelBackgroundGesture();
     ClearPendingSyntheticEvents();
@@ -1056,6 +1181,7 @@ ApplicationSdl::Event* ApplicationSdl::TranslateEvent(const SDL_Event& event) {
   if (event.type == SDL_APP_DIDENTERFOREGROUND) {
     visualizer_keys.clear();
     visualizer_mouse_buttons.clear();
+    voice_ime_swallowed_keys.clear();
     Focus(nullptr, nullptr);
     return nullptr;
   }
@@ -1064,11 +1190,82 @@ ApplicationSdl::Event* ApplicationSdl::TranslateEvent(const SDL_Event& event) {
     return nullptr;
   }
 
+  if (event.type == SDL_TEXTINPUT) {
+    if (voice_ime_state.active()) {
+      voice_ime_state.AppendText(event.text.text, SDL_GetTicks());
+    }
+    return nullptr;
+  }
+  if (event.type == SDL_TEXTEDITING) {
+    if (voice_ime_state.active()) {
+      voice_ime_state.NoteTextEditing(SDL_GetTicks(),
+                                      std::strlen(event.edit.text));
+    }
+    return nullptr;
+  }
+
   if (event.type == SDL_KEYDOWN || event.type == SDL_KEYUP) {
-    if (HandleColorKey(event.key)) return nullptr;
     const auto scan = event.key.keysym.scancode;
+    const auto sym = event.key.keysym.sym;
     const auto key = std::make_pair(static_cast<int>(scan),
-                                    static_cast<int>(event.key.keysym.sym));
+                                    static_cast<int>(sym));
+    if (voice_ime_state.active()) {
+      const int raw_scan = static_cast<int>(scan);
+      const bool is_nav_key =
+          scan == SDL_SCANCODE_UP || scan == SDL_SCANCODE_DOWN ||
+          scan == SDL_SCANCODE_LEFT || scan == SDL_SCANCODE_RIGHT;
+      if (event.type == SDL_KEYDOWN &&
+          voice_ime_state.panel_hidden_after_show() && is_nav_key) {
+        const size_t buffered = voice_ime_state.buffer().size();
+        const auto result = voice_ime_state.Cancel("hidden-nav-cancel");
+        if (sdl_initialized_) SDL_StopTextInput();
+        SB_LOG(INFO) << "Cancelled webOS voice IME session (reason="
+                     << result.reason << ", buf_bytes=" << buffered << ").";
+        // Fall through so YouTube receives this navigation press immediately.
+      } else {
+        if (event.type == SDL_KEYDOWN) {
+          voice_ime_swallowed_keys.insert(key);
+          if (scan == SDL_SCANCODE_BACKSPACE || sym == SDLK_BACKSPACE) {
+            voice_ime_state.Backspace();
+            voice_ime_state.NoteActivity(SDL_GetTicks());
+          } else if (scan == SDL_SCANCODE_CLEAR) {
+            voice_ime_state.Clear();
+            voice_ime_state.NoteActivity(SDL_GetTicks());
+          } else if (scan == SDL_SCANCODE_ESCAPE ||
+                     scan == SDL_SCANCODE_AC_BACK ||
+                     raw_scan == SDL_WEBOS_SCANCODE_BACK ||
+                     raw_scan == SDL_WEBOS_SCANCODE_EXIT ||
+                     sym == SDLK_ESCAPE) {
+            const size_t buffered = voice_ime_state.buffer().size();
+            const auto result = voice_ime_state.Cancel("back-key");
+            if (sdl_initialized_) SDL_StopTextInput();
+            SB_LOG(INFO) << "Cancelled webOS voice IME session (reason="
+                         << result.reason << ", buf_bytes=" << buffered << ").";
+          } else if (scan == SDL_SCANCODE_RETURN ||
+                     scan == SDL_SCANCODE_KP_ENTER ||
+                     sym == SDLK_RETURN || sym == SDLK_KP_ENTER) {
+            DrainPendingTextInputEvents();
+            const size_t buffered = voice_ime_state.buffer().size();
+            const auto result = voice_ime_state.CommitOnReturn();
+            if (sdl_initialized_) SDL_StopTextInput();
+            if (result.action == VoiceImeSession::Action::kSubmit) {
+              SubmitVoiceImeQuery(result.query, result.reason);
+            } else if (result.action == VoiceImeSession::Action::kCancel) {
+              SB_LOG(INFO) << "Cancelled webOS voice IME session (reason="
+                           << result.reason << ", buf_bytes=" << buffered
+                           << ").";
+            }
+          }
+        } else {
+          voice_ime_swallowed_keys.erase(key);
+        }
+        return nullptr;
+      }
+    }
+    if (event.type == SDL_KEYUP && voice_ime_swallowed_keys.erase(key)) {
+      return nullptr;
+    }
+    if (HandleColorKey(event.key)) return nullptr;
     if (event.type == SDL_KEYUP) {
       if (visualizer_keys.erase(key)) return nullptr;
     } else {
@@ -1135,6 +1332,14 @@ ApplicationSdl::Event* ApplicationSdl::TranslateEvent(const SDL_Event& event) {
 
   if (event.type == SDL_MOUSEMOTION || event.type == SDL_MOUSEBUTTONDOWN ||
       event.type == SDL_MOUSEBUTTONUP || event.type == SDL_MOUSEWHEEL) {
+    if (event.type == SDL_MOUSEBUTTONDOWN &&
+        voice_ime_state.panel_hidden_after_show()) {
+      const size_t buffered = voice_ime_state.buffer().size();
+      const auto result = voice_ime_state.Cancel("hidden-pointer-cancel");
+      if (sdl_initialized_) SDL_StopTextInput();
+      SB_LOG(INFO) << "Cancelled webOS voice IME session (reason="
+                   << result.reason << ", buf_bytes=" << buffered << ").";
+    }
     // Magic Remote pointer jitter must not cancel a pending double click.
     // Deliberate pointer clicks/wheel actions still cancel it.
     if (event.type == SDL_MOUSEMOTION && background_gesture.in_progress())

@@ -42,6 +42,30 @@ bool HasQuery(const std::string& query, const char* key) {
          query.find(std::string("&") + key) != std::string::npos;
 }
 
+std::string TrimAsciiWhitespace(const std::string& input) {
+  size_t begin = 0;
+  while (begin < input.size() &&
+         (input[begin] == ' ' || input[begin] == '\t' || input[begin] == '\r' ||
+          input[begin] == '\n')) {
+    ++begin;
+  }
+  size_t end = input.size();
+  while (end > begin &&
+         (input[end - 1] == ' ' || input[end - 1] == '\t' ||
+          input[end - 1] == '\r' || input[end - 1] == '\n')) {
+    --end;
+  }
+  return input.substr(begin, end - begin);
+}
+
+std::string BuildVoiceIntentUrl(const char* system,
+                                bool is_search,
+                                const std::string& query) {
+  return std::string("https://www.youtube.com/tv?inApp=true&vs=") + system +
+         "&va=" + (is_search ? "search" : "play") + "&launch=voice" +
+         (is_search ? "&launch=search" : "") + "&vq=" + Encode(query);
+}
+
 std::string TargetUrl(json_object* target) {
   if (json_object_is_type(target, json_type_object)) {
     std::string intent = String(Field(target, "intent"));
@@ -52,11 +76,10 @@ std::string TargetUrl(json_object* target) {
     const char* system = engine == "googleAssistant" ? "2"
                          : engine == "amazonAlexa"   ? "3"
                                                      : "9";
-    return std::string("https://www.youtube.com/tv?inApp=true&vs=") + system +
-           "&va=" + (intent == "SearchContent" ? "search" : "play") +
-           "&launch=voice" +
-           (intent == "SearchContent" ? "&launch=search" : "") +
-           "&vq=" + Encode(text);
+    if (intent == "SearchContent" && std::strcmp(system, "9") == 0) {
+      return BuildVoiceSearchUrl(text);
+    }
+    return BuildVoiceIntentUrl(system, intent == "SearchContent", text);
   }
   std::string query = String(target);
   if (query.empty() || query.find_first_of("\r\n") != std::string::npos)
@@ -105,6 +128,12 @@ std::string Find(json_object* object, int depth) {
   return {};
 }
 }  // namespace
+
+std::string BuildVoiceSearchUrl(const std::string& query) {
+  std::string trimmed = TrimAsciiWhitespace(query);
+  if (trimmed.empty()) return {};
+  return BuildVoiceIntentUrl("9", true, trimmed);
+}
 
 std::string WebosLaunchUrl(const std::string& payload) {
   if (payload.size() > 65536) return {};

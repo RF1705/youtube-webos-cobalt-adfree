@@ -3,21 +3,24 @@
 #include <glib.h>
 #include <json-c/json.h>
 #include <luna-service2/lunaservice.h>
+#include <poll.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/un.h>
 #include <unistd.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cerrno>
 #include <chrono>
 #include <condition_variable>
 #include <cstring>
 #include <functional>
 #include <mutex>
-#include <poll.h>
 #include <thread>
 #include <vector>
 
+#include "starboard/common/log.h"
 #include "starboard/webos/arm/lg_native_bus.h"
 
 namespace starboard {
@@ -27,11 +30,19 @@ namespace {
 const char kRecord[] = "luna://com.webos.service.voiceconductor/recordVoice";
 const char kStop[] =
     "luna://com.webos.service.voiceconductor/stopRecordingVoice";
-// C1 voiceconductor rejects app recordVoice with 300. The raw voiceinput
-// service still exposes the remote microphone, so use it as a fallback.
+// C1 (and newer webOS) voiceconductor can reject app recordVoice or expose an
+// inaccessible socket. The raw voiceinput service may still expose the remote
+// microphone, so use it as a single fallback attempt before failing.
 const char kDevices[] = "luna://com.webos.service.voiceinput/getDevices";
 const char kStream[] = "luna://com.webos.service.voiceinput/startStreaming";
 const char kStreamStop[] = "luna://com.webos.service.voiceinput/stopStreaming";
+
+std::atomic<VoiceImeFallbackHandler> g_voice_ime_handler{nullptr};
+std::atomic<bool> g_direct_capture_blocked{false};
+
+std::mutex g_socket_dirs_mutex;
+std::string g_primary_socket_dir = "/tmp";
+std::string g_fallback_socket_dir = "/var/voiceinput";
 
 std::string StringField(json_object* object, const char* key) {
   json_object* value = nullptr;
@@ -39,6 +50,12 @@ std::string StringField(json_object* object, const char* key) {
       !json_object_is_type(value, json_type_string))
     return {};
   return json_object_get_string(value);
+}
+
+std::string SocketPathField(json_object* object) {
+  std::string path = StringField(object, "socketPath");
+  if (!path.empty()) return path;
+  return StringField(object, "websocket");
 }
 
 std::string ErrorCode(json_object* object) {
@@ -50,7 +67,73 @@ std::string ErrorCode(json_object* object) {
     return std::to_string(json_object_get_int(value));
   return "-1";
 }
+
+void GetVoiceSocketDirs(std::string* primary_dir, std::string* fallback_dir) {
+  std::lock_guard<std::mutex> lock(g_socket_dirs_mutex);
+  *primary_dir = g_primary_socket_dir;
+  *fallback_dir = g_fallback_socket_dir;
+}
+
+std::vector<std::string> BuildVoiceSocketCandidates(
+    const std::string& explicit_path,
+    const std::string& device_id,
+    bool allow_default_fallback) {
+  std::string primary_dir;
+  std::string fallback_dir;
+  GetVoiceSocketDirs(&primary_dir, &fallback_dir);
+  const std::string tmp_prefix = primary_dir + "/voiceinput_";
+  const std::string var_prefix = fallback_dir + "/voiceinput_";
+
+  std::vector<std::string> candidates;
+  const auto add_unique = [&candidates](const std::string& candidate) {
+    if (candidate.empty()) return;
+    if (std::find(candidates.begin(), candidates.end(), candidate) ==
+        candidates.end()) {
+      candidates.push_back(candidate);
+    }
+  };
+
+  if (!explicit_path.empty()) {
+    add_unique(explicit_path);
+    if (explicit_path.compare(0, tmp_prefix.size(), tmp_prefix) == 0 &&
+        explicit_path.size() > tmp_prefix.size()) {
+      add_unique(var_prefix + explicit_path.substr(tmp_prefix.size()));
+    } else if (explicit_path.compare(0, var_prefix.size(), var_prefix) == 0 &&
+               explicit_path.size() > var_prefix.size()) {
+      // If voiceconductor reports /var/voiceinput/voiceinput_<id>.soc and a
+      // matching /tmp/voiceinput_<id>.soc exists, queue it as second candidate.
+      const std::string alt_tmp =
+          tmp_prefix + explicit_path.substr(var_prefix.size());
+      struct stat st {};
+      if (stat(alt_tmp.c_str(), &st) == 0) {
+        add_unique(alt_tmp);
+      }
+    }
+  } else if (allow_default_fallback && !device_id.empty()) {
+    add_unique(tmp_prefix + device_id + ".soc");
+    add_unique(var_prefix + device_id + ".soc");
+  }
+  return candidates;
+}
 }  // namespace
+
+void SetLgVoiceImeFallbackHandler(VoiceImeFallbackHandler handler) {
+  g_voice_ime_handler.store(handler);
+}
+
+// Host-test hooks to redirect socket directories and reset the per-process
+// direct-capture-blocked latch without touching system paths.
+void SetLgVoiceSocketDirsForTest(const std::string& primary_dir,
+                                 const std::string& fallback_dir) {
+  std::lock_guard<std::mutex> lock(g_socket_dirs_mutex);
+  g_primary_socket_dir = primary_dir.empty() ? "/tmp" : primary_dir;
+  g_fallback_socket_dir =
+      fallback_dir.empty() ? "/var/voiceinput" : fallback_dir;
+}
+
+void ResetLgVoiceDirectBlockedForTest() {
+  g_direct_capture_blocked.store(false);
+}
 
 struct LgVoiceCapture::Impl {
   explicit Impl(size_t capacity) : buffer(capacity & ~size_t(1)) {}
@@ -72,6 +155,7 @@ struct LgVoiceCapture::Impl {
   GMainContext* bus_context = nullptr;
   LSMessageToken token = LSMESSAGE_TOKEN_INVALID;
   LSMessageToken stop_token = LSMESSAGE_TOKEN_INVALID;
+  LSMessageToken record_stop_token = LSMESSAGE_TOKEN_INVALID;
   LSMessageToken device_token = LSMESSAGE_TOKEN_INVALID;
   LSMessageToken fallback_token = LSMESSAGE_TOKEN_INVALID;
   bool fallback_requested = false;
@@ -82,16 +166,57 @@ struct LgVoiceCapture::Impl {
   std::string device_id;
   int audio_fd = -1;
   bool connecting = false;
-  std::string pending_path;
+  std::vector<std::string> pending_paths;
+  size_t pending_path_index = 0;
+  std::string active_connect_path;
   std::chrono::steady_clock::time_point connect_deadline;
   bool pending_byte = false;
   unsigned char first_byte = 0;
   std::string ticket;
   std::chrono::steady_clock::time_point deadline;
+  std::string record_error_code;
+  int record_sock_errno = 0;
+  std::string fallback_error_code;
+  size_t total_bytes_received = 0;
+  bool ime_fallback_triggered = false;
 
   void Fail(const std::string& reason) {
-    std::lock_guard<std::mutex> lock(mutex);
-    error = reason;
+    std::string full_reason = reason;
+    if (fallback_requested && !record_error_code.empty() &&
+        full_reason.find("recordVoice") == std::string::npos) {
+      full_reason = "recordVoice(" + record_error_code + ") -> " + full_reason;
+    }
+    bool first_failure = false;
+    size_t bytes_received = 0;
+    {
+      std::lock_guard<std::mutex> lock(mutex);
+      bytes_received = total_bytes_received;
+      if (error.empty()) {
+        error = full_reason;
+        first_failure = true;
+      }
+    }
+    if (first_failure) {
+      SB_LOG(WARNING) << "[voice] capture failed: " << full_reason;
+    }
+    if (first_failure && bytes_received == 0 && !stopping &&
+        !ime_fallback_triggered) {
+      VoiceImeFallbackHandler handler = g_voice_ime_handler.load();
+      if (handler != nullptr) {
+        if ((record_sock_errno == ENOENT || record_sock_errno == EACCES) &&
+            fallback_error_code == "-1") {
+          g_direct_capture_blocked.store(true);
+          SB_LOG(INFO) << "[voice] Direct capture blocked (errno="
+                       << record_sock_errno
+                       << ", fallback=" << fallback_error_code
+                       << "); latching native keyboard fallback";
+        }
+        ime_fallback_triggered = true;
+        SB_LOG(INFO) << "[voice] Direct capture failed with 0 bytes; opening "
+                        "native keyboard fallback";
+        handler();
+      }
+    }
   }
 
   // Serialize calls and cancellation with libhelpers' dispatch thread.
@@ -132,7 +257,8 @@ struct LgVoiceCapture::Impl {
       std::string payload;
       void (Impl::*handler)(const std::string&);
     };
-    auto* reply = new Reply{self, LSMessageGetPayload(message), handler};
+    const char* raw_payload = LSMessageGetPayload(message);
+    auto* reply = new Reply{self, raw_payload ? raw_payload : "", handler};
     GSource* source = g_idle_source_new();
     g_source_set_callback(
         source,
@@ -159,21 +285,83 @@ struct LgVoiceCapture::Impl {
     return QueuePayload(message, opaque, &Impl::OnStream);
   }
 
-  void AdoptStream(json_object* object) {
-    std::string ticket = StringField(object, "voiceTicket");
-    std::string path = StringField(object, "websocket");
-    if (!ticket.empty()) this->ticket = ticket;
-    if (stopping) RequestStopRecording();
-    if (!stopping && !path.empty() && audio_fd < 0 && pending_path.empty()) {
-      pending_path = path;
+  static bool IgnoreStopReply(LSHandle*, LSMessage*, void*) { return true; }
+
+  void QueueSocketCandidates(const std::string& explicit_path,
+                             const std::string& dev_id,
+                             bool allow_default_fallback) {
+    if (stopping || audio_fd >= 0 || !pending_paths.empty()) return;
+    pending_paths = BuildVoiceSocketCandidates(explicit_path, dev_id,
+                                               allow_default_fallback);
+    pending_path_index = 0;
+    if (!pending_paths.empty()) {
       connect_deadline =
           std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    }
+  }
+
+  void AdoptStream(json_object* object) {
+    std::string ticket = StringField(object, "voiceTicket");
+    std::string path = SocketPathField(object);
+    if (!ticket.empty()) this->ticket = ticket;
+    if (stopping) RequestStopRecording();
+    if (!path.empty()) {
+      QueueSocketCandidates(path, "", /*allow_default_fallback=*/false);
     }
     std::string event = StringField(object, "event");
     if (event == "stop" || event == "end" || event == "cancel") {
       std::lock_guard<std::mutex> lock(mutex);
       ended = true;
     }
+  }
+
+  void StartFallbackAfterSocketFailure(int err, bool timed_out) {
+    record_sock_errno = err;
+    record_error_code = timed_out ? ("sock-timeout-" + std::to_string(err))
+                                  : ("sock-" + std::to_string(err));
+    SB_LOG(WARNING) << "[voice] recordVoice socket failed (errno=" << err
+                    << (timed_out ? ", timeout" : "")
+                    << "); stopping recordVoice and trying voiceinput fallback";
+
+    if (audio_fd >= 0) {
+      close(audio_fd);
+      audio_fd = -1;
+    }
+    connecting = false;
+    pending_paths.clear();
+    pending_path_index = 0;
+    active_connect_path.clear();
+
+    if (bus && token != LSMESSAGE_TOKEN_INVALID) {
+      LSError ls_error;
+      LSErrorInit(&ls_error);
+      OnBus([&] { LSCallCancel(bus, token, &ls_error); });
+      LSErrorFree(&ls_error);
+      token = LSMESSAGE_TOKEN_INVALID;
+    }
+
+    if (bus && !ticket.empty()) {
+      const std::string ticket_to_stop = ticket;
+      ticket.clear();
+      LSError ls_error;
+      LSErrorInit(&ls_error);
+      json_object* request = json_object_new_object();
+      json_object_object_add(request, "voiceTicket",
+                             json_object_new_string(ticket_to_stop.c_str()));
+      const std::string body = json_object_to_json_string_ext(
+          request, JSON_C_TO_STRING_PLAIN);
+      json_object_put(request);
+      OnBus([&] {
+        LSCallOneReply(bus, kStop, body.c_str(), IgnoreStopReply, nullptr,
+                       &record_stop_token, &ls_error);
+      });
+      LSErrorFree(&ls_error);
+    } else {
+      ticket.clear();
+    }
+
+    fallback_requested = true;
+    StartFallback();
   }
 
   void StartFallback() {
@@ -223,13 +411,25 @@ struct LgVoiceCapture::Impl {
     }
     json_object* result = nullptr;
     json_object* devices = nullptr;
-    bool ok = json_object_object_get_ex(object, "returnValue", &result) &&
-              json_object_get_boolean(result) &&
-              json_object_object_get_ex(object, "devices", &devices) &&
-              json_object_is_type(devices, json_type_array);
-    if (ok) {
-      const int count = json_object_array_length(devices);
-      for (int i = 0; i < count && device_id.empty(); ++i) {
+    const bool rv_ok =
+        json_object_object_get_ex(object, "returnValue", &result) &&
+        json_object_get_boolean(result);
+    if (!rv_ok) {
+      std::string code = ErrorCode(object);
+      std::string err_text = StringField(object, "errorText").substr(0, 160);
+      fallback_error_code = code;
+      json_object_put(object);
+      if (stopping) {
+        g_main_loop_quit(loop);
+        return;
+      }
+      Fail("getDevices failed (" + code + "): " + err_text);
+      return;
+    }
+    if (json_object_object_get_ex(object, "devices", &devices) &&
+        json_object_is_type(devices, json_type_array)) {
+      const int device_count = json_object_array_length(devices);
+      for (int i = 0; i < device_count && device_id.empty(); ++i) {
         json_object* device = json_object_array_get_idx(devices, i);
         if (StringField(device, "deviceType") == "remote") {
           std::string id = StringField(device, "id");
@@ -287,8 +487,10 @@ struct LgVoiceCapture::Impl {
               json_object_get_boolean(result);
     if (!ok) {
       stream_requested = false;
+      std::string code = ErrorCode(object);
+      fallback_error_code = code;
       std::string reason =
-          "startStreaming failed (" + ErrorCode(object) + "): " +
+          "startStreaming failed (" + code + "): " +
           StringField(object, "errorText").substr(0, 160);
       json_object_put(object);
       if (stopping) {
@@ -318,13 +520,8 @@ struct LgVoiceCapture::Impl {
       json_object_put(object);
       return;
     }
-    std::string path = StringField(object, "websocket");
-    if (path.empty()) path = "/tmp/voiceinput_" + device_id + ".soc";
-    if (!path.empty() && audio_fd < 0 && pending_path.empty()) {
-      pending_path = path;
-      connect_deadline =
-          std::chrono::steady_clock::now() + std::chrono::seconds(2);
-    }
+    std::string path = SocketPathField(object);
+    QueueSocketCandidates(path, device_id, /*allow_default_fallback=*/true);
     json_object_put(object);
   }
 
@@ -341,11 +538,18 @@ struct LgVoiceCapture::Impl {
         (json_object_object_get_ex(object, "returnValue", &result) &&
          !json_object_get_boolean(result))) {
       std::string code = ErrorCode(object);
-      if (code == "300") {
-        // The C1 voiceconductor rejects app capture before audio. Try the raw
-        // voiceinput path once; later recordVoice replies are ignored.
+      std::string err_text = StringField(object, "errorText").substr(0, 160);
+      record_error_code = code;
+      json_object_put(object);
+      if (audio_fd < 0 && total_bytes_received == 0) {
+        // Broaden fallback beyond errorCode 300: any recordVoice error before
+        // audio flows triggers one voiceinput fallback attempt before failing.
         self->fallback_requested = true;
-        json_object_put(object);
+        self->pending_paths.clear();
+        self->pending_path_index = 0;
+        self->ticket.clear();
+        SB_LOG(WARNING) << "[voice] recordVoice failed (code=" << code
+                        << "); trying voiceinput fallback";
         if (self->stopping) {
           // Close() happened before voiceconductor rejected recordVoice.
           g_main_loop_quit(self->loop);
@@ -354,22 +558,35 @@ struct LgVoiceCapture::Impl {
         self->StartFallback();
         return;
       }
-      self->Fail("recordVoice failed (" + code +
-                 "): " + StringField(object, "errorText").substr(0, 160));
-    } else {
-      self->AdoptStream(object);
+      self->Fail("recordVoice failed (" + code + "): " + err_text);
+      return;
     }
+    self->AdoptStream(object);
     json_object_put(object);
   }
 
-  void Connect(const std::string& path) {
+  void ConnectNext() {
+    if (pending_paths.empty()) return;
+    if (pending_path_index >= pending_paths.size()) pending_path_index = 0;
+    const std::string path = pending_paths[pending_path_index];
     // Despite its JSON field name, the official app uses an AF_UNIX stream.
     if (path.empty() || path.size() >= sizeof(sockaddr_un::sun_path)) {
-      Fail("Invalid voice socket path");
+      pending_paths.erase(pending_paths.begin() +
+                          static_cast<std::ptrdiff_t>(pending_path_index));
+      if (pending_paths.empty()) {
+        if (!fallback_requested && !stopping && total_bytes_received == 0) {
+          StartFallbackAfterSocketFailure(ENAMETOOLONG, false);
+        } else {
+          Fail("Invalid voice socket path");
+        }
+      } else {
+        pending_path_index %= pending_paths.size();
+      }
       return;
     }
     int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
     if (fd < 0) {
+      pending_paths.clear();
       Fail("Cannot create voice socket");
       return;
     }
@@ -380,17 +597,44 @@ struct LgVoiceCapture::Impl {
     if (result < 0 && errno != EINPROGRESS) {
       const int saved_errno = errno;
       close(fd);
-      if ((saved_errno != ENOENT && saved_errno != ECONNREFUSED &&
-           saved_errno != EAGAIN) ||
-          std::chrono::steady_clock::now() >= connect_deadline) {
-        pending_path.clear();
-        Fail("Cannot connect to voice socket");
+      const bool transient = saved_errno == ENOENT ||
+                             saved_errno == ECONNREFUSED ||
+                             saved_errno == EAGAIN;
+      const bool timed_out =
+          std::chrono::steady_clock::now() >= connect_deadline;
+      if (!transient) {
+        pending_paths.erase(pending_paths.begin() +
+                            static_cast<std::ptrdiff_t>(pending_path_index));
+        if (!pending_paths.empty() && !timed_out) {
+          pending_path_index %= pending_paths.size();
+          return;
+        }
+        pending_paths.clear();
+        if (!fallback_requested && !stopping && total_bytes_received == 0) {
+          StartFallbackAfterSocketFailure(saved_errno, timed_out);
+          return;
+        }
+        Fail("Cannot connect to voice socket (errno=" +
+             std::to_string(saved_errno) + ")");
+        return;
       }
+      if (timed_out) {
+        pending_paths.clear();
+        if (!fallback_requested && !stopping && total_bytes_received == 0) {
+          StartFallbackAfterSocketFailure(saved_errno, true);
+          return;
+        }
+        Fail("Cannot connect to voice socket (errno=" +
+             std::to_string(saved_errno) + ")");
+        return;
+      }
+      pending_path_index = (pending_path_index + 1) % pending_paths.size();
       return;
     }
     audio_fd = fd;
     connecting = (result < 0);
-    if (!connecting) pending_path.clear();
+    active_connect_path = path;
+    if (!connecting) pending_paths.clear();
   }
 
   // Nonblocking connect() can report EINPROGRESS. Confirm completion before
@@ -401,7 +645,11 @@ struct LgVoiceCapture::Impl {
       close(audio_fd);
       audio_fd = -1;
       connecting = false;
-      pending_path.clear();
+      pending_paths.clear();
+      if (!fallback_requested && !stopping && total_bytes_received == 0) {
+        StartFallbackAfterSocketFailure(ETIMEDOUT, true);
+        return;
+      }
       Fail("Voice socket connection timed out");
       return;
     }
@@ -417,15 +665,34 @@ struct LgVoiceCapture::Impl {
       close(audio_fd);
       audio_fd = -1;
       connecting = false;
-      if (socket_error != ENOENT && socket_error != ECONNREFUSED &&
-          socket_error != EAGAIN) {
-        pending_path.clear();
-        Fail("Cannot connect to voice socket");
+      const bool transient = socket_error == ENOENT ||
+                             socket_error == ECONNREFUSED ||
+                             socket_error == EAGAIN;
+      if (!transient) {
+        if (pending_path_index < pending_paths.size()) {
+          pending_paths.erase(pending_paths.begin() +
+                              static_cast<std::ptrdiff_t>(pending_path_index));
+        }
+        if (!pending_paths.empty()) {
+          pending_path_index %= pending_paths.size();
+          return;
+        }
+        pending_paths.clear();
+        if (!fallback_requested && !stopping && total_bytes_received == 0) {
+          StartFallbackAfterSocketFailure(socket_error, false);
+          return;
+        }
+        Fail("Cannot connect to voice socket (errno=" +
+             std::to_string(socket_error) + ")");
+        return;
+      }
+      if (!pending_paths.empty()) {
+        pending_path_index = (pending_path_index + 1) % pending_paths.size();
       }
       return;
     }
     connecting = false;
-    pending_path.clear();
+    pending_paths.clear();
   }
 
   static gboolean Poll(gpointer opaque) {
@@ -436,8 +703,8 @@ struct LgVoiceCapture::Impl {
       StopOnLoop(self);
       return G_SOURCE_REMOVE;
     }
-    if (self->audio_fd < 0 && !self->pending_path.empty())
-      self->Connect(self->pending_path);
+    if (self->audio_fd < 0 && !self->pending_paths.empty())
+      self->ConnectNext();
     if (self->audio_fd < 0) return G_SOURCE_CONTINUE;
     self->FinishConnect();
     if (self->audio_fd < 0 || self->connecting) return G_SOURCE_CONTINUE;
@@ -446,6 +713,7 @@ struct LgVoiceCapture::Impl {
       ssize_t size = recv(self->audio_fd, bytes, sizeof(bytes), 0);
       if (size > 0) {
         std::lock_guard<std::mutex> lock(self->mutex);
+        self->total_bytes_received += static_cast<size_t>(size);
         // Preserve unread audio; discard incoming overflow (Starboard rule).
         for (ssize_t i = 0; i < size; ++i) {
           if (!self->pending_byte) {
@@ -590,7 +858,8 @@ struct LgVoiceCapture::Impl {
     if (bus) {
       // The barrier also drains callbacks already running on the shared bus.
       OnBus([&] {
-        for (auto value : {token, stop_token, device_token, fallback_token}) {
+        for (auto value : {token, stop_token, record_stop_token, device_token,
+                           fallback_token}) {
           LSErrorInit(&ls_error);
           if (value != LSMESSAGE_TOKEN_INVALID)
             LSCallCancel(bus, value, &ls_error);
@@ -615,9 +884,12 @@ struct LgVoiceCapture::Impl {
       stream_requested = false;
       fallback_active = false;
       device_id.clear();
+      record_stop_token = LSMESSAGE_TOKEN_INVALID;
       device_token = LSMESSAGE_TOKEN_INVALID;
       fallback_token = LSMESSAGE_TOKEN_INVALID;
-      pending_path.clear();
+      pending_paths.clear();
+      pending_path_index = 0;
+      active_connect_path.clear();
       pending_byte = false;
       first_byte = 0;
       std::fill(buffer.begin(), buffer.end(), 0);
@@ -635,6 +907,23 @@ LgVoiceCapture::~LgVoiceCapture() { Close(); }
 
 bool LgVoiceCapture::Open() {
   if (impl_->buffer.size() < 2) return false;
+  const VoiceImeFallbackHandler ime_handler = g_voice_ime_handler.load();
+  if (ime_handler != nullptr && g_direct_capture_blocked.load()) {
+    Close();
+    {
+      std::lock_guard<std::mutex> lock(impl_->mutex);
+      impl_->ready = true;
+      impl_->registered = false;
+      impl_->stopping = impl_->stop_sent = impl_->ended = false;
+      impl_->total_bytes_received = 0;
+      impl_->ime_fallback_triggered = true;
+      impl_->error = "Direct voice capture blocked; opening native keyboard";
+    }
+    SB_LOG(INFO) << "[voice] Direct capture latched as blocked; opening native "
+                    "keyboard fallback";
+    ime_handler();
+    return false;
+  }
   {
     std::lock_guard<std::mutex> lock(impl_->mutex);
     if (impl_->registered && impl_->error.empty() && !impl_->ended) {
@@ -650,11 +939,20 @@ bool LgVoiceCapture::Open() {
     impl_->error.clear();
     impl_->token = LSMESSAGE_TOKEN_INVALID;
     impl_->stop_token = LSMESSAGE_TOKEN_INVALID;
+    impl_->record_stop_token = LSMESSAGE_TOKEN_INVALID;
     impl_->device_token = LSMESSAGE_TOKEN_INVALID;
     impl_->fallback_token = LSMESSAGE_TOKEN_INVALID;
     impl_->fallback_requested = impl_->stream_requested =
         impl_->fallback_active = false;
     impl_->device_id.clear();
+    impl_->pending_paths.clear();
+    impl_->pending_path_index = 0;
+    impl_->active_connect_path.clear();
+    impl_->record_error_code.clear();
+    impl_->record_sock_errno = 0;
+    impl_->fallback_error_code.clear();
+    impl_->total_bytes_received = 0;
+    impl_->ime_fallback_triggered = false;
   }
   impl_->worker = std::thread([this] { impl_->Run(); });
   std::unique_lock<std::mutex> lock(impl_->mutex);
