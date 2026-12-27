@@ -8,7 +8,7 @@ import './ui.js';
 
 import { handleInitialLaunch, handleRelaunch, waitForChildAdd } from './utils';
 import { configRead } from './config.js';
-import { userScriptStartUI } from './ui.js';
+import { userScriptStartUI, showNotification } from './ui.js';
 import { userScriptStartSponsoredQrCodeUI } from './sponsored-qr-code-ui.js';
 import { userScriptStartAdBlock } from './adblock.js';
 import { userScriptStartShortsBlockUI } from './shorts-block.js';
@@ -114,6 +114,7 @@ export async function startUserScript() {
 
   try {
     userScriptStartUI();
+    window.__ytafVideoQueue?.start(showNotification);
     installDeArrow();
     userScriptStartShortsBlockUI();
     userScriptStartSponsoredQrCodeUI();

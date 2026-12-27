@@ -1,3 +1,4 @@
+import { resolveSupportedLanguage } from './resolve-language.mjs';
 import bg from './bg.js';
 import cs from './cs.js';
 import da from './da.js';
@@ -35,17 +36,7 @@ export function getLanguage() {
 }
 
 export function resolveLanguage(browserLanguages) {
-  const availableLanguages = Object.keys(languages);
-
-  for (const language of browserLanguages) {
-    const normalized = String(language).toLowerCase().replace(/_/g, '-');
-    const base = normalized.split('-')[0];
-    if (availableLanguages.includes(normalized)) return normalized;
-    if (base === 'no') return 'nb';
-    if (availableLanguages.includes(base)) return base;
-  }
-
-  return fallbackLanguage;
+  return resolveSupportedLanguage(browserLanguages, Object.keys(languages));
 }
 
 export function text(section, key) {

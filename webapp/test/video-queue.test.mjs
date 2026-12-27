@@ -1,0 +1,188 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createVideoQueue, extendQueueMenus, queueShelf, updateQueueRows,
+  wrapQueueCommands, findCommandResolver, installVideoQueue, watchRouteId } from '../src/video-queue.mjs';
+
+const A = 'aaaaaaaaaaa', B = 'bbbbbbbbbbb', C = 'ccccccccccc', D = 'ddddddddddd';
+const t = key => key;
+const action = (name, videoId, title) => ({ action: name, videoId, title });
+const endpoint = id => ({ watchEndpoint: { videoId: id } });
+const nativeItem = { menuNavigationItemRenderer: { navigationEndpoint: endpoint(A) } };
+const makeTile = (id, command = null) => ({ tileRenderer: {
+  contentType: 'TILE_CONTENT_TYPE_VIDEO', contentId: id,
+  metadata: { tileMetadataRenderer: { title: { runs: [{ text: 'Title ' }, { text: id }] } } },
+  onSelectCommand: endpoint(id), ...(command ? { onLongPressCommand: command } : {})
+} });
+const menu = x => x.showMenuCommand.menu.menuRenderer.items;
+const custom = item => item.menuServiceItemRenderer.serviceEndpoint.playlistEditEndpoint.ytafQueueAction;
+
+test('adds a local action to existing native menu without altering native options or duplicating', () => {
+  const command = { showMenuCommand: { menu: { menuRenderer: { items: [nativeItem] } } } };
+  const tile = makeTile(A, command);
+  const response = { contents: [tile] };
+  extendQueueMenus(response, t);
+  extendQueueMenus(response, t);
+  assert.equal(menu(command).length, 2);
+  assert.equal(menu(command)[0], nativeItem);
+  assert.deepEqual(custom(menu(command)[1]), action('add', A, `Title ${A}`));
+});
+
+test('feedback panel stays accessible, lockups get menus, non-video and unknown commands stay untouched', () => {
+  const feedback = { showEngagementPanelEndpoint: { identifier: { tag: 'feedback' } } };
+  const a = makeTile(A, feedback), b = makeTile(B);
+  const unknown = { otherEndpoint: {} };
+  const c = makeTile(C, unknown);
+  const ad = makeTile(D);
+  ad.tileRenderer.contentType = 'TILE_CONTENT_TYPE_VIDEO_AD';
+  const lockup = { lockupViewModel: { contentId: D, contentType: 'LOCKUP_CONTENT_TYPE_VIDEO',
+    rendererContext: { commandContext: { onTap: { innertubeCommand: endpoint(D) } } } } };
+  extendQueueMenus({ contents: [a, b, c, ad, lockup] }, t);
+  assert.equal(menu(a.tileRenderer.onLongPressCommand)[2].menuNavigationItemRenderer.navigationEndpoint, feedback);
+  assert.equal(custom(menu(b.tileRenderer.onLongPressCommand)[1]).videoId, B);
+  assert.equal(c.tileRenderer.onLongPressCommand, unknown);
+  assert.equal(ad.tileRenderer.onLongPressCommand, undefined);
+  assert.equal(custom(menu(lockup.lockupViewModel.rendererContext.commandContext.onLongPress.innertubeCommand)[1]).videoId, D);
+});
+
+test('queue shelf preserves recommendations, excludes current video, and includes a remove action', () => {
+  const entries = [{ id: A, title: 'A' }, { id: B, title: 'B' }];
+  const recommendations = { shelfRenderer: {} };
+  const rows = [recommendations];
+  updateQueueRows(rows, entries, A, t);
+  updateQueueRows(rows, entries, A, t);
+  assert.equal(rows.length, 2);
+  const shelf = rows[0].shelfRenderer;
+  assert.equal(shelf.headerRenderer.shelfHeaderRenderer.title.simpleText, 'queue (1)');
+  const tiles = shelf.content.horizontalListRenderer.items;
+  assert.equal(tiles[0].tileRenderer.onSelectCommand.playlistEditEndpoint.ytafQueueAction.action, 'clear');
+  assert.equal(tiles[1].tileRenderer.contentId, B);
+  assert.equal(custom(menu(tiles[1].tileRenderer.onLongPressCommand)[1]).action, 'remove');
+  assert.equal(shelf.content.horizontalListRenderer.selectedIndex, 1);
+  updateQueueRows(rows, [], A, t);
+  assert.deepEqual(rows, [recommendations]);
+  assert.equal(queueShelf([entries[0]], A, t), null);
+});
+
+test('resolver only handles local endpoints including nested command executors and preserves receiver/arguments', () => {
+  const native = [], local = [];
+  const registry = { resolveCommand(command, ...args) { assert.equal(this, registry); native.push([command, ...args]); return 21; } };
+  assert.equal(findCommandResolver({ _yttv: { a: function () {}, b: Object.assign(function () {}, { instance: registry }) } }), registry);
+  const send = wrapQueueCommands(registry, a => local.push(a));
+  const close = { signalServiceEndpoint: { signal: 'CLOSE_POPUP' } };
+  const cmd = { playlistEditEndpoint: { ytafQueueAction: action('add', A, 'A') } };
+  const ordinary = { playlistEditEndpoint: { playlistId: 'WL' } };
+  assert.equal(registry.resolveCommand(ordinary, 'extra', 1), 21);
+  assert.equal(registry.resolveCommand({ commandExecutorCommand: { commands: [close, { commandExecutorCommand: { commands: [cmd] } }] } }, 'extra'), true);
+  assert.deepEqual(local, [action('add', A, 'A')]);
+  assert.deepEqual(native, [[ordinary, 'extra', 1], [close, 'extra']]);
+  assert.equal(send(endpoint(B)), 21);
+});
+
+function setup() {
+  let route = A;
+  const calls = [], notifications = [], changes = [];
+  const queue = createVideoQueue({ t, watchId: () => route, notify: msg => notifications.push(msg),
+    dispatch: cmd => { calls.push(cmd); return true; }, changed: value => changes.push(value) });
+  const navigate = id => { route = id; queue.routeChanged(); };
+  return { queue, calls, notifications, changes, navigate };
+}
+
+test('FIFO, duplicate prevention, native playback confirmation, duplicate end events', () => {
+  const { queue, calls, notifications, navigate } = setup();
+  queue.action(action('add', B, 'B'));
+  queue.action(action('add', B, 'B duplicate'));
+  queue.action(action('add', C, 'C'));
+  queue.action(action('add', A, 'Playing'));
+  queue.action(action('add', 'invalid', 'Invalid'));
+  assert.deepEqual(queue.snapshot(), [{ id: B, title: 'B' }, { id: C, title: 'C' }]);
+  assert.equal(notifications.filter(x => x === 'duplicate').length, 2);
+  queue.state(1, A);
+  assert.equal(queue.state(0, A), true);
+  assert.equal(queue.state(0, A), false);
+  assert.deepEqual(calls, [endpoint(B)]);
+  assert.equal(queue.snapshot().length, 2);
+  navigate(B); queue.state(1, B);
+  assert.deepEqual(queue.snapshot(), [{ id: C, title: 'C' }]);
+  queue.state(0, B); navigate(C); queue.state(1, C); queue.state(0, C);
+  assert.deepEqual(calls, [endpoint(B), endpoint(C)]);
+  assert.deepEqual(queue.snapshot(), []);
+});
+
+test('home previews, stale end events, and manual choices do not consume other queued videos', () => {
+  const { queue, calls, navigate } = setup();
+  queue.action(action('add', B, 'B'));
+  queue.action(action('add', C, 'C'));
+  navigate(null); queue.state(1, B); queue.state(0, B);
+  assert.equal(queue.snapshot().length, 2);
+  navigate(A); queue.state(1, A); queue.state(0, A);
+  navigate(D); queue.state(0, A); queue.state(1, D);
+  assert.equal(queue.snapshot().length, 2);
+  queue.state(0, D);
+  assert.deepEqual(calls, [endpoint(B), endpoint(B)]);
+  navigate(C); queue.state(1, C);
+  assert.deepEqual(queue.snapshot(), [{ id: B, title: 'B' }]);
+  queue.action(action('remove', B));
+  assert.equal(queue.hasEntries(), false);
+});
+
+test('only a positively identified refused pending video is skipped; clear cancels remaining attempts', () => {
+  const { queue, calls, navigate } = setup();
+  queue.action(action('add', B, 'B')); queue.action(action('add', C, 'C'));
+  queue.state(1, A); queue.state(0, A); navigate(B);
+  assert.equal(queue.failed(C), false);
+  assert.equal(queue.failed(B), true);
+  assert.deepEqual(calls, [endpoint(B), endpoint(C)]);
+  queue.action(action('clear'));
+  navigate(C);
+  assert.equal(queue.failed(C), false);
+  assert.equal(queue.hasEntries(), false);
+});
+
+test('route ID is restricted to TV watch pages', () => {
+  assert.equal(watchRouteId({ location: { hash: `#/watch?list=abc&v=${A}` } }), A);
+  assert.equal(watchRouteId({ location: { hash: `#/?v=${A}` } }), null);
+  assert.equal(watchRouteId({ location: { hash: '#/watch?v=invalid' } }), null);
+});
+
+test('installed preload integration handles native menus and updates an existing watch response', () => {
+  const events = {}, docEvents = {}, native = [], notices = [], timers = new Map();
+  let seq = 0;
+  let playerState = 1, playerId = A;
+  const listeners = {};
+  const video = { tagName: 'VIDEO', ended: true };
+  const player = { getVideoData: () => ({ video_id: playerId }), getPlayerState: () => playerState,
+    contains: el => el === video, addEventListener: (name, fn) => { listeners[name] = fn; },
+    removeEventListener: (name) => { delete listeners[name]; } };
+  const registry = { resolveCommand: cmd => { native.push(cmd); } };
+  const win = { location: { hash: `#/watch?v=${A}` }, _yttv: { registry: Object.assign(function () {}, { instance: registry }) },
+    setTimeout: fn => { timers.set(++seq, fn); return seq; }, clearTimeout: id => timers.delete(id),
+    addEventListener: (name, fn) => { events[name] = fn; }, document: {
+      addEventListener: (name, fn) => { docEvents[name] = fn; }, getElementById: () => player, querySelector: () => null
+    } };
+  const api = installVideoQueue(win, t);
+  api.start(msg => notices.push(msg));
+  const tile = makeTile(B);
+  const rows = [{ shelfRenderer: { content: { horizontalListRenderer: { items: [tile] } } } }];
+  api.filterResponse({ currentVideoEndpoint: endpoint(A), contents: {singleColumnWatchNextResults: { pivot: { sectionListRenderer: { contents: rows } } } } });
+  registry.resolveCommand(menu(tile.tileRenderer.onLongPressCommand)[1].menuServiceItemRenderer.serviceEndpoint);
+  assert.deepEqual(notices, ['added (1)']);
+  assert.equal(rows[0].shelfRenderer.headerRenderer.shelfHeaderRenderer.title.simpleText, 'queue (1)');
+  playerState = 0; listeners.onStateChange(0); docEvents.ended({ target: video, type: 'ended' });
+  assert.deepEqual(native, [endpoint(B)]);
+  win.location.hash = `#/watch?v=${B}`; events.hashchange();
+  playerId = B; playerState = 1; listeners.onStateChange(1);
+  assert.equal(rows.length, 1);
+});
+
+test('all supported locales include queue labels, with matching region selection', async () => {
+  const { queueText, queueLanguages } = await import('../src/languages/queue.mjs');
+  const { readdirSync } = await import('node:fs');
+  const files = readdirSync(new URL('../src/languages/', import.meta.url)).filter(file => file.endsWith('.js') && file !== 'index.js');
+  assert.deepEqual(queueLanguages.slice().sort(), files.map(file => file.slice(0, -3)).sort());
+  assert.equal(queueText('add', ['de-DE']), 'Zur Warteschlange hinzufügen');
+  assert.equal(queueText('add', ['pt-BR']), 'Adicionar à fila');
+  assert.equal(queueText('queue', ['xx']), 'Queue');
+  for (const locale of queueLanguages) for (const key of ['queue','add','remove','clear','play','more','added','duplicate','full','failed','removed','cleared']) {
+    assert.ok(queueText(key, [locale]).trim());
+  }
+});

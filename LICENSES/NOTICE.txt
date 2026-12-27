@@ -5,6 +5,10 @@ This distribution combines separate works with different licenses. The
 license texts below are shipped alongside the executable at content/licenses/.
 
 * Project webapp: GPL-3.0-only (GPL-3.0.txt).
+* Video queue native menu/shelf schema and command resolver discovery adapted
+  from Foxtended (foxi69/youtube-webos, GPL-3.0), which credits MickLesk and
+  TizenTube for these integrations. Source revision:
+  https://github.com/foxi69/youtube-webos/tree/f757374cf03ca661f7553f8bf89e5dad9b0d6b9e
 * Project-owned native webOS Starboard integration: BSD-3-Clause
   (BSD-3-Clause.txt), only for code owned by the project.
 * Cobalt/Chromium-derived runtime: upstream BSD-3-Clause notice

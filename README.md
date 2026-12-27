@@ -36,6 +36,7 @@ See the [release notes](https://github.com/RF1705/youtube-webos-cobalt-adfree/re
 - Optional YouTube logo hiding
 - Smooth playback speed switching, including pause/resume and seeking
 - Optional playback quality preference (Auto, highest available, or a 2160p/1440p/1080p cap)
+- Video queue: long-press a video and add it to the queue for sequential playback
 - Optional automatic subtitle activation per video (off by default; respects manual changes)
 - Optional **Disable AV1 (prefer VP9)** toggle in Playback settings for preferring VP9 bitrate/detail or troubleshooting AV1 playback (8K streams require AV1; restart the app after toggling)
 - Optional Shorts visibility and hiding of video end-screen cards
@@ -96,6 +97,14 @@ To reduce volume differences between Dolby and non-Dolby playback, open **GREEN 
 3. Press **OK** or **Back** to exit adjustment mode.
 
 You can also drag the slider using the Magic Remote pointer. Changes take effect immediately and are saved automatically. The default is 70%; 0% mutes the supported AAC/Opus playback path, while 100% applies no additional attenuation. Dolby passthrough and the TV's native volume controls are unaffected.
+
+### Video queue
+
+Hold **OK** on a video tile and choose **Add to queue**. Add more videos from the home feed, search results or recommendations. The queue is local to the current app session and does not create a YouTube playlist. After the current video finishes, queued videos play in the order they were added; once the queue is empty, normal YouTube behavior resumes.
+
+The **Queue** row under the player lists the remaining videos. Select a video to play it now, long-press a queued video to remove it, or select **Clear queue** to empty the list. The queue row is built from YouTube TV's watch-next response; cached views may refresh the row on the next navigation. The feature is independent of ad blocking and SponsorBlock.
+
+Native menu and queue-shelf integration adapted from [Foxtended](https://github.com/foxi69/youtube-webos/tree/f757374cf03ca661f7553f8bf89e5dad9b0d6b9e) (GPL-3.0), which credits MickLesk and TizenTube. The Cobalt queue lifecycle is implemented separately.
 
 ### SponsorBlock settings
 

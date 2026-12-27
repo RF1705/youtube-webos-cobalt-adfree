@@ -1,3 +1,5 @@
+import { installVideoQueue } from './video-queue.mjs';
+import { queueText } from './languages/queue.mjs';
 import { rememberChannel } from './sponsorblock-policy.mjs';
 import { installMediaDiagnostics } from './media-diagnostics.mjs';
 import { installDeArrowPreload } from './dearrow-preload.js';
@@ -40,6 +42,11 @@ installStartupSoundBlocker(window, () => {
 });
 installDeepLinkHook(window);
 installDeArrowPreload();
+try {
+  installVideoQueue(window, queueText);
+} catch (error) {
+  console.warn('[ytaf queue] Could not initialize', error);
+}
 
 if (!window.__ytafPreloadExecuted) {
   window.__ytafPreloadExecuted = true;
@@ -285,6 +292,12 @@ if (!window.__ytafPreloadExecuted) {
           stripEndscreenCards(value)
         ) {
           console.log('[ytaf preload] Removed endscreen cards');
+        }
+
+        try {
+          window.__ytafVideoQueue?.filterResponse(value);
+        } catch (error) {
+          console.warn('[ytaf queue] Response processing failed', error);
         }
 
         if (
