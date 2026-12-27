@@ -231,3 +231,18 @@ test('configuration logging fits the existing native 1024-byte line limit', asyn
   assert.equal(lines.filter((line) => line.includes('eme-selected-configuration-capability')).length, 16);
   assert.ok(lines.every((line) => Buffer.byteLength(line) <= 1024));
 });
+
+test('a polled response is inspected only once', () => {
+  let poll;
+  let reads = 0;
+  const response = {
+    playabilityStatus: { status: 'OK' },
+    streamingData: { get adaptiveFormats() { reads += 1; return []; } }
+  };
+  installMediaDiagnostics({ ytInitialPlayerResponse: response, setInterval(fn) { poll = fn; } }, () => {});
+  const afterInstall = reads;
+  assert.ok(afterInstall > 0);
+  poll();
+  poll();
+  assert.equal(reads, afterInstall);
+});
