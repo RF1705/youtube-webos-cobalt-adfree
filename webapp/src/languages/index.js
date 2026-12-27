@@ -31,8 +31,44 @@ import vi from './vi.js';
 const languages = { bg, cs, da, de, el, en, es, fi, fr, hr, hu, id, it, ja, ko, nb, nl, pl, pt, 'pt-br': ptBR, ro, ru, sk, sr, sv, tr, uk, vi };
 const fallbackLanguage = 'en';
 
+function readDocumentLanguage() {
+  try {
+    const lang = typeof document !== 'undefined' ? document?.documentElement?.lang : '';
+    return typeof lang === 'string' ? lang.trim() : '';
+  } catch (err) {
+    return '';
+  }
+}
+
+function readYouTubeConfigLanguage() {
+  try {
+    const ytcfg = typeof window !== 'undefined' ? window?.ytcfg : undefined;
+    if (!ytcfg) return '';
+    const lang = typeof ytcfg.get === 'function' ? ytcfg.get('HL') : ytcfg.data_?.HL;
+    return typeof lang === 'string' ? lang.trim() : '';
+  } catch (err) {
+    return '';
+  }
+}
+
+function readNavigatorLanguages() {
+  try {
+    if (typeof navigator === 'undefined' || !navigator) return [];
+    if (navigator.languages?.length) return Array.from(navigator.languages);
+    return navigator.language ? [navigator.language] : [];
+  } catch (err) {
+    return [];
+  }
+}
+
 export function getLanguage() {
-  return resolveLanguage(navigator.languages?.length ? navigator.languages : [navigator.language]);
+  const candidates = [];
+  const docLang = readDocumentLanguage();
+  if (docLang) candidates.push(docLang);
+  const ytcfgLang = readYouTubeConfigLanguage();
+  if (ytcfgLang) candidates.push(ytcfgLang);
+  candidates.push(...readNavigatorLanguages());
+  return resolveLanguage(candidates);
 }
 
 export function resolveLanguage(browserLanguages) {
