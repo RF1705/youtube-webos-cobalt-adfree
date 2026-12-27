@@ -139,7 +139,8 @@ export default {
     oledBlackThemeOn: "Изцяло черни OLED менюта: Вкл.",
     oledBlackThemeOff: "Изцяло черни OLED менюта: Изкл.",
     onScreenClockToast: "Часовник на екрана: {mode}",
-    refreshPagePlaybackBlocked: "Презареждането е невъзможно при възпроизвеждане"
+    refreshPagePlaybackBlocked: "Презареждането е невъзможно при възпроизвеждане",
+    voiceImeFallbackHint: "Директният микрофон е ограничен на този телевизор — използвайте микрофона на клавиатурата за гласово търсене."
   },
   sponsorBlock: {
     askSkip: "OK · Пропусни: {category}",

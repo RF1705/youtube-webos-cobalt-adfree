@@ -23,6 +23,8 @@ import { userScriptStartOledBlackTheme } from './oled-black-theme.js';
 import { userScriptStartEndscreenCards } from './endscreen-cards.js';
 import { userScriptStartOnScreenClock } from './on-screen-clock.js';
 import { userScriptStartVisualizerAutoStart } from './visualizer-auto-start.js';
+import { installVoiceImeHint } from './voice-ime-hint.mjs';
+import { text as langText } from './languages/index.js';
 
 console.info('[ytaf] adblock-main.js LOADED, all imports successful');
 
@@ -121,6 +123,9 @@ export async function startUserScript() {
     userScriptStartEndscreenCards();
     userScriptStartOnScreenClock();
     userScriptStartVisualizerAutoStart();
+    installVoiceImeHint(window, document, {
+      getMessage: () => langText('ui', 'voiceImeFallbackHint')
+    });
     if (
       installQualityPreference(window, () =>
         configRead('qualityPreference')

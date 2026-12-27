@@ -139,7 +139,8 @@ export default {
     oledBlackThemeOn: "Κατάμαυρα μενού OLED: Ενεργό",
     oledBlackThemeOff: "Κατάμαυρα μενού OLED: Ανενεργό",
     onScreenClockToast: "Ρολόι στην οθόνη: {mode}",
-    refreshPagePlaybackBlocked: "Δεν γίνεται ανανέωση κατά την αναπαραγωγή"
+    refreshPagePlaybackBlocked: "Δεν γίνεται ανανέωση κατά την αναπαραγωγή",
+    voiceImeFallbackHint: "Το άμεσο μικρόφωνο είναι περιορισμένο σε αυτήν την TV — χρησιμοποιήστε το μικρόφωνο του πληκτρολογίου για φωνητική αναζήτηση."
   },
   sponsorBlock: {
     askSkip: "OK · Παράλειψη: {category}",

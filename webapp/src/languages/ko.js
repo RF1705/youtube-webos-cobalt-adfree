@@ -139,7 +139,8 @@ export default {
     oledBlackThemeOn: "OLED 완전 검정 메뉴: 켜짐",
     oledBlackThemeOff: "OLED 완전 검정 메뉴: 꺼짐",
     onScreenClockToast: "화면 시계: {mode}",
-    refreshPagePlaybackBlocked: "재생 중에는 새로고침할 수 없습니다"
+    refreshPagePlaybackBlocked: "재생 중에는 새로고침할 수 없습니다",
+    voiceImeFallbackHint: "이 TV에서는 직접 마이크가 제한됩니다. 키보드의 마이크 버튼으로 음성 검색하세요."
   },
   sponsorBlock: {
     askSkip: "OK · 건너뛰기: {category}",

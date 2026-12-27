@@ -139,7 +139,8 @@ export default {
     oledBlackThemeOn: "Meniuri OLED negru pur: Pornit",
     oledBlackThemeOff: "Meniuri OLED negru pur: Oprit",
     onScreenClockToast: "Ceas pe ecran: {mode}",
-    refreshPagePlaybackBlocked: "Reîncărcarea nu este posibilă în timpul redării"
+    refreshPagePlaybackBlocked: "Reîncărcarea nu este posibilă în timpul redării",
+    voiceImeFallbackHint: "Microfonul direct este restricționat pe acest TV — folosiți microfonul tastaturii pentru căutare vocală."
   },
   sponsorBlock: {
     askSkip: "OK · Omite: {category}",

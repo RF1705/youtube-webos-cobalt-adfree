@@ -34,6 +34,7 @@
 #include "starboard/webos/arm/lg_voice_capture.h"
 #include "starboard/webos/arm/system_platform_error.h"
 #include "starboard/webos/arm/voice_ime_session.h"
+#include "starboard/webos/arm/webos_system_properties.h"
 #include "starboard/webos/arm/window_internal.h"
 
 namespace starboard {
@@ -1018,6 +1019,7 @@ void ApplicationSdl::StartVoiceImeSession() {
   SDL_StopTextInput();
   voice_ime_state.Start(SDL_GetTicks());
   SDL_StartTextInput();
+  NotifyWebOsVoiceImeFallbackOpened();
   SB_LOG(INFO) << "Started webOS voice IME fallback session.";
 }
 

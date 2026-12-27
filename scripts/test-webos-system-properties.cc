@@ -438,7 +438,11 @@ void TestEmptyMissingMalformedAndStarboardEntrypoints() {
 }
 
 void TestLocalDeviceInformation() {
+  using starboard::shared::webos::GetWebOsVoiceImeFallbackSeq;
+  using starboard::shared::webos::NotifyWebOsVoiceImeFallbackOpened;
+  using starboard::shared::webos::ResetWebOsVoiceImeFallbackSeqForTest;
   using starboard::shared::webos::SerializeWebOsLocalDeviceInformation;
+  ResetWebOsVoiceImeFallbackSeqForTest();
   const auto id = ParseWebOsSystemIdentity(
       R"({"product_id":"OLED55C24LA","board_type":"O22_DVB","serial_number":"PRIVATE_SERIAL","nduid":"PRIVATE_ID","wifi_addr":"PRIVATE_MAC"})",
       R"({"webos_release":"8.3.0","webos_manufacturing_version":"13.30.85"})");
@@ -453,6 +457,22 @@ void TestLocalDeviceInformation() {
     assert(out == field.value);
   }
   assert(json.find("PRIVATE_") == std::string::npos);
+  assert(json.find("voiceImeSeq") == std::string::npos);
+  assert(GetWebOsVoiceImeFallbackSeq() == 0);
+
+  NotifyWebOsVoiceImeFallbackOpened();
+  assert(GetWebOsVoiceImeFallbackSeq() == 1);
+  const std::string with_seq1 = SerializeWebOsLocalDeviceInformation(id);
+  assert(with_seq1.find("\"voiceImeSeq\":1") != std::string::npos);
+
+  NotifyWebOsVoiceImeFallbackOpened();
+  assert(GetWebOsVoiceImeFallbackSeq() == 2);
+  const std::string with_seq2 = SerializeWebOsLocalDeviceInformation(id);
+  assert(with_seq2.find("\"voiceImeSeq\":2") != std::string::npos);
+
+  ResetWebOsVoiceImeFallbackSeqForTest();
+  assert(GetWebOsVoiceImeFallbackSeq() == 0);
+
   const auto missing = ParseWebOsSystemIdentity("{}", R"({"webos_release":"10.3.1"})");
   const std::string partial = SerializeWebOsLocalDeviceInformation(missing);
   std::string value;

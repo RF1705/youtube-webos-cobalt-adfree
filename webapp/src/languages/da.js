@@ -139,7 +139,8 @@ export default {
     oledBlackThemeOn: "Helt sorte OLED-menuer: Til",
     oledBlackThemeOff: "Helt sorte OLED-menuer: Fra",
     onScreenClockToast: "Ur på skærmen: {mode}",
-    refreshPagePlaybackBlocked: "Kan ikke genindlæse under afspilning"
+    refreshPagePlaybackBlocked: "Kan ikke genindlæse under afspilning",
+    voiceImeFallbackHint: "Direkte mikrofon er begrænset på dette TV — brug tastaturets mikrofon til stemmesøgning."
   },
   sponsorBlock: {
     askSkip: "OK · Spring over: {category}",

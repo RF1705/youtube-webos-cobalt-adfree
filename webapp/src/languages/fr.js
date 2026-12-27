@@ -120,7 +120,8 @@ export default {
     oledBlackThemeOn: 'Thème OLED noir pur : ACTIVÉ',
     oledBlackThemeOff: 'Thème OLED noir pur : DÉSACTIVÉ',
     onScreenClockToast: 'Horloge à l’écran : {mode}',
-    refreshPagePlaybackBlocked: 'Impossible d’actualiser pendant la lecture'
+    refreshPagePlaybackBlocked: 'Impossible d’actualiser pendant la lecture',
+    voiceImeFallbackHint: 'Micro direct restreint sur ce téléviseur — utilisez le micro du clavier pour la recherche vocale.'
   },
   sponsorBlock: {
     askSkip: "OK · Passer {category}",

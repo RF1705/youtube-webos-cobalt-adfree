@@ -120,7 +120,8 @@ export default {
     oledBlackThemeOn: 'Diepzwart OLED-thema: AAN',
     oledBlackThemeOff: 'Diepzwart OLED-thema: UIT',
     onScreenClockToast: 'Klok op scherm: {mode}',
-    refreshPagePlaybackBlocked: 'Kan niet vernieuwen tijdens afspelen'
+    refreshPagePlaybackBlocked: 'Kan niet vernieuwen tijdens afspelen',
+    voiceImeFallbackHint: 'Directe microfoon is beperkt op deze tv — gebruik de microfoon van het toetsenbord voor spraakgestuurd zoeken.'
   },
   sponsorBlock: {
     askSkip: "OK · {category} overslaan",

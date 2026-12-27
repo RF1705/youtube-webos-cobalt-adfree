@@ -139,7 +139,8 @@ export default {
     oledBlackThemeOn: "OLED 用の完全な黒のメニュー: オン",
     oledBlackThemeOff: "OLED 用の完全な黒のメニュー: オフ",
     onScreenClockToast: "画面上の時計: {mode}",
-    refreshPagePlaybackBlocked: "再生中は再読み込みできません"
+    refreshPagePlaybackBlocked: "再生中は再読み込みできません",
+    voiceImeFallbackHint: "このテレビでは直接マイクが制限されています。キーボードのマイクで音声検索してください。"
   },
   sponsorBlock: {
     askSkip: "OK · スキップ: {category}",

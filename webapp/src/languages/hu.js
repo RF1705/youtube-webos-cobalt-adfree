@@ -139,7 +139,8 @@ export default {
     oledBlackThemeOn: "Tiszta fekete OLED-menük: Be",
     oledBlackThemeOff: "Tiszta fekete OLED-menük: Ki",
     onScreenClockToast: "Képernyőóra: {mode}",
-    refreshPagePlaybackBlocked: "Lejátszás közben nem lehet frissíteni"
+    refreshPagePlaybackBlocked: "Lejátszás közben nem lehet frissíteni",
+    voiceImeFallbackHint: "A közvetlen mikrofon korlátozott ezen a TV-n — használd a billentyűzet mikrofonját a hangalapú kereséshez."
   },
   sponsorBlock: {
     askSkip: "OK · Átugrás: {category}",

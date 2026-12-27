@@ -120,7 +120,8 @@ export default {
     oledBlackThemeOn: 'Tema OLED preto puro: ATIVADO',
     oledBlackThemeOff: 'Tema OLED preto puro: DESATIVADO',
     onScreenClockToast: 'Relógio no ecrã: {mode}',
-    refreshPagePlaybackBlocked: 'Não é possível recarregar durante a reprodução'
+    refreshPagePlaybackBlocked: 'Não é possível recarregar durante a reprodução',
+    voiceImeFallbackHint: 'Microfone direto restrito nesta TV — use o microfone do teclado para falar.'
   },
   sponsorBlock: {
     askSkip: "OK · Saltar {category}",

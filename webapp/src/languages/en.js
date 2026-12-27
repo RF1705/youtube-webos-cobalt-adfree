@@ -139,7 +139,8 @@ export default {
     oledBlackThemeOn: 'Pure Black OLED theme: ON',
     oledBlackThemeOff: 'Pure Black OLED theme: OFF',
     onScreenClockToast: 'On-screen clock: {mode}',
-    refreshPagePlaybackBlocked: 'Cannot refresh during playback'
+    refreshPagePlaybackBlocked: 'Cannot refresh during playback',
+    voiceImeFallbackHint: 'Direct mic restricted on this TV — use the keyboard mic to search by voice.'
   },
   sponsorBlock: {
     askSkip: "OK · Skip {category}",

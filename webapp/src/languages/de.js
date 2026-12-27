@@ -139,7 +139,8 @@ export default {
     oledBlackThemeOn: 'Tiefschwarzes OLED-Design: EIN',
     oledBlackThemeOff: 'Tiefschwarzes OLED-Design: AUS',
     onScreenClockToast: 'Bildschirmuhr: {mode}',
-    refreshPagePlaybackBlocked: 'Neu laden während der Wiedergabe nicht möglich'
+    refreshPagePlaybackBlocked: 'Neu laden während der Wiedergabe nicht möglich',
+    voiceImeFallbackHint: 'Direktes Mikrofon auf diesem TV eingeschränkt — nutzen Sie das Tastaturmikrofon für die Sprachsuche.'
   },
   sponsorBlock: {
     askSkip: "OK · {category} überspringen",

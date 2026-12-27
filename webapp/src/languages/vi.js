@@ -139,7 +139,8 @@ export default {
     oledBlackThemeOn: "Menu OLED đen tuyền: Bật",
     oledBlackThemeOff: "Menu OLED đen tuyền: Tắt",
     onScreenClockToast: "Đồng hồ trên màn hình: {mode}",
-    refreshPagePlaybackBlocked: "Không thể tải lại khi đang phát"
+    refreshPagePlaybackBlocked: "Không thể tải lại khi đang phát",
+    voiceImeFallbackHint: "Micro trực tiếp bị hạn chế trên TV này — hãy dùng micro trên bàn phím để tìm kiếm bằng giọng nói."
   },
   sponsorBlock: {
     askSkip: "OK · Bỏ qua: {category}",
