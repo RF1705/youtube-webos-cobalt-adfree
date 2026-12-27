@@ -15,8 +15,31 @@ const SKIP_KEYS = {
   trackingParams: true
 };
 
+const ALLOWED_VIDEO_CONTENT_TYPES = new Set([
+  'TILE_CONTENT_TYPE_VIDEO',
+  'TILE_CONTENT_TYPE_SHORTS',
+  'TILE_CONTENT_TYPE_SHORT',
+  'LOCKUP_CONTENT_TYPE_VIDEO',
+  'LOCKUP_CONTENT_TYPE_SHORT',
+  'LOCKUP_CONTENT_TYPE_SHORTS'
+]);
+
+const SHORTS_ENTITY_ID_RE = /(?:^|-)([A-Za-z0-9_-]{11})$/;
+
 function isValidVideoId(id) {
   return typeof id === 'string' && VIDEO_ID_EXACT_RE.test(id);
+}
+
+function extractVideoIdFromEndpoint(endpoint) {
+  if (!endpoint || typeof endpoint !== 'object') {
+    return null;
+  }
+  const direct =
+    endpoint.reelWatchEndpoint?.videoId ||
+    endpoint.watchEndpoint?.videoId ||
+    endpoint.innertubeCommand?.reelWatchEndpoint?.videoId ||
+    endpoint.innertubeCommand?.watchEndpoint?.videoId;
+  return isValidVideoId(direct) ? direct : null;
 }
 
 export function isEligibleOriginalTitlesResponse(response) {
@@ -43,19 +66,65 @@ function videoIdOfResponseTile(node) {
   const tile = node.tileRenderer;
   if (tile && typeof tile === 'object') {
     const type = tile.contentType;
-    if (type && type !== 'TILE_CONTENT_TYPE_VIDEO') {
+    if (type && !ALLOWED_VIDEO_CONTENT_TYPES.has(type)) {
       return null;
     }
-    return isValidVideoId(tile.contentId) ? tile.contentId : null;
+    if (tile.contentId !== undefined && tile.contentId !== null && tile.contentId !== '') {
+      return isValidVideoId(tile.contentId) ? tile.contentId : null;
+    }
+    return (
+      extractVideoIdFromEndpoint(tile.onSelectCommand) ||
+      extractVideoIdFromEndpoint(tile.navigationEndpoint)
+    );
   }
 
   const lockup = node.lockupViewModel;
-  if (
-    lockup &&
-    typeof lockup === 'object' &&
-    lockup.contentType === 'LOCKUP_CONTENT_TYPE_VIDEO'
-  ) {
-    return isValidVideoId(lockup.contentId) ? lockup.contentId : null;
+  if (lockup && typeof lockup === 'object') {
+    const type = lockup.contentType;
+    if (type && !ALLOWED_VIDEO_CONTENT_TYPES.has(type)) {
+      return null;
+    }
+    const endpointId =
+      extractVideoIdFromEndpoint(lockup.rendererContext?.commandContext?.onTap) ||
+      extractVideoIdFromEndpoint(lockup.onTap);
+    if (!type && !endpointId) {
+      return null;
+    }
+    if (lockup.contentId !== undefined && lockup.contentId !== null && lockup.contentId !== '') {
+      return isValidVideoId(lockup.contentId) ? lockup.contentId : null;
+    }
+    return endpointId;
+  }
+
+  const shorts = node.shortsLockupViewModel;
+  if (shorts && typeof shorts === 'object') {
+    const fromEndpoint =
+      extractVideoIdFromEndpoint(shorts.onTap) ||
+      extractVideoIdFromEndpoint(shorts.rendererContext?.commandContext?.onTap);
+    if (fromEndpoint) {
+      return fromEndpoint;
+    }
+    if (isValidVideoId(shorts.contentId)) {
+      return shorts.contentId;
+    }
+    if (isValidVideoId(shorts.videoId)) {
+      return shorts.videoId;
+    }
+    if (typeof shorts.entityId === 'string') {
+      const match = SHORTS_ENTITY_ID_RE.exec(shorts.entityId);
+      if (match && isValidVideoId(match[1])) {
+        return match[1];
+      }
+    }
+    return null;
+  }
+
+  const reel = node.reelItemRenderer;
+  if (reel && typeof reel === 'object') {
+    if (isValidVideoId(reel.videoId)) {
+      return reel.videoId;
+    }
+    return extractVideoIdFromEndpoint(reel.navigationEndpoint);
   }
 
   return null;
@@ -69,6 +138,17 @@ function titleObjectOfResponseTile(node) {
     return (
       node.lockupViewModel.metadata?.lockupMetadataViewModel?.title || null
     );
+  }
+  if (node.shortsLockupViewModel) {
+    return (
+      node.shortsLockupViewModel.overlayMetadata?.primaryText ||
+      node.shortsLockupViewModel.metadata?.lockupMetadataViewModel?.title ||
+      node.shortsLockupViewModel.title ||
+      null
+    );
+  }
+  if (node.reelItemRenderer) {
+    return node.reelItemRenderer.headline || node.reelItemRenderer.title || null;
   }
   return null;
 }
@@ -295,7 +375,12 @@ export function createOriginalTitlesResponseBridge(options) {
         continue;
       }
 
-      if (node.tileRenderer || node.lockupViewModel) {
+      if (
+        node.tileRenderer ||
+        node.lockupViewModel ||
+        node.shortsLockupViewModel ||
+        node.reelItemRenderer
+      ) {
         const videoId = videoIdOfResponseTile(node);
         if (videoId) {
           rememberTile(videoId, node);

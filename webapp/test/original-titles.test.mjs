@@ -1430,4 +1430,367 @@ test('InnerTube tileRenderer and lockupViewModel response patching respects opt-
   assert.match(preloadSrc, /window\.__ytafOriginalTitlesResponse\(value\)/);
 });
 
+test('YouTube Shorts horizontal Search tiles (LOCKUP_CONTENT_TYPE_SHORT & TILE_CONTENT_TYPE_SHORTS) are translated back and restored on toggle-off', async () => {
+  const searchShortTitle = createTextNodeHost("J'ai testé la danse de MrBeast");
+  const searchShortLockup = {
+    localName: 'yt-lockup-view-model',
+    tagName: 'YT-LOCKUP-VIEW-MODEL',
+    isConnected: true,
+    __instance: {
+      props: {
+        data: {
+          contentType: 'LOCKUP_CONTENT_TYPE_SHORT',
+          contentId: 'shortSrch01'
+        }
+      }
+    },
+    getBoundingClientRect: () => ({ top: 120, bottom: 340, left: 80, right: 460, width: 380, height: 220 }),
+    getAttribute: () => null,
+    querySelector(sel) {
+      if (sel === 'yt-lockup-metadata-view-model > yt-core-attributed-string') return searchShortTitle;
+      if (sel === 'thumbnail image') {
+        return { style: { backgroundImage: 'url("https://i.ytimg.com/vi/shortSrch01/hq2.jpg")' } };
+      }
+      return null;
+    },
+    querySelectorAll: () => []
+  };
+
+  const tileShortTitle = createTextNodeHost('Où est passé le chocolat blanc, MrBeast ?');
+  const tileShort = {
+    localName: 'ytlr-tile-renderer',
+    tagName: 'YTLR-TILE-RENDERER',
+    isConnected: true,
+    __instance: {
+      props: {
+        data: {
+          style: 'TILE_STYLE_YTLR_SHORTS',
+          contentType: 'TILE_CONTENT_TYPE_SHORTS',
+          contentId: 'shortTile02'
+        }
+      }
+    },
+    getBoundingClientRect: () => ({ top: 120, bottom: 340, left: 480, right: 860, width: 380, height: 220 }),
+    getAttribute: () => null,
+    querySelector(sel) {
+      if (sel === 'ytlr-tile-metadata-renderer yt-formatted-string') return tileShortTitle;
+      if (sel === 'ytlr-thumbnail-details') {
+        return { style: { backgroundImage: 'url("https://i.ytimg.com/vi/shortTile02/oar2.jpg")' } };
+      }
+      return null;
+    },
+    querySelectorAll: () => []
+  };
+
+  // Playlist lockup next to Shorts must still be ignored.
+  const playlistTitle = createTextNodeHost('Playlist Should Stay');
+  const playlistLockup = {
+    localName: 'yt-lockup-view-model',
+    tagName: 'YT-LOCKUP-VIEW-MODEL',
+    isConnected: true,
+    __instance: {
+      props: {
+        data: {
+          contentType: 'LOCKUP_CONTENT_TYPE_PLAYLIST',
+          contentId: 'PLplaylist999'
+        }
+      }
+    },
+    getBoundingClientRect: () => ({ top: 120, bottom: 340, left: 900, right: 1280, width: 380, height: 220 }),
+    getAttribute: () => null,
+    querySelector(sel) {
+      if (sel === 'yt-lockup-metadata-view-model > yt-core-attributed-string') return playlistTitle;
+      if (sel === 'thumbnail image') {
+        return { style: { backgroundImage: 'url("https://i.ytimg.com/vi/shortSrch01/hqdefault.jpg")' } };
+      }
+      return null;
+    },
+    querySelectorAll: () => []
+  };
+
+  const env = createDomEnvironment({
+    tiles: [searchShortLockup, tileShort, playlistLockup],
+    config: { enableOriginalVideoTitles: true }
+  });
+
+  const fetched = [];
+  const controller = installOriginalVideoTitles({
+    readConfig: (k) => env.state[k],
+    doc: env.doc,
+    win: env.win,
+    scanDebounceMs: 0,
+    requestOembed(_url, { videoId }) {
+      fetched.push(videoId);
+      const titles = {
+        shortSrch01: 'I Tried The MrBeast Dance',
+        shortTile02: 'Where Did White Chocolate Go, MrBeast?'
+      };
+      return {
+        promise: Promise.resolve({ ok: true, status: 200, title: titles[videoId] }),
+        abort() {}
+      };
+    }
+  });
+
+  await flushMicrotasks();
+  assert.deepEqual(fetched, ['shortSrch01', 'shortTile02']);
+  assert.equal(searchShortTitle.textContent, 'I Tried The MrBeast Dance');
+  assert.equal(tileShortTitle.textContent, 'Where Did White Chocolate Go, MrBeast?');
+  assert.equal(playlistTitle.textContent, 'Playlist Should Stay');
+
+  env.setConfig('enableOriginalVideoTitles', false);
+  assert.equal(searchShortTitle.textContent, "J'ai testé la danse de MrBeast");
+  assert.equal(tileShortTitle.textContent, 'Où est passé le chocolat blanc, MrBeast ?');
+
+  controller.dispose();
+});
+
+test('vertical Shorts shelf DOM elements (ytm-shorts-lockup-view-model, ytlr-reel-item-renderer, and Shorts player header) work cleanly', async () => {
+  const shelfTitle1 = createTextNodeHost('Pierre-Feuille-Ciseaux : Trappes');
+  const shelfTile1 = {
+    localName: 'ytm-shorts-lockup-view-model',
+    tagName: 'YTM-SHORTS-LOCKUP-VIEW-MODEL',
+    isConnected: true,
+    __instance: {
+      props: {
+        data: {
+          entityId: 'shorts-shelf-item-Cpu37OcZkDs',
+          onTap: {
+            innertubeCommand: {
+              reelWatchEndpoint: { videoId: 'Cpu37OcZkDs' }
+            }
+          }
+        }
+      }
+    },
+    getBoundingClientRect: () => ({ top: 150, bottom: 520, left: 60, right: 270, width: 210, height: 370 }),
+    getAttribute: () => null,
+    querySelector(sel) {
+      if (sel === 'yt-core-attributed-string') return shelfTitle1;
+      return null;
+    },
+    querySelectorAll(sel) {
+      if (sel.includes('yt-core-attributed-string')) return [shelfTitle1];
+      return [];
+    }
+  };
+
+  // Outer v2 wrapper sharing the same title element must be deduplicated cleanly.
+  const shelfTile1Wrapper = {
+    localName: 'ytm-shorts-lockup-view-model-v2',
+    tagName: 'YTM-SHORTS-LOCKUP-VIEW-MODEL-V2',
+    isConnected: true,
+    getBoundingClientRect: () => ({ top: 150, bottom: 520, left: 60, right: 270, width: 210, height: 370 }),
+    getAttribute: () => null,
+    querySelector(sel) {
+      if (sel === 'yt-core-attributed-string') return shelfTitle1;
+      if (sel === 'thumbnail image') {
+        return { style: { backgroundImage: 'url("https://i.ytimg.com/vi/Cpu37OcZkDs/oar2.jpg")' } };
+      }
+      return null;
+    },
+    querySelectorAll(sel) {
+      if (sel.includes('yt-core-attributed-string')) return [shelfTitle1];
+      return [];
+    }
+  };
+
+  const reelTitle = createTextNodeHost('Devine le drapeau');
+  const reelTile = {
+    localName: 'ytlr-reel-item-renderer',
+    tagName: 'YTLR-REEL-ITEM-RENDERER',
+    isConnected: true,
+    getBoundingClientRect: () => ({ top: 150, bottom: 520, left: 290, right: 500, width: 210, height: 370 }),
+    getAttribute: () => null,
+    querySelector(sel) {
+      if (sel === 'yt-formatted-string') return reelTitle;
+      if (sel === 'ytlr-thumbnail-details') {
+        return { style: { backgroundImage: 'url("https://i.ytimg.com/vi/reelShort02/oar2.jpg")' } };
+      }
+      return null;
+    },
+    querySelectorAll: () => []
+  };
+
+  const shortsPlayerTitle = createTextNodeHost('Angry Birds dans la vraie vie');
+  const shortsPlayerHeader = {
+    querySelectorAll(sel) {
+      return sel.includes('yt-core-attributed-string') ? [shortsPlayerTitle] : [];
+    }
+  };
+
+  const env = createDomEnvironment({
+    tiles: [shelfTile1Wrapper, shelfTile1, reelTile],
+    watchHosts: [shortsPlayerHeader],
+    isWatch: false,
+    hash: '#/shorts/shortPlay03',
+    config: { enableOriginalVideoTitles: true }
+  });
+  env.doc.body.classList.add('WEB_PAGE_TYPE_SHORTS');
+
+  const fetched = [];
+  const controller = installOriginalVideoTitles({
+    readConfig: (k) => env.state[k],
+    doc: env.doc,
+    win: env.win,
+    scanDebounceMs: 0,
+    requestOembed(_url, { videoId }) {
+      fetched.push(videoId);
+      const map = {
+        Cpu37OcZkDs: 'Rock Paper Scissors Trapdoors',
+        reelShort02: 'Guess The Flag',
+        shortPlay03: 'Angry Birds In Real Life'
+      };
+      return {
+        promise: Promise.resolve({ ok: true, status: 200, title: map[videoId] }),
+        abort() {}
+      };
+    }
+  });
+
+  await flushMicrotasks();
+  assert.deepEqual(fetched, ['Cpu37OcZkDs', 'reelShort02', 'shortPlay03']);
+  assert.equal(shelfTitle1.textContent, 'Rock Paper Scissors Trapdoors');
+  assert.equal(reelTitle.textContent, 'Guess The Flag');
+  assert.equal(shortsPlayerTitle.textContent, 'Angry Birds In Real Life');
+
+  env.setConfig('enableOriginalVideoTitles', false);
+  assert.equal(shelfTitle1.textContent, 'Pierre-Feuille-Ciseaux : Trappes');
+  assert.equal(reelTitle.textContent, 'Devine le drapeau');
+  assert.equal(shortsPlayerTitle.textContent, 'Angry Birds dans la vraie vie');
+
+  controller.dispose();
+});
+
+test('InnerTube Shorts response patching handles lockupViewModel, tileRenderer, shortsLockupViewModel, and reelItemRenderer with clean unpatchResponses', () => {
+  const state = {
+    enableOriginalVideoTitles: false,
+    enableDeArrow: true,
+    enableDeArrowTitles: true
+  };
+  const deArrowStatus = new Map([['crowdShrt05', 'crowdsourced']]);
+  const bridge = createOriginalTitlesResponseBridge({
+    win: { __ytafDeArrowTitleStatus: (id) => deArrowStatus.get(id) || 'none' },
+    readConfig: (k) => state[k]
+  });
+
+  const makeShortsResponse = () => ({
+    contents: {
+      sectionListRenderer: {
+        contents: [
+          {
+            lockupViewModel: {
+              contentType: 'LOCKUP_CONTENT_TYPE_SHORT',
+              contentId: 'shortLvm001',
+              metadata: {
+                lockupMetadataViewModel: {
+                  title: { content: 'Titre Short Lockup FR' }
+                }
+              }
+            }
+          },
+          {
+            tileRenderer: {
+              style: 'TILE_STYLE_YTLR_SHORTS',
+              contentType: 'TILE_CONTENT_TYPE_SHORTS',
+              contentId: 'shortTil002',
+              metadata: {
+                tileMetadataRenderer: {
+                  title: { simpleText: 'Titre Short Tile FR' }
+                }
+              }
+            }
+          },
+          {
+            shortsLockupViewModel: {
+              entityId: 'shorts-shelf-item-Cpu37OcZkDs',
+              onTap: {
+                innertubeCommand: {
+                  reelWatchEndpoint: { videoId: 'Cpu37OcZkDs' }
+                }
+              },
+              overlayMetadata: {
+                primaryText: { content: 'Pierre-Feuille-Ciseaux : Trappes' }
+              }
+            }
+          },
+          {
+            reelItemRenderer: {
+              videoId: 'shortRel004',
+              headline: { simpleText: 'Devine le drapeau' }
+            }
+          },
+          {
+            shortsLockupViewModel: {
+              onTap: {
+                innertubeCommand: {
+                  reelWatchEndpoint: { videoId: 'crowdShrt05' }
+                }
+              },
+              overlayMetadata: {
+                primaryText: { content: 'DeArrow Short Title' }
+              }
+            }
+          },
+          {
+            tileRenderer: {
+              contentType: 'TILE_CONTENT_TYPE_PLAYLIST',
+              contentId: 'PLnotashort123',
+              metadata: {
+                tileMetadataRenderer: {
+                  title: { simpleText: 'Playlist Untouched' }
+                }
+              }
+            }
+          }
+        ]
+      }
+    }
+  });
+
+  // Disabled -> zero work.
+  const disabled = makeShortsResponse();
+  assert.deepEqual(bridge.processResponse(disabled), []);
+  assert.equal(bridge.getStats().trackedVideos, 0);
+
+  // Enabled -> discovers all 5 Shorts (excluding playlist).
+  state.enableOriginalVideoTitles = true;
+  const resp = makeShortsResponse();
+  const ids = bridge.processResponse(resp);
+  assert.deepEqual(ids, ['shortLvm001', 'shortTil002', 'Cpu37OcZkDs', 'shortRel004', 'crowdShrt05']);
+
+  // Patch resolved titles (DeArrow crowdsourced Short is skipped).
+  assert.equal(bridge.applyTitle('shortLvm001', 'Original Short Lockup'), 1);
+  assert.equal(bridge.applyTitle('shortTil002', 'Original Short Tile'), 1);
+  assert.equal(bridge.applyTitle('Cpu37OcZkDs', 'Rock Paper Scissors Trapdoors'), 1);
+  assert.equal(bridge.applyTitle('shortRel004', 'Guess The Flag'), 1);
+  assert.equal(bridge.applyTitle('crowdShrt05', 'Should Not Overwrite'), 0);
+
+  const items = resp.contents.sectionListRenderer.contents;
+  assert.equal(items[0].lockupViewModel.metadata.lockupMetadataViewModel.title.content, 'Original Short Lockup');
+  assert.equal(items[1].tileRenderer.metadata.tileMetadataRenderer.title.simpleText, 'Original Short Tile');
+  assert.equal(items[2].shortsLockupViewModel.overlayMetadata.primaryText.content, 'Rock Paper Scissors Trapdoors');
+  assert.equal(items[3].reelItemRenderer.headline.simpleText, 'Guess The Flag');
+  assert.equal(items[4].shortsLockupViewModel.overlayMetadata.primaryText.content, 'DeArrow Short Title');
+  assert.equal(items[5].tileRenderer.metadata.tileMetadataRenderer.title.simpleText, 'Playlist Untouched');
+
+  // Newly parsed response patches Shorts immediately from cache (zero flicker).
+  const resp2 = makeShortsResponse();
+  bridge.processResponse(resp2);
+  const items2 = resp2.contents.sectionListRenderer.contents;
+  assert.equal(items2[0].lockupViewModel.metadata.lockupMetadataViewModel.title.content, 'Original Short Lockup');
+  assert.equal(items2[2].shortsLockupViewModel.overlayMetadata.primaryText.content, 'Rock Paper Scissors Trapdoors');
+  assert.equal(items2[3].reelItemRenderer.headline.simpleText, 'Guess The Flag');
+
+  // unpatchResponses cleanly restores every Shorts title back to original YouTube text.
+  const restored = bridge.unpatchResponses();
+  assert.equal(restored, 8);
+  assert.equal(items[0].lockupViewModel.metadata.lockupMetadataViewModel.title.content, 'Titre Short Lockup FR');
+  assert.equal(items[1].tileRenderer.metadata.tileMetadataRenderer.title.simpleText, 'Titre Short Tile FR');
+  assert.equal(items[2].shortsLockupViewModel.overlayMetadata.primaryText.content, 'Pierre-Feuille-Ciseaux : Trappes');
+  assert.equal(items[3].reelItemRenderer.headline.simpleText, 'Devine le drapeau');
+  assert.equal(items[4].shortsLockupViewModel.overlayMetadata.primaryText.content, 'DeArrow Short Title');
+});
+
+
 
