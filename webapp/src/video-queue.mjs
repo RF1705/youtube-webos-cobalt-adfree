@@ -199,7 +199,7 @@ export function extendGuide(response, t) {
     if (index < 0) continue;
     items.splice(index + 1, 0, { guideEntryRenderer: {
       formattedTitle: { simpleText: t('queue') }, icon: { iconType: 'PLAYLISTS' },
-      navigationEndpoint: queueCommand('show'), trackingParams: null
+      navigationEndpoint: queueCommand('page'), trackingParams: null
     } });
     return true;
   }
@@ -525,7 +525,8 @@ export function installVideoQueue(win, t) {
   // Start polling when an item is added while a video is already playing.
   const originalAction = queue.action;
   queue.action = action => {
-    if (action?.action === 'show') { panel?.open(); return; }
+    if (action?.action === 'show') { panel?.open(false); return; }
+    if (action?.action === 'page') { panel?.open(true); return; }
     originalAction(action);
     if (watchRouteId(win) && queue.hasEntries()) {
       if (timer !== null) win.clearTimeout(timer);

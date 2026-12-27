@@ -114,3 +114,61 @@
   padding: 2vh 1.2vw;
   color: #aaa;
 }
+
+/* The queue as a page of its own, right of YouTube's navigation. */
+.ytaf-queue-page {
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  width: auto;
+  max-height: none;
+  padding: 4vh 3vw 0;
+  border: 0;
+  border-radius: 0;
+  background: #0f0f0f;
+}
+html.ytaf-oled-black .ytaf-queue-page { background: #000; }
+.ytaf-queue-page .ytaf-queue-header {
+  padding: 0 0 2vh;
+  background: transparent;
+}
+.ytaf-queue-page .ytaf-queue-next { font-size: 4vh; }
+.ytaf-queue-page .ytaf-queue-count {
+  color: #aaa;
+  font-size: 2.2vh;
+}
+.ytaf-queue-page .ytaf-queue-row {
+  height: 14.4vh;
+  font-size: 2.6vh;
+}
+.ytaf-queue-page .ytaf-queue-index {
+  top: 5.6vh;
+  font-size: 2.2vh;
+}
+.ytaf-queue-page .ytaf-queue-thumb {
+  left: 3vw;
+  top: 0.9vh;
+  width: 21.3vh;
+  height: 12vh;
+}
+.ytaf-queue-page .ytaf-queue-text {
+  left: 16.4vw;
+  right: 10vw;
+  top: 1.2vh;
+}
+.ytaf-queue-page .ytaf-queue-title { max-height: 6.8vh; }
+.ytaf-queue-page .ytaf-queue-channel { font-size: 2vh; }
+.ytaf-queue-page .ytaf-queue-button {
+  right: 1vw;
+  top: 3.7vh;
+  width: 6.4vh;
+  height: 6.4vh;
+  line-height: 6.4vh;
+  border-radius: 3.2vh;
+}
+.ytaf-queue-page .ytaf-queue-up { right: 5.2vw; }
+.ytaf-queue-page .ytaf-queue-row--clear {
+  height: 6.4vh;
+  line-height: 5.8vh;
+}

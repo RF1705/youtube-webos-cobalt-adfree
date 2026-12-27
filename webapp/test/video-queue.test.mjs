@@ -240,7 +240,7 @@ test('guide gets one queue entry below subscriptions and other responses stay un
   assert.equal(extendGuide(guide, t), false);
   assert.equal(items.length, 4);
   assert.equal(items[2].guideEntryRenderer.formattedTitle.simpleText, 'queue');
-  assert.equal(items[2].guideEntryRenderer.navigationEndpoint.playlistEditEndpoint.ytafQueueAction.action, 'show');
+  assert.equal(items[2].guideEntryRenderer.navigationEndpoint.playlistEditEndpoint.ytafQueueAction.action, 'page');
   assert.equal(extendGuide({ items: 'x' }, t), false);
 });
 

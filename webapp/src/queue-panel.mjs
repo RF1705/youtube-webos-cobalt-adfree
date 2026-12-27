@@ -1,6 +1,8 @@
-// Desktop-like playlist column for the local video queue. The selection is
+// The local video queue as a desktop-like playlist column beside the video, or
+// as a page of its own next to YouTube's left navigation. The selection is
 // virtual (no DOM focus), so YouTube's own spatial navigation is not disturbed.
 export const VISIBLE_ROWS = 7;
+export const PAGE_ROWS = 5;
 const REPEAT_MS = 110;
 const RELEASE_MS = 700;
 const OPEN_GUARD_MS = 500;
@@ -20,6 +22,7 @@ export function panelKey(event) {
 export function installQueuePanel({ win, queue, t }) {
   const doc = win.document;
   let root = null;
+  let page = false;
   let entries = [];
   let selectedId = null; // follows the video when the queue advances
   let selected = 0; // entries.length selects "Clear queue"
@@ -95,8 +98,17 @@ export function installQueuePanel({ win, queue, t }) {
     });
   }
 
+  // The navigation has a different width collapsed, expanded and per client.
+  function placePage() {
+    const rect = doc.querySelector('ytlr-guide-response')?.getBoundingClientRect?.();
+    const edge = rect ? rect.right : 0;
+    root.style.left = edge > 0 && edge < win.innerWidth * 0.4 ? `${Math.round(edge)}px` : '0';
+  }
+
   function render() {
     if (!root) return;
+    if (page) placePage();
+    const visible = page ? PAGE_ROWS : VISIBLE_ROWS;
     const current = queue.current();
     // The playing video leaves the queue only once playback is confirmed.
     entries = queue.entries().filter(entry => !current || entry.id !== current.id);
@@ -111,21 +123,23 @@ export function installQueuePanel({ win, queue, t }) {
     if (selected === entries.length) column = PLAY;
     const anchor = Math.min(selected, Math.max(0, entries.length - 1));
     if (anchor < first) first = anchor;
-    if (anchor >= first + VISIBLE_ROWS) first = anchor - VISIBLE_ROWS + 1;
-    first = Math.max(0, Math.min(first, entries.length - VISIBLE_ROWS));
+    if (anchor >= first + visible) first = anchor - visible + 1;
+    first = Math.max(0, Math.min(first, entries.length - visible));
 
     root.textContent = '';
     painted = [];
     const header = element('ytaf-queue-header', '', root);
-    element('ytaf-queue-next', entries.length ? `${t('next')}: ${entries[0].title}` : t('queue'), header);
-    element('ytaf-queue-count', entries.length ? `${t('queue')} (${entries.length})` : t('empty'), header);
-    if (current) videoRow(current, '▶', true);
-    entries.slice(first, first + VISIBLE_ROWS).forEach((entry, offset) => {
+    const count = `${t('queue')} (${entries.length})`;
+    const next = entries.length ? `${t('next')}: ${entries[0].title}` : '';
+    element('ytaf-queue-next', (page ? entries.length && count : next) || t('queue'), header);
+    element('ytaf-queue-count', entries.length ? (page ? next : count) : t('empty'), header);
+    if (current && !page) videoRow(current, '▶', true);
+    entries.slice(first, first + visible).forEach((entry, offset) => {
       const index = first + offset;
       const row = videoRow(entry, String(index + 1), false);
       const up = element('ytaf-queue-button ytaf-queue-up', '↑', row);
       const remove = element('ytaf-queue-button ytaf-queue-remove', '✕', row);
-      pointer(row, index, PLAY, () => queue.play(entry.id));
+      pointer(row, index, PLAY, () => play(entry));
       pointer(up, index, UP, () => queue.moveUp(entry.id));
       pointer(remove, index, REMOVE, () => queue.remove(entry.id));
       // Keep the row's own handler from switching the selection back.
@@ -148,22 +162,28 @@ export function installQueuePanel({ win, queue, t }) {
     render();
   }
 
+  function play(entry) {
+    if (page) close();
+    queue.play(entry.id);
+  }
+
   function activate() {
     const entry = entries[selected];
     if (entry && column === UP) queue.moveUp(entry.id);
     else if (entry && column === REMOVE) queue.remove(entry.id);
-    else if (entry) queue.play(entry.id);
+    else if (entry) play(entry);
     else if (entries.length) queue.clear();
   }
 
-  function open() {
-    if (root) return;
+  function open(asPage = false) {
+    if (root) close();
+    page = asPage;
     openedAt = now();
     selected = 0;
     selectedId = null;
     first = 0;
     column = PLAY;
-    root = element('ytaf-queue-panel', '');
+    root = element(page ? 'ytaf-queue-panel ytaf-queue-page' : 'ytaf-queue-panel', '');
     root.setAttribute('role', 'region');
     root.setAttribute('aria-label', t('queue'));
     root.addEventListener('wheel', event => {
@@ -228,6 +248,7 @@ export function installQueuePanel({ win, queue, t }) {
     if (key === 'up') move(-1);
     else if (key === 'down') move(1);
     else if (key === 'right') { if (selected < entries.length) column = Math.min(REMOVE, column + 1); paintSelection(); }
+    else if (key === 'left' && page && column === PLAY) close(); // back to the navigation
     else if (key === 'left') { column = Math.max(PLAY, column - 1); paintSelection(); }
     else if (key === 'ok') activate();
     else close();
@@ -238,6 +259,10 @@ export function installQueuePanel({ win, queue, t }) {
   doc.addEventListener('ytaf-ui-visibility-changed', event => {
     if (event.detail?.open) close();
   });
+  // A click into the navigation leaves the page.
+  win.addEventListener('mousedown', event => {
+    if (page && root && !root.contains(event.target)) close();
+  }, true);
   // Titles of videos outside the queue are known only once they are running.
   doc.addEventListener('playing', render, true);
   const panel = { open, close, isOpen, toggle: () => (root ? close() : open()) };

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { installQueuePanel, VISIBLE_ROWS } from '../src/queue-panel.mjs';
+import { installQueuePanel, PAGE_ROWS, VISIBLE_ROWS } from '../src/queue-panel.mjs';
 
 class Node {
   constructor() {
@@ -34,7 +34,8 @@ function setup(t, count = 3) {
     moveUp: id => { const i = entries.findIndex(entry => entry.id === id);
       if (i > 0) { const next = [...entries]; [next[i - 1], next[i]] = [next[i], next[i - 1]]; change(next); } },
     clear: () => change([]), bindPanel: value => { bound = value; } };
-  const win = { addEventListener: (name, fn) => { listeners[name] = fn; }, document: { body,
+  const win = { innerWidth: 1920, addEventListener: (name, fn) => { listeners[name] = fn; }, document: { body,
+    querySelector: () => ({ getBoundingClientRect: () => ({ right: 400 }) }),
     createElement: () => new Node(), addEventListener: (name, fn) => { docListeners[name] = fn; } } };
   const panel = installQueuePanel({ win, queue, t: key => key });
   // Returns whether the panel kept the event from YouTube.
@@ -123,4 +124,21 @@ test('selection never moves to "Clear queue" when the selected last video leaves
   p.press(OK);
   assert.deepEqual(p.played, ['id2', 'id1']);
   assert.equal(p.entries().length, 2);
+});
+
+test('page sits right of the navigation; Left returns there and playing leaves the page', t => {
+  const p = setup(t, 30);
+  p.panel.open(true);
+  const root = p.body.children[0];
+  assert.equal(root.style.left, '400px');
+  assert.equal(root.all('ytaf-queue-remove').length, PAGE_ROWS);
+  assert.equal(root.all('ytaf-queue-row--current').length, 0);
+  p.press(39); p.press(37);
+  assert.equal(p.panel.isOpen(), true);
+  p.press(37);
+  assert.equal(p.panel.isOpen(), false);
+  p.panel.open(true);
+  p.press(OK);
+  assert.deepEqual(p.played, ['id0']);
+  assert.equal(p.panel.isOpen(), false);
 });
