@@ -95,14 +95,6 @@ html.ytaf-oled-black body.WEB_PAGE_TYPE_WATCH ytlr-animated-overlay > div.ytaf-o
 }
 
 /*
- * Bottom scroll-fade scrim inside watch sidesheets (e.g. AI Mode / Ask panel).
- * Replaces YouTube's dark-gray #0F0F0F linear-gradient stops with pure black.
- */
-html.ytaf-oled-black body.WEB_PAGE_TYPE_WATCH ytlr-animated-overlay > div.ytaf-oled-watch-panel ytlr-item-section-renderer > div[idomkey="overflow-fade"] {
-  background-image: linear-gradient(to bottom, rgba(0, 0, 0, 0) 10.18%, rgba(0, 0, 0, 0.8) 36.79%, #000000 74.7%) !important;
-}
-
-/*
  * Only active with a detected visible sidesheet and an already opaque gray
  * backdrop. Changing just background-color preserves the existing video layer
  * geometry.

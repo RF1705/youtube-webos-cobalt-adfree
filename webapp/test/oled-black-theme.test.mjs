@@ -9,9 +9,12 @@ import {
   OLED_WATCH_PANEL_CLASS,
   OLED_WATCH_BACKDROP_CLASS,
   OLED_WATCH_PLAYER_MASK_CLASS,
+  OLED_WATCH_OVERFLOW_FADE_CLASS,
+  OLED_WATCH_OVERFLOW_FADE_GRADIENT,
   isOledWatchPanel,
   isVisibleOledWatchPanel,
   isOledWatchPlayerMask,
+  isOledWatchOverflowFade,
   applyOledBlackTheme,
   installOledBlackTheme
 } from '../src/oled-black-theme-controller.mjs';
@@ -236,8 +239,6 @@ test('oled-black-theme.css scopes every selector under html.ytaf-oled-black and 
       const isWatchSurfaceSelector =
         selector === 'html.ytaf-oled-black body.WEB_PAGE_TYPE_WATCH ytlr-animated-overlay > div.ytaf-oled-watch-panel' ||
         selector === 'html.ytaf-oled-black body.WEB_PAGE_TYPE_WATCH ytlr-app > ytlr-player-container.ytaf-oled-watch-backdrop';
-      const isWatchOverflowFadeSelector =
-        selector === 'html.ytaf-oled-black body.WEB_PAGE_TYPE_WATCH ytlr-animated-overlay > div.ytaf-oled-watch-panel ytlr-item-section-renderer > div[idomkey="overflow-fade"]';
       const isWatchPlayerMaskSelector =
         selector === 'html.ytaf-oled-black body.WEB_PAGE_TYPE_WATCH ytlr-player > div.ytaf-oled-watch-player-mask' ||
         selector === 'html.ytaf-oled-black body.WEB_PAGE_TYPE_WATCH ytlr-squeezeback-player-overlay > div.ytaf-oled-watch-player-mask';
@@ -245,18 +246,11 @@ test('oled-black-theme.css scopes every selector under html.ytaf-oled-black and 
         isAppUiSelector ||
           isNonPlaybackPageSelector ||
           isWatchSurfaceSelector ||
-          isWatchOverflowFadeSelector ||
           isWatchPlayerMaskSelector,
         `YouTube selector must be scoped to a non-playback page or an explicit watch sidesheet: ${selector}`
       );
       if (isWatchSurfaceSelector) {
         assert.match(bodyPart.trim(), /^background-color:\s*#000000\s*!important;$/);
-      }
-      if (isWatchOverflowFadeSelector) {
-        assert.match(
-          bodyPart.trim(),
-          /^background-image:\s*linear-gradient\(to bottom,\s*rgba\(0,\s*0,\s*0,\s*0\)\s*10\.18%,\s*rgba\(0,\s*0,\s*0,\s*0\.8\)\s*36\.79%,\s*#000000\s*74\.7%\)\s*!important;$/
-        );
       }
       if (isWatchPlayerMaskSelector) {
         assert.match(bodyPart.trim(), /^box-shadow:\s*0\s+0\s+0\s+1\.4rem\s+#000000\s*!important;$/);
@@ -372,14 +366,13 @@ test('OLED additions cover the account picker, subscription lists and watch side
   const account = 'html.ytaf-oled-black body.WEB_PAGE_TYPE_ACCOUNT_SELECTOR';
   const browse = 'html.ytaf-oled-black:not(.ytaf-oled-preview-playing) body.WEB_PAGE_TYPE_BROWSE';
   const watch = 'html.ytaf-oled-black body.WEB_PAGE_TYPE_WATCH ytlr-animated-overlay > div.ytaf-oled-watch-panel';
-  const overflowFade =
-    'html.ytaf-oled-black body.WEB_PAGE_TYPE_WATCH ytlr-animated-overlay > div.ytaf-oled-watch-panel ytlr-item-section-renderer > div[idomkey="overflow-fade"]';
   const backdrop = 'html.ytaf-oled-black body.WEB_PAGE_TYPE_WATCH ytlr-app > ytlr-player-container.ytaf-oled-watch-backdrop';
   const playerMask = 'html.ytaf-oled-black body.WEB_PAGE_TYPE_WATCH ytlr-player > div.ytaf-oled-watch-player-mask';
   const squeezebackMask =
     'html.ytaf-oled-black body.WEB_PAGE_TYPE_WATCH ytlr-squeezeback-player-overlay > div.ytaf-oled-watch-player-mask';
   const accounts = 'html.ytaf-oled-black body.WEB_PAGE_TYPE_ACCOUNTS';
   assert.doesNotMatch(css, /\.(?:QnUWQc|TYE3Ed)\b/, 'avoid obfuscated subscription selectors');
+  assert.equal(css.includes('overflow-fade'), false, 'overflow-fade is applied inline, not via dead stylesheet CSS');
   for (const selector of [
     accounts,
     accounts + ' #container',
@@ -398,11 +391,6 @@ test('OLED additions cover the account picker, subscription lists and watch side
     assert.match(declarations.get(selector) || '', /^background-color:\s*#000000\s*!important;$/, selector);
   }
 
-  assert.match(
-    declarations.get(overflowFade) || '',
-    /^background-image:\s*linear-gradient\(to bottom,\s*rgba\(0,\s*0,\s*0,\s*0\)\s*10\.18%,\s*rgba\(0,\s*0,\s*0,\s*0\.8\)\s*36\.79%,\s*#000000\s*74\.7%\)\s*!important;$/,
-    overflowFade
-  );
   for (const selector of [playerMask, squeezebackMask]) {
     assert.match(
       declarations.get(selector) || '',
@@ -411,7 +399,7 @@ test('OLED additions cover the account picker, subscription lists and watch side
     );
   }
 
-  const allowedWatchSelectors = new Set([watch, overflowFade, backdrop, playerMask, squeezebackMask]);
+  const allowedWatchSelectors = new Set([watch, backdrop, playerMask, squeezebackMask]);
   for (const selector of declarations.keys()) {
     if (selector.includes('ytlr-tv-secondary-nav-renderer') || selector.includes('ytVirtualListContainer') || selector.includes('ytLrTvBrowseRendererHost') ||
         selector.includes('ytLrTvSurfaceContentRendererContentHasOffsetInlineSearchBar')) {
@@ -821,5 +809,249 @@ test('watch tracking marks panels, sliding frame-0 submenus, backdrop and player
   assert.equal(playerMaskState.set.size, 0);
   assert.equal(squeezebackMaskState.set.size, 0);
   assert.equal(disconnected, true);
+  controller.dispose();
+});
+
+test('overflow-fade detector matches Cobalt unwrapped and standard 15,15,15 gradients and ignores non-gray fades', () => {
+  const view = {
+    getComputedStyle: (node) => node.computed
+  };
+  const makeFade = (backgroundImage, marked = false) => ({
+    computed: { backgroundImage },
+    classList: { contains: (cls) => marked && cls === OLED_WATCH_OVERFLOW_FADE_CLASS }
+  });
+
+  // Cobalt 25 unwrapped computed serialization
+  assert.equal(
+    isOledWatchOverflowFade(
+      makeFade('3.141593rad, rgba(15, 15, 15, 0) 10.18%, rgba(15, 15, 15, 0.8) 36.79%, rgb(15, 15, 15) 74.7%)'),
+      view,
+      false
+    ),
+    true
+  );
+  // Standard CSS serialization
+  assert.equal(
+    isOledWatchOverflowFade(
+      makeFade('linear-gradient(180deg, rgba(15, 15, 15, 0) 10.18%, rgb(15, 15, 15) 74.7%)'),
+      view,
+      false
+    ),
+    true
+  );
+  // Already-marked node showing our pure-black Cobalt serialization stays tracked
+  assert.equal(
+    isOledWatchOverflowFade(
+      makeFade('3.141593rad, rgba(0, 0, 0, 0) 10.18%, rgba(0, 0, 0, 0.8) 36.79%, rgb(0, 0, 0) 74.7%', true),
+      view,
+      true
+    ),
+    true
+  );
+  // Unmarked black gradient or non-gray gradient or none must be ignored
+  assert.equal(
+    isOledWatchOverflowFade(
+      makeFade('3.141593rad, rgba(0, 0, 0, 0) 10.18%, rgb(0, 0, 0) 74.7%', false),
+      view,
+      false
+    ),
+    false
+  );
+  assert.equal(
+    isOledWatchOverflowFade(
+      makeFade('linear-gradient(180deg, rgba(33, 33, 33, 0), rgb(33, 33, 33))'),
+      view,
+      false
+    ),
+    false
+  );
+  assert.equal(isOledWatchOverflowFade(makeFade('none'), view, false), false);
+});
+
+test('watch tracking applies inline overflow-fade gradient without loops, handles lazy insertion, and restores cleanly', () => {
+  const { configRead, configWrite, doc } = loadConfigModule();
+  const makeClassSet = () => {
+    const set = new Set();
+    return {
+      set,
+      classList: {
+        contains: (cls) => set.has(cls),
+        add: (cls) => set.add(cls),
+        remove: (cls) => set.delete(cls)
+      }
+    };
+  };
+
+  const makeFadeNode = (defaultComputedBg) => {
+    const cls = makeClassSet();
+    let inlineBg = '';
+    let inlinePriority = '';
+    let setCalls = 0;
+    let removeCalls = 0;
+    return {
+      localName: 'div',
+      classSet: cls.set,
+      classList: cls.classList,
+      closest: (sel) => (sel === 'ytlr-animated-overlay' ? panel : null),
+      style: {
+        setProperty(name, value, priority) {
+          if (name === 'background-image') {
+            setCalls += 1;
+            inlineBg = value;
+            inlinePriority = priority || '';
+          }
+        },
+        removeProperty(name) {
+          if (name === 'background-image') {
+            removeCalls += 1;
+            inlineBg = '';
+            inlinePriority = '';
+          }
+        },
+        getPropertyValue(name) {
+          return name === 'background-image' ? inlineBg : '';
+        },
+        getPropertyPriority(name) {
+          return name === 'background-image' ? inlinePriority : '';
+        }
+      },
+      get computedBackgroundImage() {
+        if (inlineBg) {
+          return '3.141593rad, rgba(0, 0, 0, 0) 10.18%, rgba(0, 0, 0, 0.8) 36.79%, rgb(0, 0, 0) 74.7%';
+        }
+        return defaultComputedBg;
+      },
+      get setCalls() { return setCalls; },
+      get removeCalls() { return removeCalls; }
+    };
+  };
+
+  const cobaltGrayFade =
+    '3.141593rad, rgba(15, 15, 15, 0) 10.18%, rgba(15, 15, 15, 0.8) 36.79%, rgb(15, 15, 15) 74.7%';
+  const initialFade = makeFadeNode(cobaltGrayFade);
+  const nonGrayFade = makeFadeNode('linear-gradient(180deg, rgba(40, 40, 40, 0), rgb(40, 40, 40))');
+  const lazyAnswerFade = makeFadeNode(cobaltGrayFade);
+
+  let activeFades = [initialFade, nonGrayFade];
+  let panelOpen = true;
+  const panelState = makeClassSet();
+  const panel = {
+    localName: 'div',
+    classList: panelState.classList,
+    closest: (sel) => (sel === 'ytlr-animated-overlay' ? panel : null),
+    getBoundingClientRect: () => ({
+      left: 1218, right: 1902, top: 0, bottom: 1080, width: 684, height: 1080
+    }),
+    querySelector: () => null,
+    querySelectorAll: (selector) =>
+      selector === 'ytlr-item-section-renderer > div[idomkey="overflow-fade"]' ? activeFades : []
+  };
+
+  let callback;
+  const frames = new Map();
+  let nextFrame = 0;
+  let scheduledCount = 0;
+  doc.defaultView = {
+    innerWidth: 1920,
+    innerHeight: 1080,
+    getComputedStyle: (node) => {
+      if (node === panel) {
+        return {
+          backgroundColor: panelState.set.has(OLED_WATCH_PANEL_CLASS) ? 'rgb(0, 0, 0)' : 'rgb(15, 15, 15)',
+          opacity: '1'
+        };
+      }
+      return { backgroundImage: node.computedBackgroundImage };
+    },
+    addEventListener() {},
+    removeEventListener() {},
+    requestAnimationFrame(fn) {
+      scheduledCount += 1;
+      frames.set(++nextFrame, fn);
+      return nextFrame;
+    },
+    cancelAnimationFrame(id) { frames.delete(id); },
+    MutationObserver: class {
+      constructor(fn) { callback = fn; }
+      observe() {}
+      disconnect() {}
+    }
+  };
+  doc.querySelectorAll = (selector) => {
+    if (selector === 'ytlr-animated-overlay > div') return panelOpen ? [panel] : [];
+    return [];
+  };
+  function flush() {
+    for (const [id, fn] of frames) {
+      frames.delete(id);
+      fn();
+    }
+  }
+
+  const controller = installOledBlackTheme({ readConfig: configRead, doc });
+  configWrite(OLED_BLACK_THEME_CONFIG_KEY, true);
+  doc.body.classList.remove('WEB_PAGE_TYPE_BROWSE');
+  doc.body.classList.add('WEB_PAGE_TYPE_WATCH');
+  callback([{ target: doc.body, type: 'attributes' }]);
+  flush();
+
+  // Applies exact inline !important black gradient to 15,15,15 fade and ignores non-gray fade.
+  assert.equal(initialFade.style.getPropertyValue('background-image'), OLED_WATCH_OVERFLOW_FADE_GRADIENT);
+  assert.equal(initialFade.style.getPropertyPriority('background-image'), 'important');
+  assert.equal(initialFade.classSet.has(OLED_WATCH_OVERFLOW_FADE_CLASS), true);
+  assert.equal(initialFade.setCalls, 1);
+  assert.equal(nonGrayFade.style.getPropertyValue('background-image'), '');
+  assert.equal(nonGrayFade.classSet.has(OLED_WATCH_OVERFLOW_FADE_CLASS), false);
+  assert.equal(nonGrayFade.setCalls, 0);
+
+  // Self-triggered attribute mutations on the already-applied fade must not schedule a feedback loop.
+  const beforeSelfMutation = scheduledCount;
+  callback([{ target: initialFade, type: 'attributes' }]);
+  assert.equal(scheduledCount, beforeSelfMutation);
+  assert.equal(initialFade.setCalls, 1);
+
+  // Lazily inserted overflow-fade node inside the open panel (e.g., AI answer view) is handled cleanly,
+  // while the replaced previous fade is restored and the already-applied node is not re-written.
+  activeFades = [initialFade, lazyAnswerFade];
+  callback([{ target: panel, type: 'childList', addedNodes: [lazyAnswerFade], removedNodes: [] }]);
+  flush();
+  assert.equal(initialFade.setCalls, 1);
+  assert.equal(lazyAnswerFade.style.getPropertyValue('background-image'), OLED_WATCH_OVERFLOW_FADE_GRADIENT);
+  assert.equal(lazyAnswerFade.style.getPropertyPriority('background-image'), 'important');
+  assert.equal(lazyAnswerFade.classSet.has(OLED_WATCH_OVERFLOW_FADE_CLASS), true);
+  assert.equal(lazyAnswerFade.setCalls, 1);
+
+  // Closing the watch panel restores inline background-image and removes marker class.
+  panelOpen = false;
+  callback([{ target: doc.body, type: 'attributes' }]);
+  flush();
+  assert.equal(initialFade.style.getPropertyValue('background-image'), '');
+  assert.equal(initialFade.classSet.has(OLED_WATCH_OVERFLOW_FADE_CLASS), false);
+  assert.equal(lazyAnswerFade.style.getPropertyValue('background-image'), '');
+  assert.equal(lazyAnswerFade.classSet.has(OLED_WATCH_OVERFLOW_FADE_CLASS), false);
+
+  // Re-opening applies again, and navigating to Shorts cleans up.
+  panelOpen = true;
+  callback([{ target: doc.body, type: 'attributes' }]);
+  flush();
+  assert.equal(lazyAnswerFade.classSet.has(OLED_WATCH_OVERFLOW_FADE_CLASS), true);
+  doc.body.classList.remove('WEB_PAGE_TYPE_WATCH');
+  doc.body.classList.add('WEB_PAGE_TYPE_SHORTS');
+  callback([{ target: doc.body, type: 'attributes' }]);
+  flush();
+  assert.equal(lazyAnswerFade.style.getPropertyValue('background-image'), '');
+  assert.equal(lazyAnswerFade.classSet.has(OLED_WATCH_OVERFLOW_FADE_CLASS), false);
+
+  // Returning to Watch re-applies, and turning OLED Care Mode off cleanly restores.
+  doc.body.classList.remove('WEB_PAGE_TYPE_SHORTS');
+  doc.body.classList.add('WEB_PAGE_TYPE_WATCH');
+  callback([{ target: doc.body, type: 'attributes' }]);
+  flush();
+  assert.equal(lazyAnswerFade.classSet.has(OLED_WATCH_OVERFLOW_FADE_CLASS), true);
+  configWrite(OLED_BLACK_THEME_CONFIG_KEY, false);
+  assert.equal(lazyAnswerFade.style.getPropertyValue('background-image'), '');
+  assert.equal(lazyAnswerFade.classSet.has(OLED_WATCH_OVERFLOW_FADE_CLASS), false);
+  assert.ok(lazyAnswerFade.removeCalls >= 3);
+
   controller.dispose();
 });

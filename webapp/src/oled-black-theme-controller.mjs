@@ -79,9 +79,14 @@ export function syncOledPreviewState(enabled, doc) {
 export const OLED_WATCH_PANEL_CLASS = 'ytaf-oled-watch-panel';
 export const OLED_WATCH_BACKDROP_CLASS = 'ytaf-oled-watch-backdrop';
 export const OLED_WATCH_PLAYER_MASK_CLASS = 'ytaf-oled-watch-player-mask';
+export const OLED_WATCH_OVERFLOW_FADE_CLASS = 'ytaf-oled-watch-overflow-fade';
+export const OLED_WATCH_OVERFLOW_FADE_GRADIENT =
+  'linear-gradient(180deg, rgba(0, 0, 0, 0) 10.18%, rgba(0, 0, 0, 0.8) 36.79%, rgb(0, 0, 0) 74.7%)';
 
 const WATCH_PLAYER_MASK_SELECTOR =
   'ytlr-player > div, ytlr-squeezeback-player-overlay > div';
+const WATCH_OVERFLOW_FADE_SELECTOR =
+  'ytlr-item-section-renderer > div[idomkey="overflow-fade"]';
 
 function isWatchPage(doc) {
   return Boolean(doc.body && doc.body.classList.contains('WEB_PAGE_TYPE_WATCH') &&
@@ -163,11 +168,81 @@ export function isOledWatchPlayerMask(node, view, isMarked) {
   return alreadyMarked && shadow.indexOf('rgb(0, 0, 0)') !== -1;
 }
 
+export function isOledWatchOverflowFade(node, view, isMarked) {
+  if (!node || !view || typeof view.getComputedStyle !== 'function') {
+    return false;
+  }
+  const style = view.getComputedStyle(node);
+  const bgImage = style && typeof style.backgroundImage === 'string'
+    ? style.backgroundImage
+    : '';
+  if (!bgImage || bgImage === 'none') {
+    return false;
+  }
+  // Matches both standard CSS linear-gradient(...) and Cobalt 25's unwrapped
+  // computed serialization (e.g. "3.141593rad, rgba(15, 15, 15, 0) ...").
+  if (bgImage.indexOf('15, 15, 15') !== -1) {
+    return true;
+  }
+  const alreadyMarked = Boolean(
+    isMarked ||
+    (node.classList && node.classList.contains(OLED_WATCH_OVERFLOW_FADE_CLASS))
+  );
+  return alreadyMarked && bgImage.indexOf('0, 0, 0') !== -1;
+}
+
+function hasAppliedOverflowFade(node, view) {
+  if (!node || !node.style || typeof node.style.getPropertyValue !== 'function') {
+    return false;
+  }
+  if (!node.classList || !node.classList.contains(OLED_WATCH_OVERFLOW_FADE_CLASS)) {
+    return false;
+  }
+  const inlineValue = node.style.getPropertyValue('background-image');
+  if (!inlineValue) {
+    return false;
+  }
+  if (typeof node.style.getPropertyPriority === 'function' &&
+      node.style.getPropertyPriority('background-image') !== 'important') {
+    return false;
+  }
+  const style = view && typeof view.getComputedStyle === 'function'
+    ? view.getComputedStyle(node)
+    : null;
+  const bgImage = style && typeof style.backgroundImage === 'string'
+    ? style.backgroundImage
+    : '';
+  return bgImage.indexOf('15, 15, 15') === -1 && bgImage.indexOf('0, 0, 0') !== -1;
+}
+
+function applyOverflowFade(node) {
+  if (node && node.style && typeof node.style.setProperty === 'function') {
+    node.style.setProperty(
+      'background-image',
+      OLED_WATCH_OVERFLOW_FADE_GRADIENT,
+      'important'
+    );
+  }
+  if (node && node.classList) {
+    node.classList.add(OLED_WATCH_OVERFLOW_FADE_CLASS);
+  }
+}
+
+function clearOverflowFade(node) {
+  if (node && node.style && typeof node.style.removeProperty === 'function') {
+    node.style.removeProperty('background-image');
+  }
+  if (node && node.classList) {
+    node.classList.remove(OLED_WATCH_OVERFLOW_FADE_CLASS);
+  }
+}
+
 function installWatchPanelTracking(doc) {
   const view = doc.defaultView;
   const marked = new Set();
   const backdrops = new Set();
   const playerMasks = new Set();
+  const overflowFades = new Set();
   let observer = null;
   let frame = null;
   let enabled = false;
@@ -179,6 +254,14 @@ function installWatchPanelTracking(doc) {
     backdrops.clear();
     for (const mask of playerMasks) mask.classList.remove(OLED_WATCH_PLAYER_MASK_CLASS);
     playerMasks.clear();
+    for (const fade of overflowFades) clearOverflowFade(fade);
+    overflowFades.clear();
+  }
+
+  function hasTrackedWatchNodes() {
+    return Boolean(
+      marked.size || backdrops.size || playerMasks.size || overflowFades.size
+    );
   }
 
   function syncBackdrops(hasVisiblePanel) {
@@ -226,6 +309,33 @@ function installWatchPanelTracking(doc) {
     for (const mask of next) playerMasks.add(mask);
   }
 
+  function syncOverflowFades(hasVisiblePanel) {
+    const next = new Set();
+    if (hasVisiblePanel) {
+      // On Cobalt 25 TVHTML5, div[idomkey="overflow-fade"] ignores stylesheet
+      // background-image overrides; set the explicit pure-black gradient inline
+      // with !important and skip already-applied nodes to prevent observer loops.
+      for (const panel of marked) {
+        if (typeof panel.querySelectorAll !== 'function') continue;
+        for (const fade of panel.querySelectorAll(WATCH_OVERFLOW_FADE_SELECTOR)) {
+          if (isOledWatchOverflowFade(fade, view, overflowFades.has(fade))) {
+            next.add(fade);
+          }
+        }
+      }
+    }
+    for (const fade of overflowFades) {
+      if (!next.has(fade)) clearOverflowFade(fade);
+    }
+    for (const fade of next) {
+      if (!overflowFades.has(fade) || !hasAppliedOverflowFade(fade, view)) {
+        applyOverflowFade(fade);
+      }
+    }
+    overflowFades.clear();
+    for (const fade of next) overflowFades.add(fade);
+  }
+
   function scan() {
     if (!enabled || !isWatchPage(doc) || !view) {
       clear();
@@ -250,11 +360,12 @@ function installWatchPanelTracking(doc) {
     for (const panel of next) marked.add(panel);
     syncBackdrops(hasVisiblePanel);
     syncPlayerMasks(hasVisiblePanel);
+    syncOverflowFades(hasVisiblePanel);
   }
 
   function schedule() {
     if (!enabled ||
-        (!isWatchPage(doc) && !marked.size && !backdrops.size && !playerMasks.size) ||
+        (!isWatchPage(doc) && !hasTrackedWatchNodes()) ||
         frame !== null) {
       return;
     }
@@ -271,6 +382,11 @@ function installWatchPanelTracking(doc) {
   function relevantMutation(record) {
     if (record.target === doc.body) return true;
     const target = record.target;
+    if (record.type === 'attributes' &&
+        overflowFades.has(target) &&
+        hasAppliedOverflowFade(target, view)) {
+      return false;
+    }
     if (target.closest && target.closest('ytlr-animated-overlay')) return true;
     if (marked.size &&
         (target.localName === 'ytlr-player-container' ||
@@ -317,7 +433,7 @@ function installWatchPanelTracking(doc) {
     if (!view || !doc.documentElement) return;
     if (typeof view.MutationObserver === 'function') {
       observer = new view.MutationObserver((records) => {
-        if ((!isWatchPage(doc) && !marked.size && !backdrops.size && !playerMasks.size) ||
+        if ((!isWatchPage(doc) && !hasTrackedWatchNodes()) ||
             !records.some(relevantMutation)) return;
         schedule();
       });
