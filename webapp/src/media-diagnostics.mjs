@@ -142,6 +142,8 @@ export function installMediaDiagnostics(win, log = (line) => {
   if (!win) return null;
   const seen = new Set();
   const seenEme = new Set();
+  // The player is polled, so the same response keeps coming back.
+  const inspected = typeof WeakSet === 'function' ? new WeakSet() : null;
   function emit(event, data) {
     try {
       const line = PREFIX + ' ' + event + ' ' + JSON.stringify(data);
@@ -169,6 +171,10 @@ export function installMediaDiagnostics(win, log = (line) => {
               (!response.playabilityStatus && !response.streamingData)) continue;
           const status = safeToken(response.playabilityStatus?.status);
           const data = response.streamingData;
+          if (inspected && data && typeof data === 'object') {
+            if (inspected.has(data)) continue;
+            inspected.add(data);
+          }
           const formats = Array.isArray(data?.formats) ? data.formats : [];
           const adaptive = Array.isArray(data?.adaptiveFormats) ? data.adaptiveFormats : [];
           emit('player-response', {
