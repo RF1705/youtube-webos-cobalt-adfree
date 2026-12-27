@@ -3,6 +3,7 @@ import { queueText } from './languages/queue.mjs';
 import { rememberChannel } from './sponsorblock-policy.mjs';
 import { installMediaDiagnostics } from './media-diagnostics.mjs';
 import { installDeArrowPreload } from './dearrow-preload.js';
+import { installOriginalTitlesPreload } from './original-titles-responses.mjs';
 import { configRead } from './config.js';
 import { applyNonDolbyGain, NON_DOLBY_GAIN_KEY } from './non-dolby-gain.mjs';
 import { installPlaybackSpeedCapabilities } from './playback-speed-capabilities.mjs';
@@ -42,6 +43,7 @@ installStartupSoundBlocker(window, () => {
 });
 installDeepLinkHook(window);
 installDeArrowPreload();
+installOriginalTitlesPreload(window, configRead);
 try {
   installVideoQueue(window, queueText);
 } catch (error) {
@@ -313,6 +315,20 @@ if (!window.__ytafPreloadExecuted) {
             window.__ytafDeArrowResponse(value);
           } catch (error) {
             console.warn('[DeArrow] response processing failed', error);
+          }
+        }
+
+        if (
+          typeof window.__ytafOriginalTitlesResponse === 'function' &&
+          configRead('enableOriginalVideoTitles')
+        ) {
+          try {
+            window.__ytafOriginalTitlesResponse(value);
+          } catch (error) {
+            console.warn(
+              '[ytaf original-titles] response processing failed',
+              error
+            );
           }
         }
 

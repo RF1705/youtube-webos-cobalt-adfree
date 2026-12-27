@@ -14,6 +14,10 @@ import {
   isElementVisibleInViewport,
   parseRetryAfterMs
 } from '../src/original-titles.mjs';
+import {
+  createOriginalTitlesResponseBridge,
+  installOriginalTitlesPreload
+} from '../src/original-titles-responses.mjs';
 
 function createFakeClock(initialNow = 10000) {
   let current = initialNow;
@@ -642,7 +646,7 @@ test('DOM replacement preserves text node, supports yt-lockup-view-model & watch
   });
   const watchHost = {
     querySelectorAll(sel) {
-      return sel === 'yt-formatted-string' ? [watchButtonTextEl, watchTitleEl] : [];
+      return sel.includes('yt-formatted-string') ? [watchButtonTextEl, watchTitleEl] : [];
     }
   };
 
@@ -1018,4 +1022,412 @@ test('real dearrow/index.js title-status hooks coordinate cleanly with installOr
 
   controller.dispose();
 });
+
+test('Cobalt 25 Search yt-lockup-view-model extracts videoId from thumbnail image and mutates yt-core-attributed-string', async () => {
+  const titleEl1 = createTextNodeHost("J'ai recréé des jeux vidéo dans la vraie vie !");
+  const thumbImage1 = {
+    style: {
+      backgroundImage: 'url("https://i.ytimg.com/vi/0e3GPea1Tyg/hqdefault.jpg")'
+    }
+  };
+  const lockup1 = {
+    localName: 'yt-lockup-view-model',
+    tagName: 'YT-LOCKUP-VIEW-MODEL',
+    isConnected: true,
+    getBoundingClientRect: () => ({ top: 100, bottom: 320, left: 60, right: 440, width: 380, height: 220 }),
+    getAttribute: () => null,
+    querySelector(sel) {
+      if (sel === 'yt-lockup-metadata-view-model > yt-core-attributed-string') return titleEl1;
+      if (sel === 'thumbnail image') return thumbImage1;
+      return null;
+    },
+    querySelectorAll() {
+      return [];
+    }
+  };
+
+  // Second lockup where videoId comes from __instance.props.data.contentId before thumbnail paints.
+  const titleEl2 = createTextNodeHost('Le dernier à quitter cette villa peut la garder');
+  const lockup2 = {
+    localName: 'yt-lockup-view-model',
+    tagName: 'YT-LOCKUP-VIEW-MODEL',
+    isConnected: true,
+    __instance: {
+      props: {
+        data: {
+          contentType: 'LOCKUP_CONTENT_TYPE_VIDEO',
+          contentId: 'mrBeast0002'
+        }
+      }
+    },
+    getBoundingClientRect: () => ({ top: 100, bottom: 320, left: 480, right: 860, width: 380, height: 220 }),
+    getAttribute: () => null,
+    querySelector(sel) {
+      if (sel === 'yt-lockup-metadata-view-model > yt-core-attributed-string') return titleEl2;
+      return null;
+    },
+    querySelectorAll() {
+      return [];
+    }
+  };
+
+  const env = createDomEnvironment({
+    tiles: [lockup1, lockup2],
+    config: { enableOriginalVideoTitles: true }
+  });
+
+  const fetched = [];
+  const controller = installOriginalVideoTitles({
+    readConfig: (k) => env.state[k],
+    doc: env.doc,
+    win: env.win,
+    scanDebounceMs: 0,
+    requestOembed(_url, { videoId }) {
+      fetched.push(videoId);
+      const map = {
+        '0e3GPea1Tyg': '$456,000 Squid Game In Real Life!',
+        mrBeast0002: 'Last To Leave This House Keeps It'
+      };
+      return {
+        promise: Promise.resolve({ ok: true, status: 200, title: map[videoId] }),
+        abort() {}
+      };
+    }
+  });
+
+  await flushMicrotasks();
+  assert.deepEqual(fetched, ['0e3GPea1Tyg', 'mrBeast0002']);
+  assert.equal(titleEl1.textContent, '$456,000 Squid Game In Real Life!');
+  assert.equal(titleEl1.firstChild, titleEl1._textNode, 'Must preserve single text node');
+  assert.equal(titleEl2.textContent, 'Last To Leave This House Keeps It');
+
+  // Toggle OFF restores French titles cleanly.
+  env.setConfig('enableOriginalVideoTitles', false);
+  assert.equal(titleEl1.textContent, "J'ai recréé des jeux vidéo dans la vraie vie !");
+  assert.equal(titleEl2.textContent, 'Le dernier à quitter cette villa peut la garder');
+
+  controller.dispose();
+});
+
+test('playlist and mix tiles are excluded by contentId/contentType guard even when thumbnail carries a videoId', () => {
+  const playlistTile = createFakeTile({
+    videoId: '0e3GPea1Tyg',
+    title: 'My Favorite Playlist'
+  });
+  playlistTile.__instance = {
+    props: {
+      data: {
+        contentId: 'PL1234567890abcdef'
+      }
+    }
+  };
+  assert.equal(extractTileInfo(playlistTile), null);
+
+  const mixLockup = {
+    localName: 'yt-lockup-view-model',
+    tagName: 'YT-LOCKUP-VIEW-MODEL',
+    __instance: {
+      props: {
+        data: {
+          contentType: 'LOCKUP_CONTENT_TYPE_PLAYLIST',
+          contentId: 'RD0e3GPea1Tyg'
+        }
+      }
+    },
+    getAttribute: () => null,
+    querySelector(sel) {
+      if (sel === 'yt-lockup-metadata-view-model > yt-core-attributed-string') {
+        return createTextNodeHost('Mix - MrBeast');
+      }
+      if (sel === 'thumbnail image') {
+        return { style: { backgroundImage: 'url("https://i.ytimg.com/vi/0e3GPea1Tyg/hqdefault.jpg")' } };
+      }
+      return null;
+    },
+    querySelectorAll: () => []
+  };
+  assert.equal(extractTileInfo(mixLockup), null);
+});
+
+test('array-like MutationObserver records and Cobalt 25 watch yt-core-attributed-string work cleanly', async () => {
+  const watchChannelEl = createTextNodeHost('MrBeast', {
+    closestFn: (sel) => (sel.includes('ytlr-channel-renderer') ? {} : null)
+  });
+  const watchFactoidEl = createTextNodeHost('100M views', {
+    closestFn: (sel) => (sel.includes('ytlr-factoid-renderer') ? {} : null)
+  });
+  const watchTitleEl = createTextNodeHost('Titre Watch FR');
+  const watchHost = {
+    querySelectorAll(sel) {
+      return sel.includes('yt-core-attributed-string')
+        ? [watchChannelEl, watchFactoidEl, watchTitleEl]
+        : [];
+    }
+  };
+
+  const env = createDomEnvironment({
+    tiles: [],
+    watchHosts: [watchHost],
+    isWatch: true,
+    hash: '#/watch?v=watchC25001',
+    config: { enableOriginalVideoTitles: true }
+  });
+
+  const fetched = [];
+  const controller = installOriginalVideoTitles({
+    readConfig: (k) => env.state[k],
+    doc: env.doc,
+    win: env.win,
+    scanDebounceMs: 0,
+    requestOembed(_url, { videoId }) {
+      fetched.push(videoId);
+      return {
+        promise: Promise.resolve({ ok: true, status: 200, title: `Original ${videoId}` }),
+        abort() {}
+      };
+    }
+  });
+
+  await flushMicrotasks();
+  assert.equal(watchTitleEl.textContent, 'Original watchC25001');
+  assert.equal(watchChannelEl.textContent, 'MrBeast');
+  assert.equal(watchFactoidEl.textContent, '100M views');
+
+  // Add a new Cobalt 25 lockup and deliver a non-Array array-like MutationRecordList.
+  const lateTitleEl = createTextNodeHost('Titre Tardif');
+  env.tiles.push({
+    localName: 'yt-lockup-view-model',
+    tagName: 'YT-LOCKUP-VIEW-MODEL',
+    isConnected: true,
+    getBoundingClientRect: () => ({ top: 100, bottom: 300, left: 0, right: 300, width: 300, height: 200 }),
+    getAttribute: () => null,
+    querySelector(sel) {
+      if (sel === 'yt-lockup-metadata-view-model > yt-core-attributed-string') return lateTitleEl;
+      if (sel === 'thumbnail image') {
+        return { style: { backgroundImage: 'url("https://i.ytimg.com/vi/lateVid0001/hqdefault.jpg")' } };
+      }
+      return null;
+    },
+    querySelectorAll: () => []
+  });
+
+  const arrayLikeRecords = { 0: { target: env.doc.body }, length: 1 };
+  assert.equal(Array.isArray(arrayLikeRecords), false);
+  env.getActiveObservers()[0].trigger(arrayLikeRecords);
+  await flushMicrotasks();
+
+  assert.equal(lateTitleEl.textContent, 'Original lateVid0001');
+  assert.deepEqual(fetched, ['watchC25001', 'lateVid0001']);
+
+  controller.dispose();
+});
+
+test('InnerTube tileRenderer and lockupViewModel response patching respects opt-in, cache, DeArrow precedence, and unpatchResponses', async () => {
+  const state = {
+    enableOriginalVideoTitles: false,
+    enableDeArrow: true,
+    enableDeArrowTitles: true
+  };
+  const deArrowStatus = new Map([
+    ['crowdResp01', 'crowdsourced'],
+    ['tileResp002', 'none'],
+    ['lockResp003', 'none']
+  ]);
+
+  const win = {
+    __ytafDeArrowTitleStatus: (id) => deArrowStatus.get(id) || 'none'
+  };
+
+  const bridge = createOriginalTitlesResponseBridge({
+    win,
+    readConfig: (k) => state[k]
+  });
+
+  const makeBrowseResponse = () => ({
+    contents: {
+      sectionListRenderer: {
+        contents: [
+          {
+            tileRenderer: {
+              contentType: 'TILE_CONTENT_TYPE_VIDEO',
+              contentId: 'tileResp002',
+              metadata: {
+                tileMetadataRenderer: {
+                  title: { runs: [{ text: 'Titre ' }, { text: 'Tuile' }] }
+                }
+              }
+            }
+          },
+          {
+            lockupViewModel: {
+              contentType: 'LOCKUP_CONTENT_TYPE_VIDEO',
+              contentId: 'lockResp003',
+              metadata: {
+                lockupMetadataViewModel: {
+                  title: { content: 'Titre Recherche Lockup' }
+                }
+              }
+            }
+          },
+          {
+            lockupViewModel: {
+              contentType: 'LOCKUP_CONTENT_TYPE_VIDEO',
+              contentId: 'crowdResp01',
+              metadata: {
+                lockupMetadataViewModel: {
+                  title: { content: 'DeArrow Crowdsourced Title' }
+                }
+              }
+            }
+          },
+          {
+            lockupViewModel: {
+              contentType: 'LOCKUP_CONTENT_TYPE_PLAYLIST',
+              contentId: 'PLplaylist0001',
+              metadata: {
+                lockupMetadataViewModel: {
+                  title: { content: 'Playlist Title' }
+                }
+              }
+            }
+          }
+        ]
+      }
+    }
+  });
+
+  // 1. Disabled -> strictly zero work, zero tracked tiles, zero mutations.
+  const disabledResp = makeBrowseResponse();
+  assert.deepEqual(bridge.processResponse(disabledResp), []);
+  assert.equal(bridge.getStats().trackedVideos, 0);
+  assert.equal(
+    disabledResp.contents.sectionListRenderer.contents[1].lockupViewModel.metadata
+      .lockupMetadataViewModel.title.content,
+    'Titre Recherche Lockup'
+  );
+
+  // 2. Enabled -> collects video tiles (skipping playlist) and patches once titles resolve.
+  state.enableOriginalVideoTitles = true;
+  const resp1 = makeBrowseResponse();
+  const discovered = bridge.processResponse(resp1);
+  assert.deepEqual(discovered, ['tileResp002', 'lockResp003', 'crowdResp01']);
+
+  // Applying title for DeArrow-owned video is skipped.
+  assert.equal(bridge.applyTitle('crowdResp01', 'Should Not Overwrite'), 0);
+  assert.equal(
+    resp1.contents.sectionListRenderer.contents[2].lockupViewModel.metadata
+      .lockupMetadataViewModel.title.content,
+    'DeArrow Crowdsourced Title'
+  );
+
+  // Applying titles for tileRenderer (runs) and lockupViewModel (content).
+  assert.equal(bridge.applyTitle('tileResp002', 'Original Tile Title'), 1);
+  assert.equal(bridge.applyTitle('lockResp003', 'Original Lockup Title'), 1);
+
+  const tileTitle1 =
+    resp1.contents.sectionListRenderer.contents[0].tileRenderer.metadata
+      .tileMetadataRenderer.title;
+  assert.equal(tileTitle1.simpleText, 'Original Tile Title');
+  assert.equal(tileTitle1.runs, undefined);
+
+  const lockupTitle1 =
+    resp1.contents.sectionListRenderer.contents[1].lockupViewModel.metadata
+      .lockupMetadataViewModel.title;
+  assert.equal(lockupTitle1.content, 'Original Lockup Title');
+
+  // 3. Newly parsed response gets cached titles applied IMMEDIATELY (zero flicker on back/nav).
+  const resp2 = makeBrowseResponse();
+  bridge.processResponse(resp2);
+  assert.equal(
+    resp2.contents.sectionListRenderer.contents[0].tileRenderer.metadata
+      .tileMetadataRenderer.title.simpleText,
+    'Original Tile Title'
+  );
+  assert.equal(
+    resp2.contents.sectionListRenderer.contents[1].lockupViewModel.metadata
+      .lockupMetadataViewModel.title.content,
+    'Original Lockup Title'
+  );
+  assert.equal(
+    resp2.contents.sectionListRenderer.contents[2].lockupViewModel.metadata
+      .lockupMetadataViewModel.title.content,
+    'DeArrow Crowdsourced Title'
+  );
+
+  // 4. unpatchResponses cleanly restores exact original runs/content on toggle-off.
+  const restored = bridge.unpatchResponses();
+  assert.equal(restored, 4);
+  assert.equal(tileTitle1.simpleText, undefined);
+  assert.deepEqual(tileTitle1.runs, [{ text: 'Titre ' }, { text: 'Tuile' }]);
+  assert.equal(lockupTitle1.content, 'Titre Recherche Lockup');
+  assert.equal(
+    resp2.contents.sectionListRenderer.contents[1].lockupViewModel.metadata
+      .lockupMetadataViewModel.title.content,
+    'Titre Recherche Lockup'
+  );
+  assert.equal(bridge.getStats().trackedVideos, 0);
+
+  // 5. End-to-end toggle-off via installOriginalVideoTitles calls bridge.unpatchResponses().
+  const env = createDomEnvironment({
+    tiles: [
+      {
+        localName: 'yt-lockup-view-model',
+        tagName: 'YT-LOCKUP-VIEW-MODEL',
+        isConnected: true,
+        getBoundingClientRect: () => ({ top: 100, bottom: 300, left: 0, right: 300, width: 300, height: 200 }),
+        getAttribute: () => null,
+        querySelector(sel) {
+          if (sel === 'yt-lockup-metadata-view-model > yt-core-attributed-string') {
+            return createTextNodeHost('Titre Recherche Lockup');
+          }
+          if (sel === 'thumbnail image') {
+            return { style: { backgroundImage: 'url("https://i.ytimg.com/vi/lockResp003/hqdefault.jpg")' } };
+          }
+          return null;
+        },
+        querySelectorAll: () => []
+      }
+    ],
+    config: { enableOriginalVideoTitles: true }
+  });
+  const preloadBridge = installOriginalTitlesPreload(env.win, (k) => env.state[k]);
+  const resp3 = makeBrowseResponse();
+  env.win.__ytafOriginalTitlesResponse(resp3);
+
+  const controller = installOriginalVideoTitles({
+    readConfig: (k) => env.state[k],
+    doc: env.doc,
+    win: env.win,
+    scanDebounceMs: 0,
+    requestOembed: () => ({
+      promise: Promise.resolve({ ok: true, status: 200, title: 'Original Lockup Live' }),
+      abort() {}
+    })
+  });
+
+  await flushMicrotasks();
+  assert.equal(
+    resp3.contents.sectionListRenderer.contents[1].lockupViewModel.metadata
+      .lockupMetadataViewModel.title.content,
+    'Original Lockup Live'
+  );
+
+  // Toggle OFF reverts both DOM and InnerTube response object!
+  env.setConfig('enableOriginalVideoTitles', false);
+  assert.equal(
+    resp3.contents.sectionListRenderer.contents[1].lockupViewModel.metadata
+      .lockupMetadataViewModel.title.content,
+    'Titre Recherche Lockup'
+  );
+  assert.equal(preloadBridge.getStats().patchedTiles, 0);
+
+  controller.dispose();
+
+  // Verify adblock-preload.js wires installOriginalTitlesPreload and gates on enableOriginalVideoTitles.
+  const preloadSrc = readFileSync(new URL('../src/adblock-preload.js', import.meta.url), 'utf8');
+  assert.match(preloadSrc, /installOriginalTitlesPreload/);
+  assert.match(preloadSrc, /configRead\('enableOriginalVideoTitles'\)/);
+  assert.match(preloadSrc, /window\.__ytafOriginalTitlesResponse\(value\)/);
+});
+
 

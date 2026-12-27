@@ -11,7 +11,7 @@ export const DEFAULT_SCAN_DEBOUNCE_MS = 120;
 
 const VIDEO_ID_EXACT_RE = /^[A-Za-z0-9_-]{11}$/;
 const VIDEO_ID_IN_URL_RE =
-  /(?:\/vi(?:_webp)?\/|\/shorts\/|[?&#](?:v|videoID)=)([A-Za-z0-9_-]{11})(?=[/?&#.]|$)/;
+  /(?:\/vi(?:_webp)?\/|\/shorts\/|[?&;#](?:v|videoID)=)([A-Za-z0-9_-]{11})(?=[/?&#.;]|$)/;
 const BACKGROUND_URL_RE = /url\(["']?([^"')]+)["']?\)/;
 const OEMBED_ENDPOINT = 'https://www.youtube.com/oembed?format=json&url=';
 const WATCH_URL_PREFIX = 'https://www.youtube.com/watch?v=';
@@ -103,6 +103,13 @@ function extractVideoIdFromThumbContainer(thumbEl, thumbOwnerFn) {
       return fromBg;
     }
   }
+  const directSrc = thumbEl.src || getAttr(thumbEl, 'src') || getAttr(thumbEl, 'href') || '';
+  if (directSrc) {
+    const fromDirect = extractVideoIdFromUrl(directSrc, thumbOwnerFn);
+    if (fromDirect) {
+      return fromDirect;
+    }
+  }
   if (typeof thumbEl.querySelector === 'function') {
     const img = thumbEl.querySelector('img');
     const src = (img && (img.src || getAttr(img, 'src'))) || '';
@@ -116,17 +123,76 @@ function extractVideoIdFromThumbContainer(thumbEl, thumbOwnerFn) {
   return null;
 }
 
+function inspectRendererData(data) {
+  if (!data || typeof data !== 'object') {
+    return { decided: false, videoId: null };
+  }
+  const contentType = data.contentType;
+  if (
+    contentType &&
+    contentType !== 'TILE_CONTENT_TYPE_VIDEO' &&
+    contentType !== 'LOCKUP_CONTENT_TYPE_VIDEO'
+  ) {
+    return { decided: true, videoId: null };
+  }
+  const contentId = data.contentId;
+  if (contentId !== undefined && contentId !== null && contentId !== '') {
+    return {
+      decided: true,
+      videoId: isValidVideoId(contentId) ? contentId : null
+    };
+  }
+  return { decided: false, videoId: null };
+}
+
 function extractVideoIdFromElement(container, thumbOwnerFn) {
   if (!container) {
     return null;
   }
 
-  // 1. Primary YouTube TV thumbnail container (proven in DeArrow on Cobalt 23/25).
+  // 0. Guard playlists/mixes via attached component/renderer data: a playlist or mix
+  // displays one video's thumbnail URL under a playlist title. If a contentId or
+  // contentType is present, only valid 11-char video entries are eligible.
+  try {
+    const instData =
+      container.__instance &&
+      container.__instance.props &&
+      container.__instance.props.data;
+    const fromInstance = inspectRendererData(instData);
+    if (fromInstance.decided) {
+      return fromInstance.videoId;
+    }
+  } catch (err) {
+    // Ignore non-readable host properties.
+  }
+
+  try {
+    const attachedData = container.data || container.__data;
+    const fromAttached = inspectRendererData(attachedData);
+    if (fromAttached.decided) {
+      return fromAttached.videoId;
+    }
+  } catch (err) {
+    // Ignore non-readable host properties.
+  }
+
+  // 1. Primary YouTube TV thumbnail containers:
+  //    - ytlr-thumbnail-details (ytlr-tile-renderer on Cobalt 23 & 25)
+  //    - thumbnail image (yt-lockup-view-model in Cobalt 25 Search & newer shelves)
   if (typeof container.querySelector === 'function') {
     const thumbEl = container.querySelector('ytlr-thumbnail-details');
     const fromThumb = extractVideoIdFromThumbContainer(thumbEl, thumbOwnerFn);
     if (fromThumb) {
       return fromThumb;
+    }
+
+    const lockupThumbEl = container.querySelector('thumbnail image');
+    const fromLockupThumb = extractVideoIdFromThumbContainer(
+      lockupThumbEl,
+      thumbOwnerFn
+    );
+    if (fromLockupThumb) {
+      return fromLockupThumb;
     }
   }
 
@@ -139,8 +205,18 @@ function extractVideoIdFromElement(container, thumbOwnerFn) {
     return dataId;
   }
 
-  // 3. Links or images inside the tile/lockup (tag queries only, Cobalt 23 safe).
+  // 3. Fallback custom <image>, <a>, or <img> tags inside the tile/lockup (tag-only, Cobalt 23 safe).
   if (typeof container.querySelectorAll === 'function') {
+    const customImages = container.querySelectorAll('image');
+    for (let i = 0; i < customImages.length; i += 1) {
+      const fromCustomImg = extractVideoIdFromThumbContainer(
+        customImages[i],
+        thumbOwnerFn
+      );
+      if (fromCustomImg) {
+        return fromCustomImg;
+      }
+    }
     const links = container.querySelectorAll('a');
     for (let i = 0; i < links.length; i += 1) {
       const href = getAttr(links[i], 'href') || links[i].href || '';
@@ -159,21 +235,6 @@ function extractVideoIdFromElement(container, thumbOwnerFn) {
     }
   }
 
-  // 4. Non-obfuscated tile renderer payload if attached.
-  try {
-    const data = container.data || container.__data;
-    if (
-      data &&
-      typeof data === 'object' &&
-      (!data.contentType || data.contentType === 'TILE_CONTENT_TYPE_VIDEO') &&
-      isValidVideoId(data.contentId)
-    ) {
-      return data.contentId;
-    }
-  } catch (err) {
-    // Ignore non-readable host properties.
-  }
-
   return null;
 }
 
@@ -184,13 +245,21 @@ function findTileTitleElement(container) {
 
   const tag = String(container.localName || container.tagName || '').toLowerCase();
   if (tag === 'yt-lockup-view-model') {
-    const headingTitle =
+    // Cobalt 25 YouTube TV Search & lockup rows render the title as a direct
+    // yt-core-attributed-string child of yt-lockup-metadata-view-model.
+    const lockupTitle =
+      container.querySelector(
+        'yt-lockup-metadata-view-model > yt-core-attributed-string'
+      ) ||
+      container.querySelector(
+        'yt-lockup-metadata-view-model yt-core-attributed-string'
+      ) ||
       container.querySelector('h3 yt-formatted-string') ||
       container.querySelector('h3 a') ||
       container.querySelector('h3') ||
       container.querySelector('ytlr-tile-metadata-renderer yt-formatted-string');
-    if (headingTitle) {
-      return headingTitle;
+    if (lockupTitle) {
+      return lockupTitle;
     }
     if (typeof container.querySelectorAll === 'function') {
       const links = container.querySelectorAll('a');
@@ -205,7 +274,12 @@ function findTileTitleElement(container) {
     return null;
   }
 
-  return container.querySelector('ytlr-tile-metadata-renderer yt-formatted-string');
+  return (
+    container.querySelector('ytlr-tile-metadata-renderer yt-formatted-string') ||
+    container.querySelector(
+      'yt-lockup-metadata-view-model > yt-core-attributed-string'
+    )
+  );
 }
 
 export function extractTileInfo(container, thumbOwnerFn) {
@@ -271,7 +345,9 @@ function isInsideDisallowedWatchSubtree(el) {
   }
   try {
     return Boolean(
-      el.closest('ytlr-video-owner-renderer, ytlr-button, button, yt-button-container')
+      el.closest(
+        'ytlr-video-owner-renderer, ytlr-channel-renderer, ytlr-button, button, yt-button-container, ytlr-factoid-renderer'
+      )
     );
   } catch (err) {
     return false;
@@ -294,7 +370,9 @@ export function extractWatchTitleEntries(win, doc) {
     if (!host || typeof host.querySelectorAll !== 'function') {
       continue;
     }
-    const strings = host.querySelectorAll('yt-formatted-string');
+    const strings = host.querySelectorAll(
+      'yt-formatted-string, yt-core-attributed-string'
+    );
     for (let j = 0; j < strings.length; j += 1) {
       const candidate = strings[j];
       if (
@@ -1175,6 +1253,42 @@ export function installOriginalVideoTitles(options) {
     return true;
   }
 
+  function getResponseBridge() {
+    if (opts.responseBridge && typeof opts.responseBridge === 'object') {
+      return opts.responseBridge;
+    }
+    if (
+      targetWin &&
+      targetWin.__ytafOriginalTitlesBridge &&
+      typeof targetWin.__ytafOriginalTitlesBridge === 'object'
+    ) {
+      return targetWin.__ytafOriginalTitlesBridge;
+    }
+    return null;
+  }
+
+  function applyTitleToResponses(videoId, title) {
+    const bridge = getResponseBridge();
+    if (bridge && typeof bridge.applyTitle === 'function') {
+      try {
+        bridge.applyTitle(videoId, title);
+      } catch (err) {
+        // Ignore bridge errors.
+      }
+    }
+  }
+
+  function unpatchResponseBridge() {
+    const bridge = getResponseBridge();
+    if (bridge && typeof bridge.unpatchResponses === 'function') {
+      try {
+        bridge.unpatchResponses();
+      } catch (err) {
+        // Ignore bridge errors.
+      }
+    }
+  }
+
   function scan() {
     if (!enabled) {
       return;
@@ -1227,6 +1341,7 @@ export function installOriginalVideoTitles(options) {
       const cached = client.getCached(entry.videoId);
       if (cached.hit) {
         if (cached.title) {
+          applyTitleToResponses(entry.videoId, cached.title);
           applyOriginalTitle(entry.titleEl, entry.videoId, cached.title);
         }
         continue;
@@ -1270,6 +1385,7 @@ export function installOriginalVideoTitles(options) {
         if (status === 'crowdsourced' || status === 'pending') {
           return;
         }
+        applyTitleToResponses(item.videoId, title);
         if (!stillMatchesEntry(item.entry, getThumbOwnerFn())) {
           return;
         }
@@ -1318,7 +1434,7 @@ export function installOriginalVideoTitles(options) {
   }
 
   function handleMutations(records) {
-    if (!enabled || !Array.isArray(records) || !records.length) {
+    if (!enabled || !records || !records.length) {
       return;
     }
     for (let i = 0; i < records.length; i += 1) {
@@ -1362,6 +1478,12 @@ export function installOriginalVideoTitles(options) {
     }
   }
 
+  function handleResponseUpdate() {
+    if (enabled) {
+      scheduleScan();
+    }
+  }
+
   function attachRuntime() {
     const root = targetDoc.body || targetDoc.documentElement;
     const MutationObs =
@@ -1390,6 +1512,10 @@ export function installOriginalVideoTitles(options) {
       targetWin.__ytafOnDeArrowTitleUpdate = handleDeArrowUpdate;
       deArrowHookAttached = true;
     }
+    const bridge = getResponseBridge();
+    if (bridge && typeof bridge.setOnResponseUpdate === 'function') {
+      bridge.setOnResponseUpdate(handleResponseUpdate);
+    }
   }
 
   function detachRuntime() {
@@ -1411,6 +1537,10 @@ export function installOriginalVideoTitles(options) {
       previousDeArrowUpdateHook = null;
       deArrowHookAttached = false;
     }
+    const bridge = getResponseBridge();
+    if (bridge && typeof bridge.setOnResponseUpdate === 'function') {
+      bridge.setOnResponseUpdate(null);
+    }
   }
 
   function setEnabled(nextEnabled) {
@@ -1424,6 +1554,7 @@ export function installOriginalVideoTitles(options) {
     if (!enabled) {
       detachRuntime();
       client.cancelPending();
+      unpatchResponseBridge();
       restoreAllTitles();
       return false;
     }
@@ -1471,6 +1602,10 @@ export function installOriginalVideoTitles(options) {
         );
       }
       setEnabled(false);
+      const bridge = getResponseBridge();
+      if (bridge && typeof bridge.clearResolvedTitles === 'function') {
+        bridge.clearResolvedTitles();
+      }
       client.clearCache();
     }
   };
