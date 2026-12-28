@@ -132,6 +132,7 @@ export default {
     actionToggleOledTheme: 'Toggle Pure Black OLED theme',
     actionSponsorBlockSkip: 'SponsorBlock manual skip',
     actionToggleClock: 'Toggle on-screen clock',
+    actionToggleQueue: 'Show queue as playlist',
     buttonRestoreDefaults: 'Restore default mappings',
     buttonDefaultsRestored: 'Default button mappings restored',
     seekBackward10Toast: 'Back 10s',

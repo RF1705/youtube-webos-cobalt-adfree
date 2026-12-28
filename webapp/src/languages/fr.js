@@ -113,6 +113,7 @@ export default {
     actionToggleOledTheme: 'Activer / désactiver le thème OLED noir pur',
     actionSponsorBlockSkip: 'Passage manuel SponsorBlock',
     actionToggleClock: 'Afficher / masquer l’horloge',
+    actionToggleQueue: 'Afficher la file comme une playlist',
     buttonRestoreDefaults: 'Rétablir les raccourcis par défaut',
     buttonDefaultsRestored: 'Raccourcis par défaut rétablis',
     seekBackward10Toast: 'Recul 10 s',

@@ -1,0 +1,200 @@
+/* Queue panel: desktop-like playlist column on the right.
+   Cobalt has no CSS grid, gap or object-fit, so sizes are explicit. */
+.ytaf-queue-panel {
+  position: fixed;
+  top: 4vh;
+  right: 2vw;
+  width: 32vw;
+  max-height: 92vh;
+  box-sizing: border-box;
+  z-index: 10500;
+  overflow: hidden;
+  color: #f1f1f1;
+  background: rgba(15, 15, 15, 0.94);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 12px;
+  font-family: Roboto, Arial, sans-serif;
+  font-size: 2vh;
+  line-height: 1.3;
+}
+.ytaf-queue-header {
+  padding: 1.6vh 1.2vw;
+  background: #2d0b0b;
+}
+.ytaf-queue-next {
+  font-size: 2.4vh;
+  font-weight: 500;
+}
+.ytaf-queue-count { color: #c9b3b3; }
+.ytaf-queue-next,
+.ytaf-queue-count,
+.ytaf-queue-channel {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ytaf-queue-row {
+  position: relative;
+  height: 9.4vh;
+  box-sizing: border-box;
+  border: 2px solid transparent;
+  border-radius: 8px;
+}
+.ytaf-queue-row--current { background: rgba(255, 255, 255, 0.1); }
+.ytaf-queue-row--selected {
+  background: rgba(255, 255, 255, 0.2);
+  border-color: #fff;
+}
+.ytaf-queue-index {
+  position: absolute;
+  left: 0;
+  top: 3.4vh;
+  width: 2.2vw;
+  text-align: center;
+  font-size: 1.7vh;
+  color: #aaa;
+}
+.ytaf-queue-thumb {
+  position: absolute;
+  left: 2.2vw;
+  top: 0.6vh;
+  width: 14.4vh;
+  height: 8.1vh;
+  border-radius: 6px;
+  background-color: #272727;
+  background-position: center;
+  background-size: cover;
+}
+.ytaf-queue-duration {
+  position: absolute;
+  right: 0.4vh;
+  bottom: 0.4vh;
+  padding: 0 0.5vh;
+  border-radius: 4px;
+  font-size: 1.6vh;
+  background: rgba(0, 0, 0, 0.8);
+}
+.ytaf-queue-text {
+  position: absolute;
+  left: 11.4vw;
+  right: 6.2vw;
+  top: 0.6vh;
+}
+.ytaf-queue-title {
+  max-height: 5.2vh;
+  overflow: hidden;
+  font-weight: 500;
+}
+.ytaf-queue-channel {
+  color: #aaa;
+  font-size: 1.7vh;
+}
+.ytaf-queue-button {
+  position: absolute;
+  right: 0.4vw;
+  top: 2.4vh;
+  width: 4.6vh;
+  height: 4.6vh;
+  line-height: 4.6vh;
+  border-radius: 2.3vh;
+  text-align: center;
+  color: #aaa;
+}
+.ytaf-queue-up {
+  right: 3.2vw;
+  font-size: 1.5em;
+}
+.ytaf-queue-button--selected {
+  color: #0f0f0f;
+  background: #f1f1f1;
+}
+.ytaf-queue-row--clear {
+  height: 5.6vh;
+  line-height: 5vh;
+  text-align: center;
+}
+.ytaf-queue-empty {
+  padding: 2vh 1.2vw;
+  color: #aaa;
+}
+
+/* The queue as a page of its own, right of YouTube's navigation. */
+.ytaf-queue-page {
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  width: auto;
+  max-height: none;
+  padding: 4vh 3vw 0;
+  border: 0;
+  border-radius: 0;
+  background: #0f0f0f;
+}
+html.ytaf-oled-black .ytaf-queue-page { background: #000; }
+.ytaf-queue-page .ytaf-queue-header {
+  padding: 0 0 2vh;
+  background: transparent;
+}
+.ytaf-queue-page .ytaf-queue-header {
+  height: 11.4vh;
+  box-sizing: border-box;
+}
+/* Same size and colours as YouTube's search field on its start page. */
+.ytaf-queue-search {
+  width: 32.8vw;
+  height: 6.7vh;
+  line-height: 6.7vh;
+  margin-top: 2.1vh;
+  padding: 0 1.7vw;
+  box-sizing: border-box;
+  border-radius: 3.35vh;
+  overflow: hidden;
+  white-space: nowrap;
+  font-size: 3.3vh;
+  font-weight: 700;
+  color: rgba(255, 255, 255, 0.7);
+  background: rgba(255, 255, 255, 0.1);
+}
+.ytaf-queue-search.ytaf-queue-row--selected {
+  color: #0f0f0f;
+  background: #f1f1f1;
+}
+.ytaf-queue-page .ytaf-queue-empty {
+  padding: 2vh 0;
+  font-size: 2.6vh;
+}
+.ytaf-queue-page .ytaf-queue-row {
+  height: 14.4vh;
+  font-size: 2.6vh;
+}
+.ytaf-queue-page .ytaf-queue-index {
+  top: 5.6vh;
+  font-size: 2.2vh;
+}
+.ytaf-queue-page .ytaf-queue-thumb {
+  left: 3vw;
+  top: 0.9vh;
+  width: 21.3vh;
+  height: 12vh;
+}
+.ytaf-queue-page .ytaf-queue-text {
+  left: 16.4vw;
+  right: 10vw;
+  top: 1.2vh;
+}
+.ytaf-queue-page .ytaf-queue-title { max-height: 6.8vh; }
+.ytaf-queue-page .ytaf-queue-channel { font-size: 2vh; }
+.ytaf-queue-page .ytaf-queue-button {
+  right: 1vw;
+  top: 3.7vh;
+  width: 6.4vh;
+  height: 6.4vh;
+  line-height: 6.4vh;
+  border-radius: 3.2vh;
+}
+.ytaf-queue-page .ytaf-queue-up { right: 5.2vw; }
+.ytaf-queue-page .ytaf-queue-row--clear {
+  height: 6.4vh;
+  line-height: 5.8vh;
+}

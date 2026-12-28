@@ -132,6 +132,7 @@ export default {
     actionToggleOledTheme: "Čisto čierne ponuky OLED (Zapnuté / Vypnuté)",
     actionSponsorBlockSkip: "SponsorBlock: Preskočiť",
     actionToggleClock: "Hodiny na obrazovke (Zapnuté / Vypnuté)",
+    actionToggleQueue: 'Zobraziť poradie ako playlist',
     buttonRestoreDefaults: "Obnoviť predvolené tlačidlá",
     buttonDefaultsRestored: "Predvolené priradenie obnovené",
     seekBackward10Toast: "Späť o 10 s",

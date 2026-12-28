@@ -132,6 +132,7 @@ export default {
     actionToggleOledTheme: "OLED 用の完全な黒のメニュー (オン / オフ)",
     actionSponsorBlockSkip: "SponsorBlock: スキップ",
     actionToggleClock: "画面上の時計 (オン / オフ)",
+    actionToggleQueue: 'キューを再生リストとして表示',
     buttonRestoreDefaults: "初期設定に戻す",
     buttonDefaultsRestored: "ボタンを初期設定に戻しました",
     seekBackward10Toast: "10秒戻る",

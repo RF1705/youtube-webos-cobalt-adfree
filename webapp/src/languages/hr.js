@@ -132,6 +132,7 @@ export default {
     actionToggleOledTheme: "Potpuno crni OLED izbornici (Uključeno / Isključeno)",
     actionSponsorBlockSkip: "SponsorBlock: Preskoči",
     actionToggleClock: "Sat na zaslonu (Uključeno / Isključeno)",
+    actionToggleQueue: 'Prikaži red čekanja kao playlistu',
     buttonRestoreDefaults: "Vrati zadane tipke",
     buttonDefaultsRestored: "Zadane tipke vraćene",
     seekBackward10Toast: "10 s unatrag",

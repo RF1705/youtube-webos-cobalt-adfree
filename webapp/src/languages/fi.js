@@ -132,6 +132,7 @@ export default {
     actionToggleOledTheme: "Täysmustat OLED-valikot (Päällä / Pois)",
     actionSponsorBlockSkip: "SponsorBlock: Ohita",
     actionToggleClock: "Näyttökello (Päällä / Pois)",
+    actionToggleQueue: 'Näytä jono soittolistana',
     buttonRestoreDefaults: "Palauta oletuspainikkeet",
     buttonDefaultsRestored: "Oletuspainikkeet palautettu",
     seekBackward10Toast: "10 s taaksepäin",

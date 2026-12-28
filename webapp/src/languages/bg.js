@@ -132,6 +132,7 @@ export default {
     actionToggleOledTheme: "Изцяло черни OLED менюта (Вкл. / Изкл.)",
     actionSponsorBlockSkip: "SponsorBlock: Пропусни",
     actionToggleClock: "Часовник на екрана (Вкл. / Изкл.)",
+    actionToggleQueue: 'Показване на опашката като плейлист',
     buttonRestoreDefaults: "Възстанови стандартните функции",
     buttonDefaultsRestored: "Стандартните функции са възстановени",
     seekBackward10Toast: "10 сек назад",

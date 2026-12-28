@@ -113,6 +113,7 @@ export default {
     actionToggleOledTheme: 'Alternar tema OLED negro puro',
     actionSponsorBlockSkip: 'Salto manual de SponsorBlock',
     actionToggleClock: 'Alternar reloj en pantalla',
+    actionToggleQueue: 'Mostrar la cola como lista',
     buttonRestoreDefaults: 'Restaurar asignaciones predeterminadas',
     buttonDefaultsRestored: 'Asignaciones predeterminadas restauradas',
     seekBackward10Toast: 'Atrás 10 s',
