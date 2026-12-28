@@ -4,6 +4,7 @@ import { rememberChannel } from './sponsorblock-policy.mjs';
 import { installMediaDiagnostics } from './media-diagnostics.mjs';
 import { installDeArrowPreload } from './dearrow-preload.js';
 import { installOriginalTitlesPreload } from './original-titles-responses.mjs';
+import { installSubtitleTranslatePreload } from './subtitle-translate.mjs';
 import { configRead } from './config.js';
 import { applyNonDolbyGain, NON_DOLBY_GAIN_KEY } from './non-dolby-gain.mjs';
 import { installPlaybackSpeedCapabilities } from './playback-speed-capabilities.mjs';
@@ -44,6 +45,7 @@ installStartupSoundBlocker(window, () => {
 installDeepLinkHook(window);
 installDeArrowPreload();
 installOriginalTitlesPreload(window, configRead);
+installSubtitleTranslatePreload(window, configRead);
 try {
   installVideoQueue(window, queueText);
 } catch (error) {
@@ -329,6 +331,20 @@ if (!window.__ytafPreloadExecuted) {
               '[ytaf original-titles] response processing failed',
               error
             );
+          }
+        }
+
+        if (typeof window.__ytafSubtitleTranslateResponse === 'function') {
+          const subtitleTranslateLang = configRead('subtitleTranslateLang');
+          if (subtitleTranslateLang && subtitleTranslateLang !== 'off') {
+            try {
+              window.__ytafSubtitleTranslateResponse(value);
+            } catch (error) {
+              console.warn(
+                '[ytaf subtitle-translate] response processing failed',
+                error
+              );
+            }
           }
         }
 
