@@ -14,7 +14,11 @@ The app runs on **Cobalt 25 LTS (25.lts.60) / Starboard 14**. Press **GREEN** on
 
 ![YouTube playback with SponsorBlock segments and dislike counts](docs/images/playback.webp)
 
-## What's new in v3.2.1
+## What's new in v3.2.2
+
+- **Startup crash fixed** — On some webOS TVs, versions 3.1.0 to 3.2.1 closed a few seconds after launch because the TV's own Widevine library crashed ([#280](https://github.com/RF1705/youtube-webos-cobalt-adfree/issues/280)). The Widevine check now runs in a separate process, so the app keeps running. DRM-protected videos remain unavailable on those TVs.
+
+### New in v3.2.1
 
 - **[Original video titles](#original-video-titles)** — Prefer the uploader’s title over YouTube’s automatic translation. Enable **GREEN → Appearance → Original video titles**.
 - **HTTP/3** — When QUIC is enabled, Cobalt 25 now defaults to QUIC v1 (RFC 9000), replacing the obsolete Q046 protocol.
