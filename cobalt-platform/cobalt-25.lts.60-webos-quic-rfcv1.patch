@@ -1,0 +1,34 @@
+diff --git a/cobalt/network/network_module.cc b/cobalt/network/network_module.cc
+index 8455c16..24b7b1d 100644
+--- a/cobalt/network/network_module.cc
++++ b/cobalt/network/network_module.cc
+@@ -139,14 +139,8 @@ void NetworkModule::SetEnableHttp2FromPersistentSettings() {
+ void NetworkModule::SetEnableHttp3FromPersistentSettings() {
+   // Called on initialization and when the persistent setting is changed.
+   if (options_.persistent_settings != nullptr) {
+-    base::Value value;
+-    options_.persistent_settings->Get(kHttp3EnabledPersistentSettingsKey,
+-                                      &value);
+-    bool enable_http3 = value.GetIfBool().value_or(false);
+-    auto supported_version =
+-        enable_http3
+-            ? net::DefaultSupportedQuicVersions()
+-            : quic::ParsedQuicVersionVector{quic::ParsedQuicVersion::Q046()};
++    // Always use modern IETF QUIC (RFCv1); Google no longer accepts Q046.
++    auto supported_version = net::DefaultSupportedQuicVersions();
+     task_runner()->PostTask(
+         FROM_HERE, base::Bind(
+                        [](URLRequestContext* url_request_context,
+diff --git a/cobalt/network/url_request_context.cc b/cobalt/network/url_request_context.cc
+index f64cded..3be84c3 100644
+--- a/cobalt/network/url_request_context.cc
++++ b/cobalt/network/url_request_context.cc
+@@ -207,7 +207,7 @@ URLRequestContext::URLRequestContext(
+ 
+   auto quic_context = std::make_unique<net::QuicContext>();
+   quic_context->params()->supported_versions =
+-      quic::ParsedQuicVersionVector{quic::ParsedQuicVersion::Q046()};
++      net::DefaultSupportedQuicVersions();
+ 
+   base::CommandLine* command_line = base::CommandLine::ForCurrentProcess();
+ 

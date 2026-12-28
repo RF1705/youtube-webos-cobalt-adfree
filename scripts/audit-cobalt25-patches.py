@@ -24,6 +24,7 @@ def inventory():
     yield ROOT / f"cobalt-platform/cobalt-{VERSION}-ytaf-preload.patch"
     yield ROOT / f"cobalt-platform/cobalt-{VERSION}-ytaf-audio-gain.patch"
     yield ROOT / f"cobalt-platform/cobalt-{VERSION}-ytaf-device-information.patch"
+    yield ROOT / f"cobalt-platform/cobalt-{VERSION}-webos-quic-rfcv1.patch"
     for key in order:
         if key == "demuxer_stop_race_patch":
             # 25.lts.60 checks stopped_ before looking up the stream.
