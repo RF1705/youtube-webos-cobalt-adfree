@@ -1,7 +1,9 @@
 #include "widevine_ce/cdm.h"
+#include <csignal>
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <unistd.h>
 
 namespace widevine {
 namespace {
@@ -17,6 +19,8 @@ class Fake final : public Cdm {
   bool isProvisioned() override { return provisioned_; }
   Status getProvisioningRequest(std::string* request) override {
     // As seen on a TV whose sandbox has no /dev/tee0.
+    if (std::getenv("YTAF_MOCK_CRASH")) std::raise(SIGSEGV);
+    if (std::getenv("YTAF_MOCK_HANG")) pause();
     if (std::getenv("YTAF_MOCK_NO_TEE")) return kUnexpectedError;
     *request = "mock-provisioning"; return kSuccess;
   }

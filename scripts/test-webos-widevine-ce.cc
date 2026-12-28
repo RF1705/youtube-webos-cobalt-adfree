@@ -1,5 +1,6 @@
 #include "starboard/media.h"
 #include "widevine_ce/private_directory.h"
+#include "widevine_ce/probe_process.h"
 #include "widevine_ce/tee_node.h"
 #include "starboard/shared/starboard/drm/drm_system_internal.h"
 #include <cassert>
@@ -150,7 +151,8 @@ void QueuedRequests() {
 #endif  // YTAF_TEST_NO_CDM
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
+  if (ytaf_ce::IsProbeProcess(argc, argv)) _exit(ytaf_ce::RunProbeProcess());
   TeeNodeCommands();
   TeeNodeWaits();
   PrivateDirectory();
@@ -159,7 +161,8 @@ int main() {
   State none;
   assert(!SbMediaIsSupported(kSbMediaVideoCodecH264, kSbMediaAudioCodecAac, kWidevine));
   assert(Create(&none) == kSbDrmSystemInvalid);
-  assert(tee_node_calls == (std::getenv("YTAF_MOCK_NO_TEE") ? 2 : 0));
+  assert(tee_node_calls == (std::getenv("YTAF_MOCK_NO_TEE") || std::getenv("YTAF_MOCK_CRASH") ||
+                           std::getenv("YTAF_MOCK_HANG") ? 2 : 0));
 #else
   // While the node is still being created nothing is offered, but a later
   // query must succeed without restarting the app.

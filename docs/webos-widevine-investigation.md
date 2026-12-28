@@ -23,7 +23,10 @@ Only decryption runs in software; video decoding stays in hardware.
   The license server still sees the CDM's real security level and decides.
 - Without the library, with another CDM version, or when the CDM cannot reach
   the TV's secure hardware, no DRM is advertised. The app checks this once per
-  start (`probe status=0` in the log means it works).
+  start (`probe status=0` in the log means it works). The check runs in a second
+  process, because the vendor library crashes on some TVs (#280); see
+  `widevine_ce/probe_process.h`. The app itself starts the CDM only for a
+  protected video.
 - The CDM needs `/dev/tee0` on MediaTek TVs, but LG's sandbox rules expose it to
   native developer apps on Realtek TVs only. On a rooted TV the app asks the
   Homebrew Channel (`exec`) to add the node to its own sandbox; see
