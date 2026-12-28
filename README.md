@@ -14,14 +14,12 @@ The app runs on **Cobalt 25 LTS (25.lts.60) / Starboard 14**. Press **GREEN** on
 
 ![YouTube playback with SponsorBlock segments and dislike counts](docs/images/playback.webp)
 
-## What's new in v3.2.0
+## What's new in v3.2.1
 
-- **[Video queue](#video-queue)** — Hold **OK** on a video and choose **Add to queue**. Reorder videos while you watch or press **Next** to play the next queued video.
-- **Voice search on webOS 26** — If Developer Mode blocks direct microphone access, the app falls back to the LG on-screen keyboard. Select its microphone icon and speak your search.
-- **28 menu languages** — The **GREEN** menu now supports 18 more languages, including Hungarian and Brazilian Portuguese.
-- **Refresh page** — Assign this shortcut under **GREEN → Button mapping** to reload the current page without restarting the app.
-- **OLED menus** — Sliding submenus and the area around the minimized player now stay black. The **Ask** panel also fades to black.
-- **[SponsorBlock privacy](#video-lookup-services)** — Segment lookups now send only the first four characters of the video ID hash.
+- **[Original video titles](#original-video-titles)** — Prefer the uploader’s title over YouTube’s automatic translation. Enable **GREEN → Appearance → Original video titles**.
+- **HTTP/3** — When QUIC is enabled, Cobalt 25 now defaults to QUIC v1 (RFC 9000), replacing the obsolete Q046 protocol.
+
+Thanks to [@Dani-VP](https://github.com/Dani-VP) for both changes.
 
 ## Features
 
@@ -31,6 +29,7 @@ The app runs on **Cobalt 25 LTS (25.lts.60) / Starboard 14**. Press **GREEN** on
 - Experimental [Widevine DRM playback](#widevine-drm) on supported devices
 - Return YouTube Dislike support
 - Automatic account selection on startup, app return and cast/shared links
+- Optional [original video titles](#original-video-titles) from YouTube (off by default)
 - Optional [DeArrow](https://dearrow.ajay.app/) community titles and thumbnails (off by default)
 - Optional YouTube logo hiding
 - Smooth playback speed switching, including pause/resume and seeking
@@ -117,15 +116,22 @@ Under **Appearance** (from v3.1.0; **General** in v3.0.1), enable DeArrow to sho
 
 DeArrow uses the [SponsorBlock/DeArrow API](https://wiki.sponsor.ajay.app/w/API_Docs/DeArrow) and its thumbnail service. When enabled, video IDs are sent to these services; original branding is kept when no replacement is available. Community branding is provided by DeArrow contributors. See [DeArrow](https://dearrow.ajay.app/) for attribution and service information.
 
+### Original video titles
+
+Press **GREEN**, open **Appearance** and turn on **Original video titles**. The app looks up titles through YouTube’s own `/oembed` endpoint and caches them for the current session. This option is off by default and makes no extra requests while disabled.
+
+If DeArrow community titles are enabled, they take priority. When no community title is available, the app tries the uploader’s title. If that lookup fails, the title shown by YouTube stays in place.
+
 ### Video lookup services
 
-These community services are contacted to look up videos. Each can be switched off in the **GREEN** menu.
+You can turn off each lookup in the **GREEN** menu.
 
 | Service | Default | What identifies the video |
 | --- | --- | --- |
 | SponsorBlock | On | The first 4 characters of a hash of the video ID, not the ID itself |
 | Return YouTube Dislike | On | The video ID |
 | DeArrow | Off | The video ID |
+| Original video titles (YouTube oEmbed) | Off | The video URL containing the video ID |
 
 ## Installation
 
