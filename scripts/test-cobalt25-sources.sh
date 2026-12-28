@@ -21,6 +21,10 @@ PY
 grep -Fq 'starboard::ScopedFile file(path.c_str(), O_RDONLY);' cobalt/browser/web_module.cc
 grep -q 'adblockPreload.js' cobalt/adblock/content/BUILD.gn
 grep -q 'TryCreateStarfishAvComponents' starboard/linux/shared/player_components_factory.cc
+grep -Fq 'net::DefaultSupportedQuicVersions()' cobalt/network/url_request_context.cc
+grep -Fq 'net::DefaultSupportedQuicVersions()' cobalt/network/network_module.cc
+! grep -Fq 'ParsedQuicVersion::Q046()' cobalt/network/url_request_context.cc
+! grep -Fq 'ParsedQuicVersion::Q046()' cobalt/network/network_module.cc
 cxx_flags=( -std=c++17 -I. -Ithird_party/de265_includes
   -DSTARBOARD -DSTARBOARD_IMPLEMENTATION -DSTARBOARD_WEBOS -DSB_API_VERSION=14
   -DSB_IS_ARCH_X64=1 -DSB_IS_64_BIT=1 -DSB_SIZE_OF_POINTER=8 -DSB_SIZE_OF_LONG=8
