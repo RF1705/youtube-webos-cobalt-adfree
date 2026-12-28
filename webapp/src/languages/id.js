@@ -140,7 +140,8 @@ export default {
     oledBlackThemeOn: "Menu OLED hitam pekat: Aktif",
     oledBlackThemeOff: "Menu OLED hitam pekat: Nonaktif",
     onScreenClockToast: "Jam di layar: {mode}",
-    refreshPagePlaybackBlocked: "Tidak dapat memuat ulang saat pemutaran"
+    refreshPagePlaybackBlocked: "Tidak dapat memuat ulang saat pemutaran",
+    voiceImeFallbackHint: "Mikrofon langsung dibatasi di TV ini — gunakan mikrofon keyboard untuk pencarian suara."
   },
   sponsorBlock: {
     askSkip: "OK · Lewati: {category}",

@@ -1,6 +1,7 @@
 #ifndef STARBOARD_WEBOS_ARM_WEBOS_SYSTEM_PROPERTIES_H_
 #define STARBOARD_WEBOS_ARM_WEBOS_SYSTEM_PROPERTIES_H_
 
+#include <cstdint>
 #include <string>
 
 namespace starboard {
@@ -31,6 +32,12 @@ WebOsSystemIdentity LoadWebOsSystemIdentityFromPaths(
     const char* os_info_path);
 
 const WebOsSystemIdentity& GetWebOsSystemIdentity();
+
+// Monotonic sequence incremented only when the native LG IME fallback opens
+// after direct microphone capture fails.
+void NotifyWebOsVoiceImeFallbackOpened();
+uint32_t GetWebOsVoiceImeFallbackSeq();
+void ResetWebOsVoiceImeFallbackSeqForTest();
 
 // Only non-unique local display fields; never used for client identification.
 std::string SerializeWebOsLocalDeviceInformation(const WebOsSystemIdentity& identity);

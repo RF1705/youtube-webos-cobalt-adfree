@@ -272,6 +272,39 @@
   transform: translateY(8px);
 }
 
+/* Top-right hint shown when direct mic is blocked and native LG IME opens */
+.ytaf-voice-ime-hint-container {
+  position: fixed;
+  top: 28px;
+  right: 34px;
+  z-index: 2147483646;
+  pointer-events: none;
+  text-align: right;
+}
+
+.ytaf-voice-ime-hint {
+  display: inline-block;
+  max-width: 42vw;
+  padding: 11px 16px;
+  background: rgba(10, 12, 14, 0.92);
+  color: #ffffff;
+  font-size: 0.9rem;
+  line-height: 1.3;
+  text-align: left;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-left: 4px solid rgba(58, 230, 118, 0.96);
+  border-radius: 9px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.48);
+  opacity: 1;
+  transform: translateY(0);
+  transition: opacity 0.24s ease-in-out, transform 0.24s ease-in-out;
+}
+
+.ytaf-voice-ime-hint.ytaf-voice-ime-hint-hidden {
+  opacity: 0;
+  transform: translateY(-8px);
+}
+
 /* Native range input, matching the dark/green remote-first overlay. */
 .ytaf-ui-container .ytaf-range-wrapper {
   display: flex;

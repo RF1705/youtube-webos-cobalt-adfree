@@ -140,7 +140,8 @@ export default {
     oledBlackThemeOn: "Чисто чорні меню OLED: Увімкнено",
     oledBlackThemeOff: "Чисто чорні меню OLED: Вимкнено",
     onScreenClockToast: "Годинник на екрані: {mode}",
-    refreshPagePlaybackBlocked: "Оновлення недоступне під час відтворення"
+    refreshPagePlaybackBlocked: "Оновлення недоступне під час відтворення",
+    voiceImeFallbackHint: "Прямий мікрофон обмежено на цьому ТВ — використовуйте мікрофон на клавіатурі для голосового пошуку."
   },
   sponsorBlock: {
     askSkip: "OK · Пропустити: {category}",

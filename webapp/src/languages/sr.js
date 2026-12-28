@@ -140,7 +140,8 @@ export default {
     oledBlackThemeOn: "Потпуно црни OLED менији: Укључено",
     oledBlackThemeOff: "Потпуно црни OLED менији: Искључено",
     onScreenClockToast: "Сат на екрану: {mode}",
-    refreshPagePlaybackBlocked: "Освежавање није могуће током репродукције"
+    refreshPagePlaybackBlocked: "Освежавање није могуће током репродукције",
+    voiceImeFallbackHint: "Директни микрофон је ограничен на овом ТВ-у — користите микрофон на тастатури за гласовну претрагу."
   },
   sponsorBlock: {
     askSkip: "OK · Прескочи: {category}",

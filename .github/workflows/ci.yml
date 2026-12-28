@@ -295,12 +295,16 @@ jobs:
             src/core/webos
             src/video/wayland
 
-      - name: Check SDL relaunch patch
+      - name: Check SDL patches
         run: |
-          patch="$GITHUB_WORKSPACE/cobalt-platform/SDL-webOS-2.30.12-relaunch-sigcont.patch"
-          git -C workdir/sdl-launch-test apply --check "$patch"
-          git -C workdir/sdl-launch-test apply "$patch"
-          git -C workdir/sdl-launch-test apply --reverse --check "$patch"
+          for name in \
+            SDL-webOS-2.30.12-relaunch-sigcont.patch \
+            SDL-webOS-2.30.12-osk-keep-active-on-hide.patch; do
+            patch="$GITHUB_WORKSPACE/cobalt-platform/$name"
+            git -C workdir/sdl-launch-test apply --check "$patch"
+            git -C workdir/sdl-launch-test apply "$patch"
+            git -C workdir/sdl-launch-test apply --reverse --check "$patch"
+          done
 
       - name: Run SDL default cursor delegation tests
         run: python3 scripts/test-webos-sdl-cursor.py

@@ -2,8 +2,10 @@
 
 #include <json-c/json.h>
 
+#include <atomic>
 #include <cctype>
 #include <cstddef>
+#include <cstdint>
 #include <cstdio>
 #include <string>
 
@@ -13,6 +15,7 @@ namespace webos {
 namespace {
 
 constexpr size_t kMaxNyxJsonBytes = 65536;
+std::atomic<uint32_t> g_voice_ime_fallback_seq{0};
 
 std::string SanitizePropertyValue(const std::string& input) {
   std::string cleaned;
@@ -310,6 +313,26 @@ WebOsSystemIdentity LoadWebOsSystemIdentityFromPaths(
                                   ReadSmallFile(os_info_path));
 }
 
+void NotifyWebOsVoiceImeFallbackOpened() {
+  uint32_t current = g_voice_ime_fallback_seq.load(std::memory_order_relaxed);
+  for (;;) {
+    const uint32_t next = (current + 1u == 0u) ? 1u : (current + 1u);
+    if (g_voice_ime_fallback_seq.compare_exchange_weak(
+            current, next, std::memory_order_relaxed,
+            std::memory_order_relaxed)) {
+      return;
+    }
+  }
+}
+
+uint32_t GetWebOsVoiceImeFallbackSeq() {
+  return g_voice_ime_fallback_seq.load(std::memory_order_relaxed);
+}
+
+void ResetWebOsVoiceImeFallbackSeqForTest() {
+  g_voice_ime_fallback_seq.store(0, std::memory_order_relaxed);
+}
+
 std::string SerializeWebOsLocalDeviceInformation(
     const WebOsSystemIdentity& identity) {
   const std::string prefix = "webOS.TV ";
@@ -333,6 +356,12 @@ std::string SerializeWebOsLocalDeviceInformation(
                          json_object_new_string(firmware.c_str()));
   json_object_object_add(result, "chipset",
                          json_object_new_string(identity.chipset_model_number.c_str()));
+  const uint32_t voice_ime_seq = GetWebOsVoiceImeFallbackSeq();
+  if (voice_ime_seq > 0) {
+    json_object_object_add(
+        result, "voiceImeSeq",
+        json_object_new_int64(static_cast<int64_t>(voice_ime_seq)));
+  }
   const char* json = json_object_to_json_string_ext(result, JSON_C_TO_STRING_PLAIN);
   const std::string output = json ? json : "";
   json_object_put(result);

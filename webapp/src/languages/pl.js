@@ -121,7 +121,8 @@ export default {
     oledBlackThemeOn: 'Motyw czystej czerni OLED: WŁ.',
     oledBlackThemeOff: 'Motyw czystej czerni OLED: WYŁ.',
     onScreenClockToast: 'Zegar na ekranie: {mode}',
-    refreshPagePlaybackBlocked: 'Nie można odświeżyć podczas odtwarzania'
+    refreshPagePlaybackBlocked: 'Nie można odświeżyć podczas odtwarzania',
+    voiceImeFallbackHint: 'Bezpośredni mikrofon jest ograniczony na tym telewizorze — użyj mikrofonu na klawiaturze do wyszukiwania głosowego.'
   },
   sponsorBlock: {
     askSkip: "OK · Pomiń {category}",

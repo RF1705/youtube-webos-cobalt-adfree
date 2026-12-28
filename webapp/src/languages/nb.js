@@ -140,7 +140,8 @@ export default {
     oledBlackThemeOn: "Helsvarte OLED-menyer: På",
     oledBlackThemeOff: "Helsvarte OLED-menyer: Av",
     onScreenClockToast: "Klokke på skjermen: {mode}",
-    refreshPagePlaybackBlocked: "Kan ikke laste siden på nytt under avspilling"
+    refreshPagePlaybackBlocked: "Kan ikke laste siden på nytt under avspilling",
+    voiceImeFallbackHint: "Direkte mikrofon er begrenset på denne TV-en — bruk tastaturets mikrofon for talesøk."
   },
   sponsorBlock: {
     askSkip: "OK · Hopp over: {category}",

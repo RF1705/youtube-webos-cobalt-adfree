@@ -140,7 +140,8 @@ export default {
     oledBlackThemeOn: "Täysmustat OLED-valikot: Päällä",
     oledBlackThemeOff: "Täysmustat OLED-valikot: Pois",
     onScreenClockToast: "Näyttökello: {mode}",
-    refreshPagePlaybackBlocked: "Sivua ei voi päivittää toiston aikana"
+    refreshPagePlaybackBlocked: "Sivua ei voi päivittää toiston aikana",
+    voiceImeFallbackHint: "Suora mikrofoni on rajoitettu tässä televisiossa — käytä näppäimistön mikrofonia äänihakuun."
   },
   sponsorBlock: {
     askSkip: "OK · Ohita: {category}",

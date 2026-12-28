@@ -141,7 +141,8 @@ export default {
     oledBlackThemeOn: 'Чёрная OLED-тема: ВКЛ.',
     oledBlackThemeOff: 'Чёрная OLED-тема: ВЫКЛ.',
     onScreenClockToast: 'Часы на экране: {mode}',
-    refreshPagePlaybackBlocked: 'Нельзя обновить во время воспроизведения'
+    refreshPagePlaybackBlocked: 'Нельзя обновить во время воспроизведения',
+    voiceImeFallbackHint: 'Прямой микрофон ограничен на этом ТВ — используйте микрофон на клавиатуре для голосового поиска.'
   },
   sponsorBlock: {
     askSkip: "OK · Пропустить {category}",

@@ -140,7 +140,8 @@ export default {
     oledBlackThemeOn: "Tam siyah OLED menüleri: Açık",
     oledBlackThemeOff: "Tam siyah OLED menüleri: Kapalı",
     onScreenClockToast: "Ekran saati: {mode}",
-    refreshPagePlaybackBlocked: "Oynatma sırasında yenilenemez"
+    refreshPagePlaybackBlocked: "Oynatma sırasında yenilenemez",
+    voiceImeFallbackHint: "Bu TV'de doğrudan mikrofon kısıtlı — sesli arama için klavyedeki mikrofonu kullanın."
   },
   sponsorBlock: {
     askSkip: "OK · Atla: {category}",

@@ -24,6 +24,11 @@ LD_LIBRARY_PATH="$test_dir/helpers" YTAF_TEST_NO_HANDLE=1 \
   "$test_dir/test-lg-native-bus" --unavailable
 LD_LIBRARY_PATH="$test_dir/unsupported" "$test_dir/test-lg-native-bus" --unavailable
 
+"${CXX:-g++}" -std=c++14 -Wall -Wextra -Werror -fsyntax-only \
+  -I"$test_dir/include" -I"$repo_root/scripts/test-support" -I"$repo_root/cobalt-platform/webos/arm" \
+  $(pkg-config --cflags glib-2.0 json-c) \
+  "$repo_root/cobalt-platform/webos/arm/lg_voice_capture.cc"
+
 "${CXX:-g++}" -std=c++17 -Wall -Wextra -Werror -pthread \
   -I"$test_dir/include" -I"$repo_root/scripts/test-support" -I"$repo_root/cobalt-platform/webos/arm" \
   $(pkg-config --cflags glib-2.0 json-c) \
@@ -31,3 +36,11 @@ LD_LIBRARY_PATH="$test_dir/unsupported" "$test_dir/test-lg-native-bus" --unavail
   "$repo_root/cobalt-platform/webos/arm/lg_voice_capture.cc" \
   $(pkg-config --libs glib-2.0 json-c) -o "$test_dir/test-lg-voice-capture"
 "$test_dir/test-lg-voice-capture"
+
+for std in c++14 c++17; do
+  "${CXX:-g++}" -std="$std" -Wall -Wextra -Werror \
+    -I"$test_dir/include" -I"$repo_root/cobalt-platform/webos/arm" \
+    "$repo_root/scripts/test-voice-ime-session.cc" \
+    -o "$test_dir/test-voice-ime-session-$std"
+  "$test_dir/test-voice-ime-session-$std"
+done

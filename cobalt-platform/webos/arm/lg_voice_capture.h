@@ -25,6 +25,12 @@ class LgVoiceCapture {
   std::unique_ptr<Impl> impl_;
 };
 
+using VoiceImeFallbackHandler = void (*)();
+
+// Registers (or clears with nullptr) the platform callback invoked when direct
+// microphone capture fails with 0 bytes received.
+void SetLgVoiceImeFallbackHandler(VoiceImeFallbackHandler handler);
+
 }  // namespace webos
 }  // namespace shared
 }  // namespace starboard

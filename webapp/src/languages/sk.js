@@ -140,7 +140,8 @@ export default {
     oledBlackThemeOn: "Čisto čierne ponuky OLED: Zapnuté",
     oledBlackThemeOff: "Čisto čierne ponuky OLED: Vypnuté",
     onScreenClockToast: "Hodiny na obrazovke: {mode}",
-    refreshPagePlaybackBlocked: "Počas prehrávania nemožno obnoviť stránku"
+    refreshPagePlaybackBlocked: "Počas prehrávania nemožno obnoviť stránku",
+    voiceImeFallbackHint: "Priamy mikrofón je v tejto TV obmedzený — na hlasové vyhľadávanie použite mikrofón na klávesnici."
   },
   sponsorBlock: {
     askSkip: "OK · Preskočiť: {category}",

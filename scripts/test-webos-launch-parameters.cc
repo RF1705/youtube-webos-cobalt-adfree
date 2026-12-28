@@ -93,5 +93,21 @@ int main() {
         {"cobalt", menu, "--", "--url=" + target});
   check({"cobalt", "--", "--preload"}, false, "", false,
         {"cobalt", menu, "--", "--preload"});
+
+  using ::starboard::shared::webos::BuildVoiceSearchUrl;
+  const std::string prefix =
+      "https://www.youtube.com/"
+      "tv?inApp=true&vs=9&va=search&launch=voice&launch=search&vq=";
+  assert(BuildVoiceSearchUrl("").empty());
+  assert(BuildVoiceSearchUrl("   \t\r\n  ").empty());
+  assert(BuildVoiceSearchUrl("cats playing piano") ==
+         prefix + "cats%20playing%20piano");
+  assert(BuildVoiceSearchUrl("  ação & gatos \t\n") ==
+         prefix + "a%C3%A7%C3%A3o%20%26%20gatos");
+  // CJK UTF-8 bytes: 東(E6 9D B1) 京(E4 BA AC)
+  assert(BuildVoiceSearchUrl("東京 2026") ==
+         prefix + "%E6%9D%B1%E4%BA%AC%202026");
+  assert(BuildVoiceSearchUrl("a+b=c?d/e&f-._~") ==
+         prefix + "a%2Bb%3Dc%3Fd%2Fe%26f-._~");
   std::puts("webOS launch parsing and startup argument tests passed");
 }

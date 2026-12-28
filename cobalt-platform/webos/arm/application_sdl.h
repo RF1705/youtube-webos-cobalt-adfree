@@ -47,6 +47,7 @@ class ApplicationSdl : public starboard::QueueApplication {
   void OnStarfishEvent(int type, const char* str_value);
   void WakeBackgroundAudio() { WakeSystemEventWait(); }
   void EnqueueColorGestureEvent(ColorKey key, ColorGesture gesture);
+  void RequestVoiceImeFallback();
 
  protected:
   void AcceptFrame(SbPlayer player,
@@ -67,6 +68,11 @@ class ApplicationSdl : public starboard::QueueApplication {
  private:
   Event* TranslateEvent(const SDL_Event& event);
   void ClearPendingSyntheticEvents();
+  void StartVoiceImeSession();
+  void StopVoiceImeSession(const char* reason);
+  void DrainPendingTextInputEvents();
+  void PollVoiceImeDismissal();
+  void SubmitVoiceImeQuery(const std::string& query, const char* reason);
   bool CreateAcbLocked();
   void DestroyAcbLocked();
   void ApplyAcbWindowLocked();
@@ -96,6 +102,7 @@ class ApplicationSdl : public starboard::QueueApplication {
   bool video_screen_saver_inhibited_ = false;
   std::deque<Event*> pending_synthetic_events_;
   Uint32 wake_event_type_;
+  Uint32 voice_ime_event_type_;
 };
 
 }  // namespace webos

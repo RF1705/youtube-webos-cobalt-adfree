@@ -1,0 +1,17 @@
+diff --git a/src/video/wayland/SDL_waylandwebos_osk.c b/src/video/wayland/SDL_waylandwebos_osk.c
+--- a/src/video/wayland/SDL_waylandwebos_osk.c
++++ b/src/video/wayland/SDL_waylandwebos_osk.c
+@@ -265,13 +265,6 @@ void osk_input_panel_state(void *data, struct text_model *text_model, uint32_t s
+         return;
+     }
+     osk_data->state = state;
+-    if (state == 0) {
+-        text_model_deactivate(text_model, osk_data->seat);
+-        osk_data->text_model = NULL;
+-
+-        (void)SDL_EventState(SDL_TEXTINPUT, SDL_DISABLE);
+-        (void)SDL_EventState(SDL_TEXTEDITING, SDL_DISABLE);
+-    }
+ }
+ 
+ void input_panel_rect(void *data, struct text_model *text_model, int32_t x, int32_t y, uint32_t width, uint32_t height)
