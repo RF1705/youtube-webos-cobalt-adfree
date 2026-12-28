@@ -86,8 +86,8 @@ html.ytaf-oled-black:not(.ytaf-oled-preview-playing) body.WEB_PAGE_TYPE_BROWSE y
 }
 
 /*
- * The controller labels only visible, right-hand, dark sidesheets inside
- * ytlr-animated-overlay. Closure-renamed class names are not required.
+ * The controller labels only visible or incoming right-hand dark sidesheets
+ * inside ytlr-animated-overlay. Closure-renamed class names are not required.
  * The fullscreen overlay itself is never painted.
  */
 html.ytaf-oled-black body.WEB_PAGE_TYPE_WATCH ytlr-animated-overlay > div.ytaf-oled-watch-panel {
@@ -95,11 +95,25 @@ html.ytaf-oled-black body.WEB_PAGE_TYPE_WATCH ytlr-animated-overlay > div.ytaf-o
 }
 
 /*
- * Only active with a detected sidesheet and an already opaque gray backdrop.
- * Changing just background-color preserves the existing video layer geometry.
+ * Only active with a detected visible sidesheet and an already opaque gray
+ * backdrop. Changing just background-color preserves the existing video layer
+ * geometry.
  */
 html.ytaf-oled-black body.WEB_PAGE_TYPE_WATCH ytlr-app > ytlr-player-container.ytaf-oled-watch-backdrop {
   background-color: #000000 !important;
+}
+
+/*
+ * Rounded-corner squeezeback mask around the minimized player while a watch
+ * sidesheet is open. The controller marks only transparent mask layers that
+ * already paint a dark-gray rgb(15, 15, 15) box-shadow; overriding only
+ * box-shadow preserves both hardware <video> punch-through and the separate
+ * white focus ring (idomkey="focus-ring"). 1.4rem scales with YouTube TV's
+ * root font-size across 720p/1080p/4K (24.9744px at 1080p).
+ */
+html.ytaf-oled-black body.WEB_PAGE_TYPE_WATCH ytlr-player > div.ytaf-oled-watch-player-mask,
+html.ytaf-oled-black body.WEB_PAGE_TYPE_WATCH ytlr-squeezeback-player-overlay > div.ytaf-oled-watch-player-mask {
+  box-shadow: 0 0 0 1.4rem #000000 !important;
 }
 
 /* Remove dark-gray sidebar edge gradient without clipping adjacent video cards */
