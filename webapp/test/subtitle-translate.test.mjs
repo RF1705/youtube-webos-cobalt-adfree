@@ -5,8 +5,10 @@ import vm from 'node:vm';
 
 import {
   APP_UI_LANGUAGES,
+  AUTO_TRANSLATED_SUFFIX_BY_LOCALE,
   SUBTITLE_TRANSLATE_CONFIG_KEY,
   SUBTITLE_TRANSLATE_LANGUAGES,
+  getAutoTranslatedSuffix,
   normalizeSubtitleTranslateLang,
   mapLocaleToTranslateLang,
   resolveSubtitleTranslateTarget,
@@ -556,6 +558,56 @@ test('base-language dedupe skips native tracks, keeps zh-Hans vs zh-Hant distinc
   );
 });
 
+test('SUBTITLE_TRANSLATE_LANGUAGES is sorted alphabetically by displayed label', () => {
+  assert.equal(SUBTITLE_TRANSLATE_LANGUAGES.length, 33);
+  const actualLabels = SUBTITLE_TRANSLATE_LANGUAGES.map((entry) => entry.label);
+  const expectedLabels = [...actualLabels].sort((a, b) =>
+    a.localeCompare(b, 'en', { sensitivity: 'base' })
+  );
+  assert.deepEqual(actualLabels, expectedLabels);
+  assert.equal(SUBTITLE_TRANSLATE_LANGUAGES[0].code, 'id');
+  assert.equal(SUBTITLE_TRANSLATE_LANGUAGES[SUBTITLE_TRANSLATE_LANGUAGES.length - 1].code, 'ja');
+});
+
+test('Layer A synthetic track uses localized auto-translated suffix across all 28 app locales with English fallback', () => {
+  assert.deepEqual(
+    Object.keys(AUTO_TRANSLATED_SUFFIX_BY_LOCALE).sort(),
+    [...LOCALES].sort()
+  );
+  for (const locale of LOCALES) {
+    const suffix = AUTO_TRANSLATED_SUFFIX_BY_LOCALE[locale];
+    assert.ok(typeof suffix === 'string' && suffix.trim().length > 0, locale);
+  }
+
+  assert.equal(getAutoTranslatedSuffix('pt-BR'), 'Traduzida automaticamente');
+  assert.equal(getAutoTranslatedSuffix('pt-PT'), 'Traduzida automaticamente');
+  assert.equal(getAutoTranslatedSuffix('hu'), 'Automatikusan lefordítva');
+  assert.equal(getAutoTranslatedSuffix('hu-HU'), 'Automatikusan lefordítva');
+  assert.equal(getAutoTranslatedSuffix('es-419'), 'Traducida automáticamente');
+  assert.equal(getAutoTranslatedSuffix('de-DE'), 'Automatisch übersetzt');
+  assert.equal(getAutoTranslatedSuffix('fr-CA'), 'Traduit automatiquement');
+  assert.equal(getAutoTranslatedSuffix('no-NO'), 'Automatisk oversatt');
+  assert.equal(getAutoTranslatedSuffix('xx-ZZ'), 'auto-translated');
+  assert.equal(getAutoTranslatedSuffix(undefined), 'auto-translated');
+
+  const ptPayload = makePlayerResponse();
+  patchSubtitleTranslateResponse(ptPayload, 'pt', 'pt-br');
+  const ptTrack = ptPayload.captions.playerCaptionsTracklistRenderer.captionTracks[1];
+  assert.deepEqual(ptTrack.name, { runs: [{ text: 'Português (Traduzida automaticamente)' }] });
+  assert.equal(ptTrack.trackName, 'Português (Traduzida automaticamente)');
+
+  const huPayload = makePlayerResponse();
+  patchSubtitleTranslateResponse(huPayload, 'hu', 'hu');
+  const huTrack = huPayload.captions.playerCaptionsTracklistRenderer.captionTracks[1];
+  assert.deepEqual(huTrack.name, { runs: [{ text: 'Magyar (Automatikusan lefordítva)' }] });
+  assert.equal(huTrack.trackName, 'Magyar (Automatikusan lefordítva)');
+
+  const fallbackPayload = makePlayerResponse();
+  patchSubtitleTranslateResponse(fallbackPayload, 'hu', 'xx-ZZ');
+  const fallbackTrack = fallbackPayload.captions.playerCaptionsTracklistRenderer.captionTracks[1];
+  assert.deepEqual(fallbackTrack.name, { runs: [{ text: 'Magyar (auto-translated)' }] });
+});
+
 test('nested playerResponse wrapper and preload JSON.parse hook work end-to-end with zero XHR/fetch hooks', () => {
   const preload = createPreloadHarness({ subtitleTranslateLang: 'ui' }, ['hu-HU', 'en-US']);
   const nestedParsed = preload.parse(makePlayerResponse({}, { nested: true }));
@@ -564,14 +616,22 @@ test('nested playerResponse wrapper and preload JSON.parse hook work end-to-end 
   assert.equal(r.captionTracks.length, 2);
   assert.equal(r.captionTracks[1].languageCode, 'hu');
   assert.equal(r.captionTracks[1].vssId, '.hu');
+  assert.equal(r.captionTracks[1].trackName, 'Magyar (Automatikusan lefordítva)');
   assert.equal(extractRawQueryParam(r.captionTracks[1].baseUrl, 'tlang'), 'hu');
 
-  // Verify subtitle-translate.mjs installs zero XHR/fetch hooks.
+  const ptPreload = createPreloadHarness({ subtitleTranslateLang: 'ui' }, ['pt-BR', 'en-US']);
+  const ptParsed = ptPreload.parse(makePlayerResponse());
+  const ptR = ptParsed.captions.playerCaptionsTracklistRenderer;
+  assert.equal(ptR.captionTracks[1].languageCode, 'pt');
+  assert.equal(ptR.captionTracks[1].trackName, 'Português (Traduzida automaticamente)');
+
+  // Verify subtitle-translate.mjs installs zero XHR/fetch hooks and does not import UI locale bundles.
   const moduleSource = readFileSync(
     new URL('../src/subtitle-translate.mjs', import.meta.url),
     'utf8'
   );
   assert.equal(/\bXMLHttpRequest\b|\bwindow\.fetch\b|\bglobalThis\.fetch\b/.test(moduleSource), false);
+  assert.equal(/^\s*import\b.*languages\/index\.js/m.test(moduleSource), false);
 });
 
 test('Playback UI expandable language picker works smoothly with TV D-pad and preserves Left-to-sidebar', () => {
@@ -789,6 +849,17 @@ test('Playback UI expandable language picker works smoothly with TV D-pad and pr
   assert.equal(panel.style.display, 'none');
   assert.equal(toggle.textContent, 'Ki ›');
 
+  // Picker keeps 'off' and 'ui' pinned at top, followed by the 33 alphabetically ordered languages.
+  const panelOptionIds = panel.children.map((row) => row.children[1].id);
+  assert.deepEqual(panelOptionIds.slice(0, 2), [
+    '__subtitle_translate_opt_off',
+    '__subtitle_translate_opt_ui'
+  ]);
+  assert.deepEqual(
+    panelOptionIds.slice(2),
+    SUBTITLE_TRANSLATE_LANGUAGES.map((entry) => `__subtitle_translate_opt_${entry.code}`)
+  );
+
   // Left on collapsed toggle returns directly to sidebar Playback category.
   dispatch('ArrowLeft', 37);
   assert.equal(documentMock.activeElement, elementsById.get('#__ytaf_category_playback'));
@@ -800,10 +871,14 @@ test('Playback UI expandable language picker works smoothly with TV D-pad and pr
   assert.equal(panel.style.display, 'block');
   assert.equal(documentMock.activeElement, elementsById.get('#__subtitle_translate_opt_off'));
 
-  // Down to 'ui' ("Alkalmazás nyelve (Magyar)"), then Down to 'hu', select with OK.
+  // Down to 'ui' ("Alkalmazás nyelve (Magyar)"), then step alphabetically down to 'hu', select with OK.
   dispatch('ArrowDown', 40);
   assert.equal(documentMock.activeElement, elementsById.get('#__subtitle_translate_opt_ui'));
-  dispatch('ArrowDown', 40);
+  const huSteps =
+    SUBTITLE_TRANSLATE_LANGUAGES.findIndex((entry) => entry.code === 'hu') + 1;
+  for (let i = 0; i < huSteps; i += 1) {
+    dispatch('ArrowDown', 40);
+  }
   assert.equal(documentMock.activeElement, elementsById.get('#__subtitle_translate_opt_hu'));
   dispatch('Enter', 13);
 

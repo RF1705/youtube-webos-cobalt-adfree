@@ -35,41 +35,90 @@ export const APP_UI_LANGUAGES = Object.freeze([
   'vi'
 ]);
 
+export const AUTO_TRANSLATED_SUFFIX_BY_LOCALE = Object.freeze({
+  bg: 'Автоматично преведени',
+  cs: 'Automaticky přeloženo',
+  da: 'Automatisk oversat',
+  de: 'Automatisch übersetzt',
+  el: 'Αυτόματη μετάφραση',
+  en: 'auto-translated',
+  es: 'Traducida automáticamente',
+  fi: 'Automaattisesti käännetty',
+  fr: 'Traduit automatiquement',
+  hr: 'Automatski prevedeno',
+  hu: 'Automatikusan lefordítva',
+  id: 'Diterjemahkan secara otomatis',
+  it: 'Tradotti automaticamente',
+  ja: '自動翻訳',
+  ko: '자동 번역',
+  nb: 'Automatisk oversatt',
+  nl: 'Automatisch vertaald',
+  pl: 'Przetłumaczono automatycznie',
+  pt: 'Traduzida automaticamente',
+  'pt-br': 'Traduzida automaticamente',
+  ro: 'Tradus automat',
+  ru: 'Автоматический перевод',
+  sk: 'Automaticky preložené',
+  sr: 'Аутоматски преведено',
+  sv: 'Automatiskt översatt',
+  tr: 'Otomatik çeviri',
+  uk: 'Автоматичний переклад',
+  vi: 'Dịch tự động'
+});
+
+// Pre-sorted alphabetically by displayed label (Latin A–Z with diacritics
+// folded, followed by non-Latin scripts in ICU collation order) so TV D-pad
+// scanning stays predictable without runtime collation overhead on Cobalt.
 export const SUBTITLE_TRANSLATE_LANGUAGES = Object.freeze([
-  Object.freeze({ code: 'hu', nativeName: 'Magyar', label: 'Magyar (Hungarian)' }),
-  Object.freeze({ code: 'en', nativeName: 'English', label: 'English' }),
+  Object.freeze({ code: 'id', nativeName: 'Bahasa Indonesia', label: 'Bahasa Indonesia' }),
+  Object.freeze({ code: 'cs', nativeName: 'Čeština', label: 'Čeština (Czech)' }),
+  Object.freeze({ code: 'da', nativeName: 'Dansk', label: 'Dansk (Danish)' }),
   Object.freeze({ code: 'de', nativeName: 'Deutsch', label: 'Deutsch (German)' }),
+  Object.freeze({ code: 'en', nativeName: 'English', label: 'English' }),
   Object.freeze({ code: 'es', nativeName: 'Español', label: 'Español (Spanish)' }),
   Object.freeze({ code: 'fr', nativeName: 'Français', label: 'Français (French)' }),
-  Object.freeze({ code: 'it', nativeName: 'Italiano', label: 'Italiano (Italian)' }),
-  Object.freeze({ code: 'pt', nativeName: 'Português', label: 'Português (Portuguese)' }),
-  Object.freeze({ code: 'pl', nativeName: 'Polski', label: 'Polski (Polish)' }),
-  Object.freeze({ code: 'cs', nativeName: 'Čeština', label: 'Čeština (Czech)' }),
-  Object.freeze({ code: 'sk', nativeName: 'Slovenčina', label: 'Slovenčina (Slovak)' }),
-  Object.freeze({ code: 'ro', nativeName: 'Română', label: 'Română (Romanian)' }),
   Object.freeze({ code: 'hr', nativeName: 'Hrvatski', label: 'Hrvatski (Croatian)' }),
-  Object.freeze({ code: 'sr', nativeName: 'Српски', label: 'Српски (Serbian)' }),
-  Object.freeze({ code: 'bg', nativeName: 'Български', label: 'Български (Bulgarian)' }),
-  Object.freeze({ code: 'el', nativeName: 'Ελληνικά', label: 'Ελληνικά (Greek)' }),
-  Object.freeze({ code: 'tr', nativeName: 'Türkçe', label: 'Türkçe (Turkish)' }),
-  Object.freeze({ code: 'uk', nativeName: 'Українська', label: 'Українська (Ukrainian)' }),
-  Object.freeze({ code: 'ru', nativeName: 'Русский', label: 'Русский (Russian)' }),
+  Object.freeze({ code: 'it', nativeName: 'Italiano', label: 'Italiano (Italian)' }),
+  Object.freeze({ code: 'hu', nativeName: 'Magyar', label: 'Magyar (Hungarian)' }),
   Object.freeze({ code: 'nl', nativeName: 'Nederlands', label: 'Nederlands (Dutch)' }),
-  Object.freeze({ code: 'sv', nativeName: 'Svenska', label: 'Svenska (Swedish)' }),
-  Object.freeze({ code: 'da', nativeName: 'Dansk', label: 'Dansk (Danish)' }),
-  Object.freeze({ code: 'fi', nativeName: 'Suomi', label: 'Suomi (Finnish)' }),
   Object.freeze({ code: 'nb', nativeName: 'Norsk', label: 'Norsk (Norwegian)' }),
-  Object.freeze({ code: 'ar', nativeName: 'العربية', label: 'العربية (Arabic)' }),
-  Object.freeze({ code: 'he', nativeName: 'עברית', label: 'עברית (Hebrew)' }),
-  Object.freeze({ code: 'hi', nativeName: 'हिन्दी', label: 'हिन्दी (Hindi)' }),
-  Object.freeze({ code: 'id', nativeName: 'Bahasa Indonesia', label: 'Bahasa Indonesia' }),
+  Object.freeze({ code: 'pl', nativeName: 'Polski', label: 'Polski (Polish)' }),
+  Object.freeze({ code: 'pt', nativeName: 'Português', label: 'Português (Portuguese)' }),
+  Object.freeze({ code: 'ro', nativeName: 'Română', label: 'Română (Romanian)' }),
+  Object.freeze({ code: 'sk', nativeName: 'Slovenčina', label: 'Slovenčina (Slovak)' }),
+  Object.freeze({ code: 'fi', nativeName: 'Suomi', label: 'Suomi (Finnish)' }),
+  Object.freeze({ code: 'sv', nativeName: 'Svenska', label: 'Svenska (Swedish)' }),
   Object.freeze({ code: 'vi', nativeName: 'Tiếng Việt', label: 'Tiếng Việt (Vietnamese)' }),
+  Object.freeze({ code: 'tr', nativeName: 'Türkçe', label: 'Türkçe (Turkish)' }),
+  Object.freeze({ code: 'el', nativeName: 'Ελληνικά', label: 'Ελληνικά (Greek)' }),
+  Object.freeze({ code: 'bg', nativeName: 'Български', label: 'Български (Bulgarian)' }),
+  Object.freeze({ code: 'ru', nativeName: 'Русский', label: 'Русский (Russian)' }),
+  Object.freeze({ code: 'sr', nativeName: 'Српски', label: 'Српски (Serbian)' }),
+  Object.freeze({ code: 'uk', nativeName: 'Українська', label: 'Українська (Ukrainian)' }),
+  Object.freeze({ code: 'he', nativeName: 'עברית', label: 'עברית (Hebrew)' }),
+  Object.freeze({ code: 'ar', nativeName: 'العربية', label: 'العربية (Arabic)' }),
+  Object.freeze({ code: 'hi', nativeName: 'हिन्दी', label: 'हिन्दी (Hindi)' }),
   Object.freeze({ code: 'th', nativeName: 'ไทย', label: 'ไทย (Thai)' }),
-  Object.freeze({ code: 'ja', nativeName: '日本語', label: '日本語 (Japanese)' }),
   Object.freeze({ code: 'ko', nativeName: '한국어', label: '한국어 (Korean)' }),
   Object.freeze({ code: 'zh-Hans', nativeName: '中文 (简体)', label: '中文 简体 (Chinese, Simplified)' }),
-  Object.freeze({ code: 'zh-Hant', nativeName: '中文 (繁體)', label: '中文 繁體 (Chinese, Traditional)' })
+  Object.freeze({ code: 'zh-Hant', nativeName: '中文 (繁體)', label: '中文 繁體 (Chinese, Traditional)' }),
+  Object.freeze({ code: 'ja', nativeName: '日本語', label: '日本語 (Japanese)' })
 ]);
+
+export function getAutoTranslatedSuffix(uiLocale) {
+  if (typeof uiLocale !== 'string') return AUTO_TRANSLATED_SUFFIX_BY_LOCALE.en;
+  const normalized = uiLocale.trim().replace(/_/g, '-').toLowerCase();
+  if (!normalized) return AUTO_TRANSLATED_SUFFIX_BY_LOCALE.en;
+  if (Object.prototype.hasOwnProperty.call(AUTO_TRANSLATED_SUFFIX_BY_LOCALE, normalized)) {
+    return AUTO_TRANSLATED_SUFFIX_BY_LOCALE[normalized];
+  }
+  const base = normalized.split('-')[0];
+  if (base === 'no' || base === 'nn') return AUTO_TRANSLATED_SUFFIX_BY_LOCALE.nb;
+  if (Object.prototype.hasOwnProperty.call(AUTO_TRANSLATED_SUFFIX_BY_LOCALE, base)) {
+    return AUTO_TRANSLATED_SUFFIX_BY_LOCALE[base];
+  }
+  return AUTO_TRANSLATED_SUFFIX_BY_LOCALE.en;
+}
 
 const LANGUAGE_BY_LOWER = Object.create(null);
 for (let i = 0; i < SUBTITLE_TRANSLATE_LANGUAGES.length; i += 1) {
@@ -432,7 +481,7 @@ function uniqueVssId(tracks, targetLang) {
   return `.${targetLang}.t${suffix}`;
 }
 
-function patchCaptionRenderer(renderer, targetLang) {
+function patchCaptionRenderer(renderer, targetLang, uiLocale) {
   const tracks = renderer.captionTracks;
   if (!Array.isArray(tracks) || tracks.length === 0) {
     return false;
@@ -512,7 +561,8 @@ function patchCaptionRenderer(renderer, targetLang) {
     if (source) {
       const translatedUrl = withTlangRaw(source.baseUrl, targetLang);
       if (translatedUrl) {
-        const displayLabel = `${nativeName} (auto-translated)`;
+        const suffix = getAutoTranslatedSuffix(uiLocale);
+        const displayLabel = `${nativeName} (${suffix})`;
         const syntheticTrack = {
           baseUrl: translatedUrl,
           name: makeNameObject(source.name, displayLabel),
@@ -547,7 +597,7 @@ function patchCaptionRenderer(renderer, targetLang) {
   return changed;
 }
 
-export function patchSubtitleTranslateResponse(value, targetLang) {
+export function patchSubtitleTranslateResponse(value, targetLang, uiLocale) {
   if (!targetLang || !isPlainObject(value)) {
     return false;
   }
@@ -570,13 +620,13 @@ export function patchSubtitleTranslateResponse(value, targetLang) {
   }
 
   let changed = false;
-  if (topRenderer && patchCaptionRenderer(topRenderer, targetLang)) {
+  if (topRenderer && patchCaptionRenderer(topRenderer, targetLang, uiLocale)) {
     changed = true;
   }
   if (
     nestedRenderer &&
     nestedRenderer !== topRenderer &&
-    patchCaptionRenderer(nestedRenderer, targetLang)
+    patchCaptionRenderer(nestedRenderer, targetLang, uiLocale)
   ) {
     changed = true;
   }
@@ -593,16 +643,20 @@ export function installSubtitleTranslatePreload(win, readConfig, getUiLanguage) 
     if (!setting || setting === 'off') {
       return false;
     }
-    const targetLang = resolveSubtitleTranslateTarget(
-      setting,
-      typeof getUiLanguage === 'function'
-        ? getUiLanguage
-        : () => resolveBrowserAppLanguage(win.navigator)
-    );
+    let uiLocale;
+    try {
+      uiLocale =
+        typeof getUiLanguage === 'function'
+          ? getUiLanguage()
+          : resolveBrowserAppLanguage(win.navigator);
+    } catch (_) {
+      uiLocale = 'en';
+    }
+    const targetLang = resolveSubtitleTranslateTarget(setting, () => uiLocale);
     if (!targetLang) {
       return false;
     }
-    return patchSubtitleTranslateResponse(value, targetLang);
+    return patchSubtitleTranslateResponse(value, targetLang, uiLocale);
   };
 
   return true;
