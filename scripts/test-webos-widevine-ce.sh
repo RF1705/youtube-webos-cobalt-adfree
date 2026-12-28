@@ -87,6 +87,16 @@ flags=(-std=c++14 -Wall -Wextra -Werror -fno-exceptions -fno-rtti "-I$include" "
   scripts/test-webos-widevine-ce.cc "$platform/widevine_ce/backend.cc" -pthread -ldl -o "$build/ce-no-tee"
 YTAF_MOCK_NO_TEE=1 "$build/ce-no-tee"
 
+# A CDM that crashes or hangs on first use must not take the app with it (#280).
+YTAF_MOCK_CRASH=1 "$build/ce-no-tee" 2> "$build/crash.log"
+grep -q 'probe-crash signal=11' "$build/crash.log"
+grep -q 'probe-crash stack ce-mock.so+0x' "$build/crash.log"
+grep -q 'probe-process crashed code=11' "$build/crash.log"
+"${CXX:-c++}" "${flags[@]}" "-DYTAF_CE_TEST_LIBRARY=\"$build/ce-mock.so\"" -DYTAF_TEST_NO_CDM \
+  -DYTAF_CE_PROBE_TIMEOUT_MS=500 scripts/test-webos-widevine-ce.cc "$platform/widevine_ce/backend.cc" \
+  -pthread -ldl -o "$build/ce-hang"
+YTAF_MOCK_HANG=1 "$build/ce-hang"
+
 # 16.4 shares the interface of 16.3; other major versions must stay unused.
 YTAF_MOCK_VERSION=16.4.0 "$build/ce-test"
 for version in 14.0.0 15.1.0 16.40.0 17.1.1; do

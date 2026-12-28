@@ -22,6 +22,9 @@
 #include "starboard/webos/arm/drm_library_probe.h"
 #include "starboard/webos/arm/launch_parameters.h"
 #include "starboard/webos/arm/stdout_log_config.h"
+#if SB_API_VERSION >= 14
+#include "starboard/webos/arm/widevine_ce/probe_process.h"
+#endif
 
 namespace {
 
@@ -57,6 +60,12 @@ void ApplySystemLocale() {
 }
 
 extern "C" SB_EXPORT_PLATFORM int main(int argc, char** argv) {
+  // A child of the running app that only tries out the TV's Widevine library.
+  // It shares the app's log and must not run any exit handlers.
+#if SB_API_VERSION >= 14  // Older Cobalt builds have no Widevine backend.
+  if (ytaf_ce::IsProbeProcess(argc, argv)) _exit(ytaf_ce::RunProbeProcess());
+#endif
+
   // Core dumps can consume hundreds of MiB on storage-constrained TVs.
   // Allow explicit opt-in for crash diagnosis before starting Cobalt.
   const char* enable_core_dumps = std::getenv("YTAF_ENABLE_CORE_DUMPS");

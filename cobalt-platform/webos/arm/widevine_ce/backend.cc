@@ -5,6 +5,8 @@
 // rejection is reported, never bypassed.
 #include "cdm.h"
 #include "private_directory.h"
+#include "probe_process.h"
+#include "probe_report.h"
 #include "tee_node.h"
 #include "starboard/drm.h"
 #include "starboard/export.h"
@@ -42,6 +44,9 @@ using Cdm = widevine::Cdm;
 using Mono = std::chrono::steady_clock;
 constexpr size_t MaxMessage = 4 * 1024 * 1024;
 constexpr size_t MaxSample = 16 * 1024 * 1024;
+#ifndef YTAF_CE_PROBE_TIMEOUT_MS
+#define YTAF_CE_PROBE_TIMEOUT_MS 10000
+#endif
 constexpr char System[] = "com.widevine.alpha";
 void Log(const char* event, int code = 0) {
   std::fprintf(stderr, "[YTAF media] widevine-ce %s status=%d\n", event, code);
@@ -72,6 +77,8 @@ struct Library {
     auto get_version = reinterpret_cast<const char* (*)()>(dlsym(lib, "_ZN8widevine3Cdm7versionEv"));
     if (!init || !create || !get_version) { Log("missing-ce-exports"); return; }
     version = get_version();
+    std::fprintf(stderr, "[YTAF media] widevine-ce version %s\n", version ? version : "unknown");
+    std::fflush(stderr);
     // cdm.h describes the 16.x vtable: 16.3 on webOS 6 (tested) and 16.4 on
     // webOS 22/23 (untested). 14, 15 and 17 differ and would crash.
     if (!version || (std::strncmp(version, "16.3.", 5) != 0 &&
@@ -325,18 +332,25 @@ struct NoEvents final : public Cdm::IEventListener {
 // Whether the CDM reaches the TV's secure hardware. Loading and initializing
 // succeed without it; only provisioning and sessions fail. YouTube would then
 // retry forever on a black screen, so Widevine must not be offered at all.
+// Runs in the probe process only. Each step is logged before the next one, so
+// the log shows where a vendor library crashed.
 bool Probe() {
   if (!Runtime().Initialize()) return false;
   static NoEvents* events = new NoEvents;
   Cdm* cdm = Runtime().New(events);
   if (!cdm) { Log("probe-no-instance"); return false; }
+  Log("probe-instance");
   std::string out;
   Cdm::Status status;
-  if (cdm->isProvisioned()) {
+  const bool provisioned = cdm->isProvisioned();
+  Log("probe-provisioned", provisioned);
+  if (provisioned) {
     status = cdm->createSession(Cdm::kTemporary, &out);
+    Log("probe-session", status);
     if (status == Cdm::kSuccess) cdm->close(out);
   } else {
     status = cdm->getProvisioningRequest(&out);
+    Log("probe-request", status);
   }
   Runtime().cancel(cdm);
   delete cdm;
@@ -344,9 +358,10 @@ bool Probe() {
   return status == Cdm::kSuccess && !out.empty();
 }
 bool Ready() {
-  // Do not touch the CDM before the node is settled; the probe runs once.
+  // Do not touch the CDM before the node is settled; the probe runs once. This
+  // process uses the CDM only when a protected video really creates a session.
   if (!DeviceLibrary().usable || !TeeNodeSettled()) return false;
-  static const bool ready = Runtime().Call(Probe);
+  static const bool ready = ProbeInSeparateProcess(YTAF_CE_PROBE_TIMEOUT_MS);
   return ready;
 }
 
@@ -595,6 +610,11 @@ class Adapter final : public SbDrmSystemPrivate, public Cdm::IEventListener {
   bool first_sample_ = false;
 };
 }  // namespace
+int RunProbeProcess() {
+  InstallProbeCrashReport();
+  LogDeviceAccess();
+  return DeviceLibrary().usable && Runtime().Call(Probe) ? 0 : 1;
+}
 }  // namespace ytaf_ce
 
 // H.264 and VP9 with AAC or Opus, CENC (AES-CTR) only. Without a compatible
