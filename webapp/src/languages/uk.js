@@ -60,6 +60,7 @@ export default {
     dearrow: "Увімкнути DeArrow",
     dearrowTitles: "Замінити назви відео",
     dearrowThumbnails: "Замінити мініатюри",
+    originalVideoTitles: "Оригінальні назви відео",
     hideYouTubeLogo: "Приховати логотип YouTube",
     title: "YouTube webOS Cobalt AdFree",
     adblock: "Блокувати рекламу",

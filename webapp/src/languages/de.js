@@ -60,6 +60,7 @@ export default {
     dearrow: "DeArrow aktivieren",
     dearrowTitles: "Videotitel ersetzen",
     dearrowThumbnails: "Vorschaubilder ersetzen",
+    originalVideoTitles: "Originaltitel von Videos",
     hideYouTubeLogo: "YouTube-Logo ausblenden",
     title: 'YouTube webOS Cobalt AdFree',
     adblock: 'Werbung blockieren',

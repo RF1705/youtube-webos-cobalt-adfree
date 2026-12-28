@@ -60,6 +60,7 @@ export default {
     dearrow: "Ενεργοποίηση DeArrow",
     dearrowTitles: "Αντικατάσταση τίτλων",
     dearrowThumbnails: "Αντικατάσταση μικρογραφιών",
+    originalVideoTitles: "Αρχικοί τίτλοι βίντεο",
     hideYouTubeLogo: "Απόκρυψη λογότυπου YouTube",
     title: "YouTube webOS Cobalt AdFree",
     adblock: "Αποκλεισμός διαφημίσεων",

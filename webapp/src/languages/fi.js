@@ -60,6 +60,7 @@ export default {
     dearrow: "Ota DeArrow käyttöön",
     dearrowTitles: "Korvaa videoiden nimet",
     dearrowThumbnails: "Korvaa pikkukuvat",
+    originalVideoTitles: "Videoiden alkuperäiset otsikot",
     hideYouTubeLogo: "Piilota YouTube-logo",
     title: "YouTube webOS Cobalt AdFree",
     adblock: "Estä mainokset",

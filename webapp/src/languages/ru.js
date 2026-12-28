@@ -61,6 +61,7 @@ export default {
     dearrow: 'Включить DeArrow',
     dearrowTitles: 'Заменять названия видео',
     dearrowThumbnails: 'Заменять обложки видео',
+    originalVideoTitles: 'Оригинальные названия видео',
     hideYouTubeLogo: 'Скрыть логотип YouTube',
     title: 'YouTube webOS Cobalt AdFree',
     adblock: 'Блокировка рекламы (AdBlock)',

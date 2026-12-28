@@ -15,6 +15,7 @@ import { userScriptStartShortsBlockUI } from './shorts-block.js';
 import { userScriptStartSponsorBlock } from './sponsorblock.js';
 import { userScriptStartReturnYouTubeDislike } from './returnyoutubedislike.js';
 import { installDeArrow } from './dearrow.js';
+import { installOriginalVideoTitles } from './original-titles.mjs';
 import { resetAutoLogin } from './auto-login.js';
 import { installQualityPreference } from './quality-preference.mjs';
 import { installAutoSubtitles } from './auto-subtitles.mjs';
@@ -124,6 +125,11 @@ export async function startUserScript() {
       installQueuePanel({ win: window, queue: window.__ytafVideoQueue, t: queueText });
     }
     installDeArrow();
+    installOriginalVideoTitles({
+      readConfig: configRead,
+      doc: document,
+      win: window
+    });
     userScriptStartShortsBlockUI();
     userScriptStartSponsoredQrCodeUI();
     userScriptStartOledBlackTheme();

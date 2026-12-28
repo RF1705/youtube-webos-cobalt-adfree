@@ -60,6 +60,7 @@ export default {
     dearrow: "Activează DeArrow",
     dearrowTitles: "Înlocuiește titlurile",
     dearrowThumbnails: "Înlocuiește miniaturile",
+    originalVideoTitles: "Titluri originale ale videoclipurilor",
     hideYouTubeLogo: "Ascunde sigla YouTube",
     title: "YouTube webOS Cobalt AdFree",
     adblock: "Blochează reclamele",

@@ -60,6 +60,7 @@ export default {
     dearrow: "DeArrow を有効にする",
     dearrowTitles: "動画タイトルを置き換える",
     dearrowThumbnails: "サムネイルを置き換える",
+    originalVideoTitles: "元の動画タイトル",
     hideYouTubeLogo: "YouTube ロゴを隠す",
     title: "YouTube webOS Cobalt AdFree",
     adblock: "広告をブロック",

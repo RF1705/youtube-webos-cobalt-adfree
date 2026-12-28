@@ -60,6 +60,7 @@ export default {
     dearrow: "DeArrow 사용",
     dearrowTitles: "동영상 제목 바꾸기",
     dearrowThumbnails: "썸네일 바꾸기",
+    originalVideoTitles: "원래 동영상 제목",
     hideYouTubeLogo: "YouTube 로고 숨기기",
     title: "YouTube webOS Cobalt AdFree",
     adblock: "광고 차단",

@@ -60,6 +60,7 @@ export default {
     dearrow: "Zapnout DeArrow",
     dearrowTitles: "Nahradit názvy videí",
     dearrowThumbnails: "Nahradit miniatury",
+    originalVideoTitles: "Původní názvy videí",
     hideYouTubeLogo: "Skrýt logo YouTube",
     title: "YouTube webOS Cobalt AdFree",
     adblock: "Blokovat reklamy",

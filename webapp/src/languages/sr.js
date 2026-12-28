@@ -60,6 +60,7 @@ export default {
     dearrow: "Укључи DeArrow",
     dearrowTitles: "Замени наслове видеа",
     dearrowThumbnails: "Замени сличице",
+    originalVideoTitles: "Оригинални наслови видео снимака",
     hideYouTubeLogo: "Сакриј YouTube логотип",
     title: "YouTube webOS Cobalt AdFree",
     adblock: "Блокирај огласе",

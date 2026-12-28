@@ -18,7 +18,7 @@
 import { configRead, configAddChangeListener } from './config-adapter.js';
 import { CACHE_LIMIT, DEARROW_CONFIG_KEYS, SWEEP_DELAY } from './constants.js';
 import { videos, nextGeneration } from './state.js';
-import { forgetThumbs, thumbsFull } from './thumbs.js';
+import { forgetThumbs, thumbsFull, thumbOwner } from './thumbs.js';
 import { patchResponseTiles, unpatchResponses, applyToVideo } from './tiles.js';
 import { sweepTiles, seedVisibleTiles } from './sweep.js';
 import { queueLookups, clearQueue, setChangeHandler } from './lookup.js';
@@ -28,6 +28,35 @@ export { titleFormattingSupported } from './titles.js';
 
 export const diagnostics = { responses: 0, videos: 0 };
 let sweepTimer = null;
+
+/** Reports DeArrow's title ownership state for a videoId so other title features defer to DeArrow. */
+export function getDeArrowTitleStatus(videoId) {
+  if (!configRead('enableDeArrow') || !configRead('dearrowCrowdTitles')) {
+    return 'inactive';
+  }
+  const video = videos.get(videoId);
+  if (!video) return 'unknown';
+  if (!video.resolved) return 'pending';
+  return video.title ? 'crowdsourced' : 'none';
+}
+
+function notifyDeArrowTitleUpdate(videoId) {
+  if (
+    typeof window !== 'undefined' &&
+    typeof window.__ytafOnDeArrowTitleUpdate === 'function'
+  ) {
+    try {
+      window.__ytafOnDeArrowTitleUpdate(videoId || null);
+    } catch (err) {
+      // Ignore listener errors.
+    }
+  }
+}
+
+if (typeof window !== 'undefined') {
+  window.__ytafDeArrowTitleStatus = getDeArrowTitleStatus;
+  window.__ytafDeArrowThumbOwner = thumbOwner;
+}
 
 /** Drops the sweep waiting for its moment. */
 function cancelSweep() {
@@ -41,6 +70,7 @@ function scheduleSweep() {
   sweepTimer = setTimeout(() => {
     sweepTimer = null;
     sweepTiles(false, queueLookups);
+    notifyDeArrowTitleUpdate(null);
   }, SWEEP_DELAY);
 }
 
@@ -63,6 +93,7 @@ function wipe() {
   videos.clear();
   clearQueue();
   forgetThumbs();
+  notifyDeArrowTitleUpdate(null);
 }
 
 /**
@@ -116,14 +147,19 @@ function onSettingsChange() {
   if (ordered.length) {
     queueLookups(ordered);
     scheduleSweep();
+  } else {
+    notifyDeArrowTitleUpdate(null);
   }
 }
 
 // A video decided: the tiles of the stored responses get it now, for the next
 // time YouTube draws them, and the ones on screen with the sweep.
-setChangeHandler((video) => {
+setChangeHandler((video, videoId) => {
   applyToVideo(video);
   scheduleSweep();
+  if (!video.title) {
+    notifyDeArrowTitleUpdate(videoId);
+  }
 });
 DEARROW_CONFIG_KEYS.forEach((key) => {
   configAddChangeListener(key, onSettingsChange);

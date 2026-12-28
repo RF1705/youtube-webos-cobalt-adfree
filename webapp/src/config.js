@@ -32,6 +32,7 @@ const defaultConfig = {
   enableDeArrow: false,
   enableDeArrowTitles: true,
   enableDeArrowThumbnails: true,
+  enableOriginalVideoTitles: false,
   hideYouTubeLogo: false,
   onScreenClockMode: 'off',
   onScreenClockLastActiveMode: 'always',
@@ -187,7 +188,7 @@ function normalizeConfigValue(key, value) {
   if (key === 'subtitleMode') {
     return normalizeSubtitleModeConfig(value);
   }
-  if (key === 'enableAutoSubtitles') {
+  if (key === 'enableAutoSubtitles' || key === 'enableOriginalVideoTitles') {
     return Boolean(value);
   }
   if (key === 'onScreenClockLastActiveMode') {

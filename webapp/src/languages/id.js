@@ -60,6 +60,7 @@ export default {
     dearrow: "Aktifkan DeArrow",
     dearrowTitles: "Ganti judul video",
     dearrowThumbnails: "Ganti gambar mini",
+    originalVideoTitles: "Judul asli video",
     hideYouTubeLogo: "Sembunyikan logo YouTube",
     title: "YouTube webOS Cobalt AdFree",
     adblock: "Blokir iklan",

@@ -60,6 +60,7 @@ export default {
     dearrow: "DeArrow özelliğini aç",
     dearrowTitles: "Video başlıklarını değiştir",
     dearrowThumbnails: "Küçük resimleri değiştir",
+    originalVideoTitles: "Orijinal video başlıkları",
     hideYouTubeLogo: "YouTube logosunu gizle",
     title: "YouTube webOS Cobalt AdFree",
     adblock: "Reklamları engelle",
