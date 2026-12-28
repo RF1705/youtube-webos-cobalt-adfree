@@ -6,7 +6,7 @@
 
 Unofficial Cobalt-based YouTube modification for LG webOS TVs with ad blocking and SponsorBlock support.
 
-**v3.1.0** builds on the stable **Cobalt 25 LTS (25.lts.60) / Starboard 14** runtime, featuring native Dolby audio passthrough, improved HDR playback, a GPU-accelerated audio visualizer, customizable remote control gestures and unified persistent storage. Press **GREEN** on your LG remote to open settings.
+The app runs on **Cobalt 25 LTS (25.lts.60) / Starboard 14**. Press **GREEN** on your LG remote to open settings.
 
 > This project is unofficial and is not affiliated with YouTube, Google, LG or webOS.
 
@@ -14,15 +14,14 @@ Unofficial Cobalt-based YouTube modification for LG webOS TVs with ad blocking a
 
 ![YouTube playback with SponsorBlock segments and dislike counts](docs/images/playback.webp)
 
-## What's new in v3.1.0
+## What's new in v3.2.0
 
-- Added experimental [Widevine DRM playback](#widevine-drm). **Some webOS 5–7 TVs require root for protected videos.**
-- Added channel exceptions so you can turn off SponsorBlock skipping for individual channels.
-- Reorganized the **GREEN** settings menu, including **Appearance** and **Key bindings**.
-- Improved DeArrow integration and Magic Remote pointer handling.
-- Fixed an issue where a new video could start at full volume despite a lower volume setting.
-
-See the [release notes](https://github.com/RF1705/youtube-webos-cobalt-adfree/releases/tag/v3.1.0) and [full changelog](https://github.com/RF1705/youtube-webos-cobalt-adfree/compare/v3.0.1...v3.1.0).
+- **[Video queue](#video-queue)** — Hold **OK** on a video and choose **Add to queue**. Reorder videos while you watch or press **Next** to play the next queued video.
+- **Voice search on webOS 26** — If Developer Mode blocks direct microphone access, the app falls back to the LG on-screen keyboard. Select its microphone icon and speak your search.
+- **28 menu languages** — The **GREEN** menu now supports 18 more languages, including Hungarian and Brazilian Portuguese.
+- **Refresh page** — Assign this shortcut under **GREEN → Button mapping** to reload the current page without restarting the app.
+- **OLED menus** — Sliding submenus and the area around the minimized player now stay black. The **Ask** panel also fades to black.
+- **[SponsorBlock privacy](#video-lookup-services)** — Segment lookups now send only the first four characters of the video ID hash.
 
 ## Features
 
@@ -76,7 +75,7 @@ The app checks Widevine support at startup. Availability depends on your TV’s 
 | Other navigation or pointer input (in visualizer) | Exit the visualizer without triggering the underlying YouTube action |
 | **Volume / Mute / Power** | Remain native system controls |
 
-In the **GREEN** settings menu under **Key bindings** (from v3.1.0; **Playback** in v3.0.1), configure **Screen Off** and **Audio Visualizer** independently. Choose single click, double click, long press or disabled. Assigning an occupied gesture swaps the two assignments. The settings are saved automatically.
+In the **GREEN** settings menu under **Button mapping**, configure **Screen Off** and **Audio Visualizer** independently. Choose single click, double click, long press or disabled. Assigning an occupied gesture swaps the two assignments. The settings are saved automatically.
 
 The five styles use a smooth OpenGL ES renderer with rounded bars, continuous waves and circular radial dots, local glow and automatic fallback to the original renderer if necessary. Sustained silence fades smoothly to a black screen, and paused playback clears the visualizer. The selected style is saved across app restarts; OLED pixel shifting is retained.
 
@@ -130,16 +129,16 @@ These community services are contacted to look up videos. Each can be switched o
 
 ## Installation
 
-Download the stable `.ipk` from the [GitHub releases page](https://github.com/RF1705/youtube-webos-cobalt-adfree/releases/latest) and install it using Homebrew Channel, webOS Device Manager, `ares-cli`, or the webOS app install service on rooted devices.
+Install the stable `.ipk` using Homebrew Channel, webOS Device Manager, `ares-cli`, or the webOS app install service on rooted devices.
 
-### Current stable release: v3.1.0
+On the [latest stable release](https://github.com/RF1705/youtube-webos-cobalt-adfree/releases/latest), open **Assets** and choose the file for your device.
 
-| Device | Download |
+| Device | Package name |
 | --- | --- |
-| LG webOS TV | [youtube.leanback.v4_3.1.0_arm.ipk](https://github.com/RF1705/youtube-webos-cobalt-adfree/releases/download/v3.1.0/youtube.leanback.v4_3.1.0_arm.ipk) |
-| LG webOS projector | [youtube.leanback.v4-pjtr_3.1.0_arm.ipk](https://github.com/RF1705/youtube-webos-cobalt-adfree/releases/download/v3.1.0/youtube.leanback.v4-pjtr_3.1.0_arm.ipk) |
+| LG webOS TV | `youtube.leanback.v4_<version>_arm.ipk` |
+| LG webOS projector | `youtube.leanback.v4-pjtr_<version>_arm.ipk` |
 
-Select the IPK for your device; both variants use the same Cobalt runtime. The TV package uses the original `youtube.leanback.v4` application id to preserve YouTube sign-in and phone pairing compatibility. Installing it replaces the official YouTube application.
+Both variants use the same Cobalt runtime. The TV package uses the original `youtube.leanback.v4` application id to preserve YouTube sign-in and phone pairing compatibility. Installing it replaces the official YouTube application.
 
 > **Storage migration and downgrade warning (v3.0.1 onward):** Cobalt now uses
 > `APPDIR/storage/` on both rooted and Developer Mode installations. On launch,
