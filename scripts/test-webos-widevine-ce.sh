@@ -88,7 +88,10 @@ flags=(-std=c++14 -Wall -Wextra -Werror -fno-exceptions -fno-rtti "-I$include" "
 YTAF_MOCK_NO_TEE=1 "$build/ce-no-tee"
 
 # A CDM that crashes or hangs on first use must not take the app with it (#280).
-YTAF_MOCK_CRASH=1 "$build/ce-no-tee"
+YTAF_MOCK_CRASH=1 "$build/ce-no-tee" 2> "$build/crash.log"
+grep -q 'probe-crash signal=11' "$build/crash.log"
+grep -q 'probe-crash stack ce-mock.so+0x' "$build/crash.log"
+grep -q 'probe-process crashed code=11' "$build/crash.log"
 "${CXX:-c++}" "${flags[@]}" "-DYTAF_CE_TEST_LIBRARY=\"$build/ce-mock.so\"" -DYTAF_TEST_NO_CDM \
   -DYTAF_CE_PROBE_TIMEOUT_MS=500 scripts/test-webos-widevine-ce.cc "$platform/widevine_ce/backend.cc" \
   -pthread -ldl -o "$build/ce-hang"

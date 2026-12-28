@@ -6,6 +6,7 @@
 #include "cdm.h"
 #include "private_directory.h"
 #include "probe_process.h"
+#include "probe_report.h"
 #include "tee_node.h"
 #include "starboard/drm.h"
 #include "starboard/export.h"
@@ -610,6 +611,8 @@ class Adapter final : public SbDrmSystemPrivate, public Cdm::IEventListener {
 };
 }  // namespace
 int RunProbeProcess() {
+  InstallProbeCrashReport();
+  LogDeviceAccess();
   return DeviceLibrary().usable && Runtime().Call(Probe) ? 0 : 1;
 }
 }  // namespace ytaf_ce
