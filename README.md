@@ -14,7 +14,11 @@ The app runs on **Cobalt 25 LTS (25.lts.60) / Starboard 14**. Press **GREEN** on
 
 ![YouTube playback with SponsorBlock segments and dislike counts](docs/images/playback.webp)
 
-## What's new in v3.2.2
+## What's new in v3.2.3
+
+- **High CPU usage fixed** — In versions 3.2.1 and 3.2.2, the app could keep a full CPU core busy after browsing or switching videos ([#285](https://github.com/RF1705/youtube-webos-cobalt-adfree/issues/285)). A bug in Cobalt's UDP code, used for HTTP/3, kept waking the network thread. HTTP/3 stays enabled.
+
+### New in v3.2.2
 
 - **Startup crash fixed** — On some webOS TVs, versions 3.1.0 to 3.2.1 closed a few seconds after launch because the TV's own Widevine library crashed ([#280](https://github.com/RF1705/youtube-webos-cobalt-adfree/issues/280)). The Widevine check now runs in a separate process, so the app keeps running. DRM-protected videos remain unavailable on those TVs.
 
