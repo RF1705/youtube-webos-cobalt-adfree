@@ -941,7 +941,7 @@ test('green menu groups all settings in the intended DOM and D-pad order', () =>
     ]);
     assert.deepEqual(focusIds('playback'), [
       '__quality_preference', '__disable_av1', ...(native ? ['__non_dolby_gain'] : []),
-      '__auto_subtitles', '__subtitle_translate_toggle', '__visualizer_auto_start'
+      '__auto_subtitles', '__subtitle_translate_toggle', '__visualizer_auto_start', '__you_there_block'
     ]);
     assert.deepEqual(focusIds('appearance'), [
       '__oled_black_theme', '__hide_youtube_logo', '__shorts', '__hide_endscreen_cards',

@@ -79,6 +79,7 @@ export default {
     shorts: "Blokir YouTube Shorts",
     oledBlackTheme: "Menu OLED hitam pekat",
     hideEndscreenCards: "Sembunyikan kartu akhir",
+    youThereBlock: 'Blokir "Apakah Anda masih menonton?"',
     onScreenClock: "Jam di layar",
     onScreenClockOff: "Nonaktif",
     onScreenClockAlways: "Selalu",

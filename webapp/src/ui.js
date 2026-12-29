@@ -472,7 +472,8 @@ export function userScriptStartUI() {
       'autoSubtitles',
       'subtitleTranslate',
       'subtitleTranslatePanel',
-      'visualizerAutoStart'
+      'visualizerAutoStart',
+      'youThereBlock'
     ],
     appearance: ['oledTheme', 'hideLogo', 'shorts', 'hideEndscreenCards', 'dislikes',
       'dearrow', 'dearrowOptions', 'originalVideoTitles', 'clock', 'clockOptions'],
@@ -1597,6 +1598,14 @@ export function userScriptStartUI() {
       normalizeVisualizerAutoStartMinutes(configRead(VISUALIZER_AUTO_START_KEY)),
       visualizerAutoStartOptions,
       callbackConfig(VISUALIZER_AUTO_START_KEY)
+    )
+  );
+  registerSetting('youThereBlock',
+    checkboxTools.add(
+      '__you_there_block',
+      text('youThereBlock'),
+      Boolean(configRead('enableYouThereBlock')),
+      callbackConfig('enableYouThereBlock')
     )
   );
   const tvInfo = readTvInformation(

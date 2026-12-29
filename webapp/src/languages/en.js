@@ -79,6 +79,7 @@ export default {
     shorts: 'Block YouTube Shorts',
     oledBlackTheme: 'Pure black OLED menus',
     hideEndscreenCards: 'Hide endscreen cards',
+    youThereBlock: 'Block "Are you still watching?"',
     onScreenClock: 'On-screen clock',
     onScreenClockOff: 'Off',
     onScreenClockAlways: 'Always',

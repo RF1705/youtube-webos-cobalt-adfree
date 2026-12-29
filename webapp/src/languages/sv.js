@@ -79,6 +79,7 @@ export default {
     shorts: "Blockera YouTube Shorts",
     oledBlackTheme: "Helsvarta OLED-menyer",
     hideEndscreenCards: "Dölj slutkort",
+    youThereBlock: 'Blockera "Tittar du fortfarande?"',
     onScreenClock: "Klocka på skärmen",
     onScreenClockOff: "Av",
     onScreenClockAlways: "Alltid",

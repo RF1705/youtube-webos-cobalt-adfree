@@ -79,6 +79,7 @@ export default {
     shorts: "Blochează YouTube Shorts",
     oledBlackTheme: "Meniuri OLED negru pur",
     hideEndscreenCards: "Ascunde cardurile finale",
+    youThereBlock: 'Blochează „Mai vizionezi?”',
     onScreenClock: "Ceas pe ecran",
     onScreenClockOff: "Oprit",
     onScreenClockAlways: "Mereu",

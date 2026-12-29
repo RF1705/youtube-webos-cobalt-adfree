@@ -79,6 +79,7 @@ export default {
     shorts: "YouTube Shorts blokkolása",
     oledBlackTheme: "Tiszta fekete OLED-menük",
     hideEndscreenCards: "Zárókártyák elrejtése",
+    youThereBlock: '„Még mindig nézed?” blokkolása',
     onScreenClock: "Képernyőóra",
     onScreenClockOff: "Ki",
     onScreenClockAlways: "Mindig",

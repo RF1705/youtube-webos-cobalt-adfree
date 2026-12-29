@@ -11,6 +11,10 @@ import {
   HIDE_ENDSCREEN_CARDS_CONFIG_KEY,
   stripEndscreenCards
 } from '../src/endscreen-cards-block.mjs';
+import {
+  ENABLE_YOU_THERE_BLOCK_CONFIG_KEY,
+  stripYouTherePrompts
+} from '../src/you-there-block.mjs';
 
 const source = readFileSync(new URL('../src/adblock-preload.js', import.meta.url), 'utf8');
 const normal = { tileRenderer: { onSelectCommand: { watchEndpoint: { videoId: 'normal' } } } };
@@ -27,6 +31,8 @@ function parser(enabled = false, downstream = false) {
     stripSponsoredQrCodePopups,
     HIDE_ENDSCREEN_CARDS_CONFIG_KEY,
     stripEndscreenCards,
+    ENABLE_YOU_THERE_BLOCK_CONFIG_KEY,
+    stripYouTherePrompts,
     configRead: (key) => key === 'enableShorts' ? enabled : key === 'enableAdBlock',
     document: { querySelector: () => null },
     window: {},
@@ -121,6 +127,8 @@ function createPreloadContext({
     stripSponsoredQrCodePopups,
     HIDE_ENDSCREEN_CARDS_CONFIG_KEY,
     stripEndscreenCards,
+    ENABLE_YOU_THERE_BLOCK_CONFIG_KEY,
+    stripYouTherePrompts,
     configRead: (key) => {
       if (key === 'enableShorts') return enableShorts;
       if (key === 'enableAdBlock') return enableAdBlock;
@@ -278,6 +286,8 @@ test('preload handles non-configurable window.ytInitialData safely and avoids do
     stripSponsoredQrCodePopups,
     HIDE_ENDSCREEN_CARDS_CONFIG_KEY,
     stripEndscreenCards,
+    ENABLE_YOU_THERE_BLOCK_CONFIG_KEY,
+    stripYouTherePrompts,
     configRead: (key) => key === 'enableAdBlock' || key === 'enableDeArrow',
     document: { querySelector: () => null },
     window: win,
@@ -347,6 +357,8 @@ test('preload preserves existing accessor descriptors on window.ytInitialData an
     stripSponsoredQrCodePopups,
     HIDE_ENDSCREEN_CARDS_CONFIG_KEY,
     stripEndscreenCards,
+    ENABLE_YOU_THERE_BLOCK_CONFIG_KEY,
+    stripYouTherePrompts,
     configRead: (key) => key === 'enableAdBlock',
     document: { querySelector: () => null },
     window: win,
@@ -440,6 +452,8 @@ test('preload catches filter exceptions without breaking JSON.parse and retries 
     stripSponsoredQrCodePopups,
     HIDE_ENDSCREEN_CARDS_CONFIG_KEY,
     stripEndscreenCards,
+    ENABLE_YOU_THERE_BLOCK_CONFIG_KEY,
+    stripYouTherePrompts,
     configRead: (key) => key === 'enableAdBlock',
     document: { querySelector: () => null },
     window: win,

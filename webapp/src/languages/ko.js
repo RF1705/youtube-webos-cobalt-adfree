@@ -79,6 +79,7 @@ export default {
     shorts: "YouTube Shorts 차단",
     oledBlackTheme: "OLED 완전 검정 메뉴",
     hideEndscreenCards: "최종 화면 카드 숨기기",
+    youThereBlock: '"계속 시청하시겠어요?" 차단',
     onScreenClock: "화면 시계",
     onScreenClockOff: "꺼짐",
     onScreenClockAlways: "항상",

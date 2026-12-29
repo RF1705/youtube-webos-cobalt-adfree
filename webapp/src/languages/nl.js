@@ -68,6 +68,7 @@ export default {
     title: 'YouTube webOS Cobalt AdFree',
     adblock: 'Advertenties blokkeren', startupPage: 'Startpagina', startupPageHome: 'Home', startupPageSubscriptions: 'Abonnementen', startupPageShorts: 'Shorts', startupPageLibrary: 'Bibliotheek', muteStartupSound: 'Opstartgeluid dempen', autoLogin: 'Accountselectie automatisch overslaan', sponsorblock: 'SponsorBlock inschakelen', ryd: 'Aantal dislikes tonen', shorts: 'YouTube Shorts blokkeren', oledBlackTheme: 'Puur zwarte OLED-menu’s',
     hideEndscreenCards: 'Eindschermkaarten verbergen',
+    youThereBlock: 'Blokkeer "Kijk je nog?"',
     onScreenClock: 'Klok op scherm',
     onScreenClockOff: 'Uit',
     onScreenClockAlways: 'Altijd',
