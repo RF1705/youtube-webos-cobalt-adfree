@@ -1,0 +1,16 @@
+diff --git a/net/socket/udp_socket_starboard.cc b/net/socket/udp_socket_starboard.cc
+index 9e316562..4bad18c7 100644
+--- a/net/socket/udp_socket_starboard.cc
++++ b/net/socket/udp_socket_starboard.cc
+@@ -1030,8 +1030,9 @@ bool UDPSocketStarboard::WatchSocketForWriting() {
+ }
+ 
+ void UDPSocketStarboard::StopWatchingSocketForWriting() {
+-  if (!write_async_watcher_->watching())
+-    return;
++  // Write() and SendTo() register the persistent write watch without the async
++  // watcher. Always drop it, or an idle, writable socket wakes the network
++  // thread in a busy loop until it is closed.
+   write_async_watcher_->set_watching(false);
+   if (!write_buf_) {
+     bool ok = socket_watcher_.UnregisterInterest(kSbSocketWaiterInterestWrite);

@@ -25,6 +25,9 @@ grep -Fq 'net::DefaultSupportedQuicVersions()' cobalt/network/url_request_contex
 grep -Fq 'net::DefaultSupportedQuicVersions()' cobalt/network/network_module.cc
 ! grep -Fq 'ParsedQuicVersion::Q046()' cobalt/network/url_request_context.cc
 ! grep -Fq 'ParsedQuicVersion::Q046()' cobalt/network/network_module.cc
+# Issue 285: the plain Write() path must drop its persistent write watch.
+! grep -A1 -F 'void UDPSocketStarboard::StopWatchingSocketForWriting() {' \
+  net/socket/udp_socket_starboard.cc | grep -Fq 'watching()'
 cxx_flags=( -std=c++17 -I. -Ithird_party/de265_includes
   -DSTARBOARD -DSTARBOARD_IMPLEMENTATION -DSTARBOARD_WEBOS -DSB_API_VERSION=14
   -DSB_IS_ARCH_X64=1 -DSB_IS_64_BIT=1 -DSB_SIZE_OF_POINTER=8 -DSB_SIZE_OF_LONG=8
