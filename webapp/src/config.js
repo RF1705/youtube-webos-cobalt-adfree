@@ -7,6 +7,9 @@ const defaultConfig = {
   enableSponsorBlock: true,
   sponsorBlockActions: {},
   sponsorBlockExcludedChannels: [],
+  enableAiSList: false,
+  aiSListWarn: false,
+  aiSListExcludedChannels: [],
   enableSponsorBlockSponsor: true,
   enableSponsorBlockIntro: true,
   enableSponsorBlockOutro: true,
@@ -356,7 +359,7 @@ function dispatchConfigChanged(target, key, value) {
 
 export function configWrite(key, value) {
   const normalizedValue = normalizeConfigValue(key, value);
-  console.info('Setting key', key, 'to', key === 'sponsorBlockExcludedChannels' ? '[channel exceptions]' : normalizedValue);
+  console.info('Setting key', key, 'to', ['sponsorBlockExcludedChannels', 'aiSListExcludedChannels'].includes(key) ? '[channel exceptions]' : normalizedValue);
   localConfig[key] = normalizedValue;
   if (key === 'subtitleMode') {
     localConfig.enableAutoSubtitles = normalizedValue === 'on';

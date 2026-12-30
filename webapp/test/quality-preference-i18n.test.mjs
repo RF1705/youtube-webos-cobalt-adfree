@@ -973,3 +973,16 @@ test('green menu groups all settings in the intended DOM and D-pad order', () =>
     assert.equal(focusIds('information').length, 9);
   }
 });
+
+test('AiSList exceptions use independent storage and controls', () => {
+  const current = {id:'UC'+'c'.repeat(22),name:'Current',videoId:'abcdefghijk'};
+  const ui = renderUiForLocale(['de'], 'auto', false, undefined, {saved:[],channel:current});
+  ui.key('Green',404);
+  ui.click('__ytaf_category_aislist');
+  ui.click('__ai_channel_toggle');
+  assert.equal(ui.getConfig('aiSListExcludedChannels')[0].id,current.id);
+  assert.equal(ui.getConfig('sponsorBlockExcludedChannels').length,0);
+  ui.click('__ai_channel_menu');
+  ui.click('__ai_exception_'+current.id);
+  assert.equal(ui.getConfig('aiSListExcludedChannels').length,0);
+});

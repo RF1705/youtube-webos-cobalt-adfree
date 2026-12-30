@@ -1,3 +1,4 @@
+import { installAiSList } from './aislist.mjs';
 import { installVideoQueue } from './video-queue.mjs';
 import { queueText } from './languages/queue.mjs';
 import { rememberChannel } from './sponsorblock-policy.mjs';
@@ -52,6 +53,8 @@ try {
 } catch (error) {
   console.warn('[ytaf queue] Could not initialize', error);
 }
+
+if (window.addEventListener && window.setInterval) installAiSList(window, configRead);
 
 if (!window.__ytafPreloadExecuted) {
   window.__ytafPreloadExecuted = true;
@@ -274,6 +277,9 @@ if (!window.__ytafPreloadExecuted) {
         const guideResponse = isGuideResponse(value);
 
         rememberChannel(window, value);
+        if (window.__ytafAiFilter && configRead('enableAiSList') && isBrowseResponse(value)) {
+          try { window.__ytafAiFilter(value); } catch { /* Leave other filters active. */ }
+        }
 
         if (guideResponse) {
           captureGuideResponse(value);

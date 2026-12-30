@@ -1,4 +1,10 @@
 export default {
+  aislist: {
+    title: "AI Content Filter",
+    description: "AiSList by Override92 · CC BY-NC 4.0 · Downloads lists from GitHub",
+    enable: "Hide listed channels",
+    warn: "Also hide channels on the warnlist"
+  },
   ui: {
     sbMode_auto: "Auto skip",
     sbMode_ask: "Ask first",

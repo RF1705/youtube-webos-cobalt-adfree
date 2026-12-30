@@ -1,4 +1,10 @@
 export default {
+  aislist: {
+    title: "KI-Inhaltsfilter",
+    description: "AiSList von Override92 · CC BY-NC 4.0 · Listen von GitHub laden",
+    enable: "Gelistete Kanäle ausblenden",
+    warn: "Auch Verdachtsfälle ausblenden"
+  },
   ui: {
     sbMode_auto: "Automatisch",
     sbMode_ask: "Nachfragen",

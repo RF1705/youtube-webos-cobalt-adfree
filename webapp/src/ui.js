@@ -56,6 +56,7 @@ import {
 let lastTabIndex = 0;
 
 function text(key) {
+  if (key.startsWith('aislist.')) return languageText('aislist', key.slice(8));
   return languageText('ui', key);
 }
 
@@ -264,7 +265,7 @@ export function userScriptStartUI() {
     menuContent = pages[name];
     menuOffset = 0;
     menuContent.style.top = '0';
-    if (name === 'sponsorblock' && isContainerOpen()) refreshChannelExceptions();
+    if (isContainerOpen()) channelPanels[name]?.refresh();
   }
 
   function focusCategory(name = activePage) {
@@ -302,8 +303,7 @@ export function userScriptStartUI() {
         setSubtitleTranslateOpen(false);
         return;
       }
-      if (activePage === 'sponsorblock' && exceptionsOpen && exceptionsPanel.contains(origin)) {
-        setExceptionsOpen(false);
+      if (channelPanels[activePage]?.closeFrom(origin)) {
         return;
       }
       if (activePage === 'remote') {
@@ -411,6 +411,7 @@ export function userScriptStartUI() {
     ['playback', 'menuPlayback', 'menuPlaybackDescription', '▶'],
     ['appearance', 'menuAppearance', 'menuAppearanceDescription', '◐'],
     ['sponsorblock', 'menuSponsorBlock', 'menuSponsorBlockDescription', '◈'],
+    ['aislist', 'aislist.title', 'aislist.description', '◇'],
     ['remote', 'menuRemote', 'menuRemoteDescription', '⌘'],
     ['information', 'menuInformation', 'menuInformationDescription', 'ⓘ']
   ];
@@ -476,6 +477,7 @@ export function userScriptStartUI() {
     ],
     appearance: ['oledTheme', 'hideLogo', 'shorts', 'hideEndscreenCards', 'dislikes',
       'dearrow', 'dearrowOptions', 'originalVideoTitles', 'clock', 'clockOptions'],
+    aislist: ['aiEnabled', 'aiWarn', 'aiTitle', 'aiToggle', 'aiMenu', 'aiExceptions'],
     sponsorblock: ['sponsorBlock', 'channelTitle', 'channelToggle', 'channelMenu',
       'channelExceptions', 'sponsorBlockCategories'],
     remote: [
@@ -996,169 +998,190 @@ export function userScriptStartUI() {
   );
 
   // Action rows use the same keyboard and pointer routing as existing choices.
-  let actionIndex = 1400;
-  let displayedChannel = null;
-  const exceptionRows = new Map();
-  const nameLookups = new Map();
-  let resolvingName = false;
-  function channelAction(id, label, callback, parent = null, description = null) {
-    const row = document.createElement('div');
-    row.classList.add('choice-wrapper');
-    row.classList.add('ytaf-channel-action');
-    const control = document.createElement('div');
-    control.id = id;
-    control.classList.add('choice-value');
-    control.tabIndex = actionIndex++;
-    control.dataset.ytafControl = 'action';
-    control.setAttribute('role', 'button');
-    control.__ytafActivate = callback;
-    control.textContent = label;
-    if (description) {
-      row.classList.add('ytaf-channel-list-row');
-      row.appendChild(description);
+  registerSetting('aiEnabled', checkboxTools.add('__aislist', text('aislist.enable'),
+    configRead('enableAiSList'), callbackConfig('enableAiSList')));
+  registerSetting('aiWarn', checkboxTools.add('__aislist_warn', text('aislist.warn'),
+    configRead('aiSListWarn'), callbackConfig('aiSListWarn')));
+
+  const channelPanels = {
+    sponsorblock: createChannelPanel('sponsorblock', EXCLUSIONS_KEY, '__sb_', 'channel'),
+    aislist: createChannelPanel('aislist', 'aiSListExcludedChannels', '__ai_', 'ai')
+  };
+
+  function createChannelPanel(page, storageKey, prefix, setting) {
+    let actionIndex = 1400;
+    let displayedChannel = null;
+    const exceptionRows = new Map();
+    const nameLookups = new Map();
+    let resolvingName = false;
+    function channelAction(id, label, callback, parent = null, description = null) {
+      const row = document.createElement('div');
+      row.classList.add('choice-wrapper');
+      row.classList.add('ytaf-channel-action');
+      const control = document.createElement('div');
+      control.id = id;
+      control.classList.add('choice-value');
+      control.tabIndex = actionIndex++;
+      control.dataset.ytafControl = 'action';
+      control.setAttribute('role', 'button');
+      control.__ytafActivate = callback;
+      control.textContent = label;
+      if (description) {
+        row.classList.add('ytaf-channel-list-row');
+        row.appendChild(description);
+      }
+      row.appendChild(control);
+      row.addEventListener('click', event => {
+        if (Number(row.dataset.ytafIgnoreClickUntil || 0) > Date.now()) {
+          event.preventDefault();
+          event.stopPropagation();
+          return;
+        }
+        if (control.getAttribute('aria-disabled') === 'true') return;
+        control.focus();
+        callback();
+      });
+      control.addEventListener('focus', () => row.classList.add('ytaf-focused'));
+      control.addEventListener('blur', () => row.classList.remove('ytaf-focused'));
+      if (parent) parent.appendChild(row);
+      return control;
     }
-    row.appendChild(control);
-    row.addEventListener('click', event => {
-      if (Number(row.dataset.ytafIgnoreClickUntil || 0) > Date.now()) {
-        event.preventDefault();
-        event.stopPropagation();
+    // Keep the current channel action separate from the saved list.
+    const channelTitle = document.createElement('div');
+    channelTitle.classList.add('ytaf-channel-title');
+    registerSetting(setting + 'Title', channelTitle);
+    const toggleException = channelAction(prefix + 'channel_toggle', '', () => {
+      const channel = currentChannel(window, document);
+      if (!channel || channel.id !== displayedChannel?.id) {
+        refreshChannelExceptions();
         return;
       }
-      if (control.getAttribute('aria-disabled') === 'true') return;
-      control.focus();
-      callback();
-    });
-    control.addEventListener('focus', () => row.classList.add('ytaf-focused'));
-    control.addEventListener('blur', () => row.classList.remove('ytaf-focused'));
-    if (parent) parent.appendChild(row);
-    return control;
-  }
-  // Keep the current channel action separate from the saved list.
-  const channelTitle = document.createElement('div');
-  channelTitle.classList.add('ytaf-channel-title');
-  registerSetting('channelTitle', channelTitle);
-  const toggleException = channelAction('__sb_channel_toggle', '', () => {
-    const channel = currentChannel(window, document);
-    if (!channel || channel.id !== displayedChannel?.id) {
+      const saved = normalizeExceptions(configRead(storageKey));
+      if (saved.some(item => item.id === channel.id)) {
+        configWrite(storageKey, saved.filter(item => item.id !== channel.id));
+      } else if (saved.length < 200) {
+        const known = displayChannelName(channel, '');
+        configWrite(storageKey, [...saved, {id: channel.id, name: known || channel.id}]);
+      } else showNotification(text('sbExceptionFull'), 2000, 'yellow');
       refreshChannelExceptions();
-      return;
-    }
-    const saved = normalizeExceptions(configRead(EXCLUSIONS_KEY));
-    if (saved.some(item => item.id === channel.id)) {
-      configWrite(EXCLUSIONS_KEY, saved.filter(item => item.id !== channel.id));
-    } else if (saved.length < 200) {
-      const known = displayChannelName(channel, '');
-      configWrite(EXCLUSIONS_KEY, [...saved, {id: channel.id, name: known || channel.id}]);
-    } else showNotification(text('sbExceptionFull'), 2000, 'yellow');
-    refreshChannelExceptions();
-  });
-  registerSetting('channelToggle', toggleException.parentElement);
-  const exceptionsPanel = document.createElement('div');
-  exceptionsPanel.id = '__sb_channel_panel';
-  exceptionsPanel.classList.add('ytaf-channel-panel');
-  let exceptionsOpen = false;
-  const exceptionsMenu = channelAction('__sb_channel_menu', text('sbChannelExceptions'), () => {
-    setExceptionsOpen(!exceptionsOpen);
-  });
-  exceptionsMenu.setAttribute('aria-controls', exceptionsPanel.id);
-  registerSetting('channelMenu', exceptionsMenu.parentElement);
-  registerSetting('channelExceptions', exceptionsPanel);
-  const emptyList = document.createElement('div');
-  emptyList.classList.add('ytaf-channel-title');
-  emptyList.textContent = text('sbNoExceptions');
-  exceptionsPanel.appendChild(emptyList);
-
-  function renderExceptionRows(saved) {
-    const ids = new Set(saved.map(item => item.id));
-    let restoreFocus = false;
-    for (const [id, entry] of exceptionRows) {
-      if (!ids.has(id)) {
-        if (document.activeElement === entry.control) restoreFocus = true;
-        exceptionsPanel.removeChild(entry.control.parentElement);
-        exceptionRows.delete(id);
-      }
-    }
-    for (const [index, item] of saved.entries()) {
-      let entry = exceptionRows.get(item.id);
-      if (!entry) {
-        const label = document.createElement('div');
-        label.classList.add('desc');
-        const control = channelAction('__sb_exception_' + item.id, text('sbRemoveException'), () => {
-          const previous = normalizeExceptions(configRead(EXCLUSIONS_KEY));
-          const oldIndex = previous.findIndex(channel => channel.id === item.id);
-          const remaining = previous.filter(channel => channel.id !== item.id);
-          if (previous.length === remaining.length) return;
-          configWrite(EXCLUSIONS_KEY, remaining);
-          refreshChannelExceptions();
-          const next = remaining[Math.min(oldIndex, remaining.length - 1)];
-          if (next && exceptionsOpen) focusItem(exceptionRows.get(next.id)?.control);
-          else focusItem(exceptionsMenu);
-        }, exceptionsPanel, label);
-        entry = {label, control};
-        exceptionRows.set(item.id, entry);
-      }
-      entry.label.textContent = displayChannelName(item, text('sbChannelNameUnknown') + ' ' + (index + 1));
-      entry.control.setAttribute('aria-label', text('sbRemoveException') + ': ' + entry.label.textContent);
-      entry.control.setAttribute('tabindex', exceptionsOpen ? String(1402 + index) : '-1');
-    }
-    emptyList.style.display = saved.length ? 'none' : 'block';
-    if (restoreFocus && isContainerOpen() && activePage === 'sponsorblock') focusItem(exceptionsMenu);
-  }
-
-  function lookupMissingChannelNames(saved) {
-    if (resolvingName || !isContainerOpen() || activePage !== 'sponsorblock' ||
-        typeof window.XMLHttpRequest !== 'function') return;
-    const candidates = [
-      ...(displayedChannel ? [displayedChannel] : []),
-      ...(exceptionsOpen ? saved : [])
-    ];
-    const candidate = candidates.find(item => !displayChannelName(item, '') &&
-      Date.now() - (nameLookups.get(item.id) || 0) > 60000);
-    if (!candidate) return;
-    resolvingName = true;
-    nameLookups.set(candidate.id, Date.now());
-    resolveChannelName(window, candidate.id, candidate.videoId).then(name => {
-      if (name) {
-        if (!window.__ytafResolvedChannelNames) window.__ytafResolvedChannelNames = Object.create(null);
-        window.__ytafResolvedChannelNames[candidate.id] = name;
-      }
-    }).catch(() => undefined).then(() => {
-      resolvingName = false;
-      if (isContainerOpen() && activePage === 'sponsorblock') refreshChannelExceptions();
     });
-  }
+    registerSetting(setting + 'Toggle', toggleException.parentElement);
+    const exceptionsPanel = document.createElement('div');
+    exceptionsPanel.id = prefix + 'channel_panel';
+    exceptionsPanel.classList.add('ytaf-channel-panel');
+    let exceptionsOpen = false;
+    const exceptionsMenu = channelAction(prefix + 'channel_menu', text('sbChannelExceptions'), () => {
+      setExceptionsOpen(!exceptionsOpen);
+    });
+    exceptionsMenu.setAttribute('aria-controls', exceptionsPanel.id);
+    registerSetting(setting + 'Menu', exceptionsMenu.parentElement);
+    registerSetting(setting + 'Exceptions', exceptionsPanel);
+    const emptyList = document.createElement('div');
+    emptyList.classList.add('ytaf-channel-title');
+    emptyList.textContent = text('sbNoExceptions');
+    exceptionsPanel.appendChild(emptyList);
 
-  function refreshChannelExceptions() {
-    displayedChannel = currentChannel(window, document);
-    const original = normalizeExceptions(configRead(EXCLUSIONS_KEY));
-    const saved = enrichExceptions(original, window, displayedChannel);
-    if (saved.some((item, index) => item.name !== original[index].name)) {
-      configWrite(EXCLUSIONS_KEY, saved);
+    function renderExceptionRows(saved) {
+      const ids = new Set(saved.map(item => item.id));
+      let restoreFocus = false;
+      for (const [id, entry] of exceptionRows) {
+        if (!ids.has(id)) {
+          if (document.activeElement === entry.control) restoreFocus = true;
+          exceptionsPanel.removeChild(entry.control.parentElement);
+          exceptionRows.delete(id);
+        }
+      }
+      for (const [index, item] of saved.entries()) {
+        let entry = exceptionRows.get(item.id);
+        if (!entry) {
+          const label = document.createElement('div');
+          label.classList.add('desc');
+          const control = channelAction(prefix + 'exception_' + item.id, text('sbRemoveException'), () => {
+            const previous = normalizeExceptions(configRead(storageKey));
+            const oldIndex = previous.findIndex(channel => channel.id === item.id);
+            const remaining = previous.filter(channel => channel.id !== item.id);
+            if (previous.length === remaining.length) return;
+            configWrite(storageKey, remaining);
+            refreshChannelExceptions();
+            const next = remaining[Math.min(oldIndex, remaining.length - 1)];
+            if (next && exceptionsOpen) focusItem(exceptionRows.get(next.id)?.control);
+            else focusItem(exceptionsMenu);
+          }, exceptionsPanel, label);
+          entry = {label, control};
+          exceptionRows.set(item.id, entry);
+        }
+        entry.label.textContent = displayChannelName(item, text('sbChannelNameUnknown') + ' ' + (index + 1));
+        entry.control.setAttribute('aria-label', text('sbRemoveException') + ': ' + entry.label.textContent);
+        entry.control.setAttribute('tabindex', exceptionsOpen ? String(1402 + index) : '-1');
+      }
+      emptyList.style.display = saved.length ? 'none' : 'block';
+      if (restoreFocus && isContainerOpen() && activePage === page) focusItem(exceptionsMenu);
     }
-    exceptionsMenu.textContent = text('sbChannelExceptions') + ' (' + saved.length + ') ' + (exceptionsOpen ? '▾' : '›');
-    const excluded = saved.some(item => item.id === displayedChannel?.id);
-    channelTitle.textContent = displayedChannel ? displayChannelName(displayedChannel, text('sbChannelNameUnknown')) : text('sbChannelUnavailable');
-    toggleException.textContent = text(excluded ? 'sbEnableChannel' : 'sbExcludeChannel');
-    toggleException.setAttribute('aria-disabled', String(!displayedChannel));
-    renderExceptionRows(saved);
-    lookupMissingChannelNames(saved);
+
+    function lookupMissingChannelNames(saved) {
+      if (resolvingName || !isContainerOpen() || activePage !== page ||
+          typeof window.XMLHttpRequest !== 'function') return;
+      const candidates = [
+        ...(displayedChannel ? [displayedChannel] : []),
+        ...(exceptionsOpen ? saved : [])
+      ];
+      const candidate = candidates.find(item => !displayChannelName(item, '') &&
+        Date.now() - (nameLookups.get(item.id) || 0) > 60000);
+      if (!candidate) return;
+      resolvingName = true;
+      nameLookups.set(candidate.id, Date.now());
+      resolveChannelName(window, candidate.id, candidate.videoId).then(name => {
+        if (name) {
+          if (!window.__ytafResolvedChannelNames) window.__ytafResolvedChannelNames = Object.create(null);
+          window.__ytafResolvedChannelNames[candidate.id] = name;
+        }
+      }).catch(() => undefined).then(() => {
+        resolvingName = false;
+        if (isContainerOpen() && activePage === page) refreshChannelExceptions();
+      });
+    }
+
+    function refreshChannelExceptions() {
+      displayedChannel = currentChannel(window, document);
+      const original = normalizeExceptions(configRead(storageKey));
+      const saved = enrichExceptions(original, window, displayedChannel);
+      if (saved.some((item, index) => item.name !== original[index].name)) {
+        configWrite(storageKey, saved);
+      }
+      exceptionsMenu.textContent = text('sbChannelExceptions') + ' (' + saved.length + ') ' + (exceptionsOpen ? '▾' : '›');
+      const excluded = saved.some(item => item.id === displayedChannel?.id);
+      channelTitle.textContent = displayedChannel ? displayChannelName(displayedChannel, text('sbChannelNameUnknown')) : text('sbChannelUnavailable');
+      toggleException.textContent = text(excluded ? 'sbEnableChannel' : 'sbExcludeChannel');
+      toggleException.setAttribute('aria-disabled', String(!displayedChannel));
+      renderExceptionRows(saved);
+      lookupMissingChannelNames(saved);
+    }
+    function setExceptionsOpen(open) {
+      exceptionsOpen = open;
+      exceptionsPanel.style.display = open ? 'block' : 'none';
+      exceptionsPanel.setAttribute('aria-hidden', String(!open));
+      exceptionsMenu.setAttribute('aria-expanded', String(open));
+      refreshChannelExceptions();
+      if (!open && isContainerOpen() && exceptionsPanel.contains(document.activeElement)) focusItem(exceptionsMenu);
+    }
+    document.addEventListener('ytaf-ui-visibility-changed', event => {
+      if (event.detail?.open) refreshChannelExceptions();
+      else setExceptionsOpen(false);
+    });
+    document.addEventListener('yt-navigate-finish', () => {
+      if (isContainerOpen() && activePage === page) refreshChannelExceptions();
+    });
+    setExceptionsOpen(false);
+    return {
+      refresh: refreshChannelExceptions,
+      closeFrom(origin, includeMenu = false) {
+        if (!exceptionsOpen || !(exceptionsPanel.contains(origin) ||
+            (includeMenu && origin === exceptionsMenu))) return false;
+        setExceptionsOpen(false);
+        return true;
+      }
+    };
   }
-  function setExceptionsOpen(open) {
-    exceptionsOpen = open;
-    exceptionsPanel.style.display = open ? 'block' : 'none';
-    exceptionsPanel.setAttribute('aria-hidden', String(!open));
-    exceptionsMenu.setAttribute('aria-expanded', String(open));
-    refreshChannelExceptions();
-    if (!open && isContainerOpen() && exceptionsPanel.contains(document.activeElement)) focusItem(exceptionsMenu);
-  }
-  document.addEventListener('ytaf-ui-visibility-changed', event => {
-    if (event.detail?.open) refreshChannelExceptions();
-    else setExceptionsOpen(false);
-  });
-  document.addEventListener('yt-navigate-finish', () => {
-    if (isContainerOpen() && activePage === 'sponsorblock') refreshChannelExceptions();
-  });
-  setExceptionsOpen(false);
 
   const sponsorBlock = document.createElement('div');
   sponsorBlock.classList.add('blockquote');
@@ -1914,8 +1937,7 @@ export function userScriptStartUI() {
             document.activeElement === subtitleTranslateToggle)
         ) {
           setSubtitleTranslateOpen(false);
-        } else if (activePage === 'sponsorblock' && exceptionsOpen &&
-          (exceptionsPanel.contains(document.activeElement) || document.activeElement === exceptionsMenu)) setExceptionsOpen(false);
+        } else if (channelPanels[activePage]?.closeFrom(document.activeElement, true)) return false;
         else if (activePage === 'remote' && findOpenColorPanelContaining(document.activeElement)) {
           setColorPanelOpen(findOpenColorPanelContaining(document.activeElement), false);
         } else if (menuContent.contains(document.activeElement)) focusCategory();
