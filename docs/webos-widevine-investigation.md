@@ -54,7 +54,19 @@ Not verified: VP9 and resolutions above 1080p, and other TV models.
 CDM versions by webOS release, from webosbrew's firmware data: 4.5 has 14.0,
 5 has 15.1, 6 has 16.3, 22 and 23 have 16.4, 24 and later have 17.1. The app
 accepts 16.3 and 16.4. 16.4 exports the same entry points but is untested; the
-others have a different interface, and the app then offers no Widevine.
+others have a different interface: 17.1 is covered below, 14 and 15 are not used.
+
+## webOS 24 and later (CDM 17.1.x, #276)
+
+17.x puts the destructors first in every class, adds methods and drops the
+`ClientInfo` argument of `Cdm::initialize()`. `widevine_ce/cdm17.h` maps it to
+the 16.x interface. It reads the method order from the vtable of `CobaltCdm` in
+the firmware's `libwidevine-wrapper.so`; if that fails, Widevine is not offered.
+
+On an LG G5 (webOS 11, 17.1.2) the CDM creates an instance and a provisioning
+request through `/dev/lg/se0`, without `/dev/tee0`. Licenses and decryption are
+not confirmed there yet. The `DecryptionBatch` layout is assumed to be that of
+16.x; `cdm17-first-decrypt` in the log marks the first use.
 
 ## Checking it on a TV
 

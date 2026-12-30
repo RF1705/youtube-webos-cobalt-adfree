@@ -35,7 +35,8 @@ void PrivateDirectory() {
     assert(chmod(dir.c_str(), 0777) == 0);
   }
   assert(symlink(dir.c_str(), link.c_str()) == 0);
-  assert(ytaf_ce::OpenPrivateDirectory(link) == -1);
+  const char* failed = "";
+  assert(ytaf_ce::OpenPrivateDirectory(link, &failed) == -1 && !std::strcmp(failed, "open"));
   assert(unlink(link.c_str()) == 0 && rmdir(dir.c_str()) == 0 && rmdir(base) == 0);
 }
 
@@ -106,6 +107,41 @@ void DecryptOne(SbDrmSystem d) {
   assert(d->Decrypt(&sample) == SbDrmSystemPrivate::kFailure && sample.drm_info());
   unsetenv("YTAF_MOCK_POLICY_REJECT");
   assert(d->Decrypt(&sample) == SbDrmSystemPrivate::kSuccess && !sample.drm_info());
+}
+// A 17.x TV may need two certificates before the first license request.
+void TwoCertificates() {
+  setenv("YTAF_MOCK_TWO_CERTIFICATES", "1", 1);
+  struct Rounds { std::mutex m; std::condition_variable cv; int certificates = 0, licenses = 0; std::string id; } rounds;
+  auto* d = SbDrmCreateSystem(kWidevine, &rounds,
+      [](SbDrmSystem, void* c, int, SbDrmStatus status, SbDrmSessionRequestType type, const char*,
+         const void* id, int len, const void*, int, const char*) {
+        auto* r = static_cast<Rounds*>(c);
+        assert(status == kSbDrmStatusSuccess);
+        std::lock_guard<std::mutex> l(r->m);
+        const std::string session(static_cast<const char*>(id), len);
+        assert(r->id.empty() || r->id == session);
+        r->id = session;
+        ++(type == kSbDrmSessionRequestTypeIndividualizationRequest ? r->certificates : r->licenses);
+        r->cv.notify_all();
+      },
+      [](SbDrmSystem, void*, int, SbDrmStatus status, const char*, const void*, int) {
+        assert(status == kSbDrmStatusSuccess);
+      }, Keys, Cert, Closed);
+  assert(d);
+  d->GenerateSessionUpdateRequest(1, "cenc", "init", 4);
+  for (int round = 1; round <= 2; ++round) {
+    std::unique_lock<std::mutex> l(rounds.m);
+    assert(rounds.cv.wait_for(l, std::chrono::seconds(3), [&] { return rounds.certificates == round; }));
+    assert(rounds.licenses == 0);
+    const std::string id = rounds.id;
+    l.unlock();
+    d->UpdateSession(round + 1, "mock-provisioned", 16, id.data(), id.size());
+  }
+  std::unique_lock<std::mutex> l(rounds.m);
+  assert(rounds.cv.wait_for(l, std::chrono::seconds(3), [&] { return rounds.licenses == 1; }));
+  l.unlock();
+  delete d;
+  unsetenv("YTAF_MOCK_TWO_CERTIFICATES");
 }
 // Two requests before the certificate arrives: one individualization request,
 // then a license request for each session.
@@ -194,6 +230,8 @@ int main(int argc, char** argv) {
   DecryptOne(b);
   delete b;
   QueuedRequests();
+  const char* version = std::getenv("YTAF_MOCK_VERSION");
+  if (version && !std::strncmp(version, "17.", 3)) TwoCertificates();
   assert(tee_node_calls > 1);
 #endif
 }

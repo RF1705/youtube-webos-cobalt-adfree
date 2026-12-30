@@ -99,7 +99,24 @@ YTAF_MOCK_HANG=1 "$build/ce-hang"
 
 # 16.4 shares the interface of 16.3; other major versions must stay unused.
 YTAF_MOCK_VERSION=16.4.0 "$build/ce-test"
-for version in 14.0.0 15.1.0 16.40.0 17.1.1; do
+for version in 14.0.0 15.1.0 16.40.0 17.1.1 17.2.0 18.0.0; do
   YTAF_MOCK_VERSION="$version" "$build/ce-no-tee"
 done
+
+# 17.x has its own class layout. The slots come from LG's wrapper library.
+"${CXX:-c++}" "${flags[@]}" -fPIC -shared scripts/test-webos-widevine-ce17-mock.cc -o "$build/ce17-mock.so"
+"${CXX:-c++}" "${flags[@]}" "-DYTAF_CE_TEST_LIBRARY=\"$build/ce17-mock.so\"" \
+  "-DYTAF_CE_TEST_WRAPPER=\"$build/ce17-mock.so\"" \
+  scripts/test-webos-widevine-ce.cc "$platform/widevine_ce/backend.cc" -pthread -ldl -o "$build/ce17-test"
+for version in 17.1.1 17.1.2; do
+  YTAF_MOCK_VERSION="$version" "$build/ce17-test" 2> "$build/ce17.log" || { cat "$build/ce17.log"; exit 1; }
+done
+# The test lets the CDM reject its first sample.
+grep -q 'cdm17-first-decrypt-status 105' "$build/ce17.log"
+! grep -q 'cdm17-unknown-call' "$build/ce17.log" || { cat "$build/ce17.log"; exit 1; }
+# Without LG's wrapper library the slots are unknown and 17.x stays unused.
+"${CXX:-c++}" "${flags[@]}" "-DYTAF_CE_TEST_LIBRARY=\"$build/ce17-mock.so\"" \
+  "-DYTAF_CE_TEST_WRAPPER=\"$build/missing.so\"" -DYTAF_TEST_NO_CDM \
+  scripts/test-webos-widevine-ce.cc "$platform/widevine_ce/backend.cc" -pthread -ldl -o "$build/ce17-no-wrapper"
+YTAF_MOCK_VERSION=17.1.2 "$build/ce17-no-wrapper"
 echo "Widevine CE adapter tests passed"
