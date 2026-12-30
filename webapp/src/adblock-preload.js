@@ -18,6 +18,7 @@ import {
   readStoredMuteStartupSound
 } from './startup-sound-blocker.mjs';
 import { installDeepLinkHook } from './deep-link-hook.mjs';
+import { installCastDeviceInfo } from './cast-device-info.mjs';
 import { stripYouTubeAds, stripAdditionalYouTubeAds } from './ad-response-filter.mjs';
 import { stripSponsoredQrCodePopups } from './sponsored-qr-code-block.mjs';
 import {
@@ -54,6 +55,7 @@ try {
 
 if (!window.__ytafPreloadExecuted) {
   window.__ytafPreloadExecuted = true;
+  if (window.XMLHttpRequest) installCastDeviceInfo(window);
   const mediaDiagnostics = installMediaDiagnostics(window);
 
   if (!window.__ytafResponseFilterInstalled) {
