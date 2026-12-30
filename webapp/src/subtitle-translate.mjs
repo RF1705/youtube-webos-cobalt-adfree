@@ -6,6 +6,7 @@ export const SUBTITLE_TRANSLATE_CONFIG_KEY = 'subtitleTranslateLang';
 // pulling every UI translation bundle into the early preload script.
 export const APP_UI_LANGUAGES = Object.freeze([
   'bg',
+  'ca',
   'cs',
   'da',
   'de',
@@ -37,6 +38,7 @@ export const APP_UI_LANGUAGES = Object.freeze([
 
 export const AUTO_TRANSLATED_SUFFIX_BY_LOCALE = Object.freeze({
   bg: 'Автоматично преведени',
+  ca: 'Traducció automàtica',
   cs: 'Automaticky přeloženo',
   da: 'Automatisk oversat',
   de: 'Automatisch übersetzt',
@@ -71,6 +73,7 @@ export const AUTO_TRANSLATED_SUFFIX_BY_LOCALE = Object.freeze({
 // scanning stays predictable without runtime collation overhead on Cobalt.
 export const SUBTITLE_TRANSLATE_LANGUAGES = Object.freeze([
   Object.freeze({ code: 'id', nativeName: 'Bahasa Indonesia', label: 'Bahasa Indonesia' }),
+  Object.freeze({ code: 'ca', nativeName: 'Català', label: 'Català (Catalan)' }),
   Object.freeze({ code: 'cs', nativeName: 'Čeština', label: 'Čeština (Czech)' }),
   Object.freeze({ code: 'da', nativeName: 'Dansk', label: 'Dansk (Danish)' }),
   Object.freeze({ code: 'de', nativeName: 'Deutsch', label: 'Deutsch (German)' }),

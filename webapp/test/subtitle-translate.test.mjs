@@ -208,6 +208,7 @@ test('config.js defaults subtitleTranslateLang to off and normalizes valid/inval
 });
 
 test('dynamic ui locale mapping resolves app locales accurately and covers all UI locales', () => {
+  assert.equal(mapLocaleToTranslateLang('ca-ES'), 'ca');
   assert.equal(mapLocaleToTranslateLang('hu'), 'hu');
   assert.equal(mapLocaleToTranslateLang('hu-HU'), 'hu');
   assert.equal(mapLocaleToTranslateLang('pt-br'), 'pt');
@@ -559,7 +560,7 @@ test('base-language dedupe skips native tracks, keeps zh-Hans vs zh-Hant distinc
 });
 
 test('SUBTITLE_TRANSLATE_LANGUAGES is sorted alphabetically by displayed label', () => {
-  assert.equal(SUBTITLE_TRANSLATE_LANGUAGES.length, 33);
+  assert.equal(SUBTITLE_TRANSLATE_LANGUAGES.length, 34);
   const actualLabels = SUBTITLE_TRANSLATE_LANGUAGES.map((entry) => entry.label);
   const expectedLabels = [...actualLabels].sort((a, b) =>
     a.localeCompare(b, 'en', { sensitivity: 'base' })
@@ -569,7 +570,7 @@ test('SUBTITLE_TRANSLATE_LANGUAGES is sorted alphabetically by displayed label',
   assert.equal(SUBTITLE_TRANSLATE_LANGUAGES[SUBTITLE_TRANSLATE_LANGUAGES.length - 1].code, 'ja');
 });
 
-test('Layer A synthetic track uses localized auto-translated suffix across all 28 app locales with English fallback', () => {
+test('Layer A synthetic track uses localized auto-translated suffix across all app locales with English fallback', () => {
   assert.deepEqual(
     Object.keys(AUTO_TRANSLATED_SUFFIX_BY_LOCALE).sort(),
     [...LOCALES].sort()
@@ -849,7 +850,7 @@ test('Playback UI expandable language picker works smoothly with TV D-pad and pr
   assert.equal(panel.style.display, 'none');
   assert.equal(toggle.textContent, 'Ki ›');
 
-  // Picker keeps 'off' and 'ui' pinned at top, followed by the 33 alphabetically ordered languages.
+  // Picker keeps 'off' and 'ui' pinned at top, followed by the alphabetically ordered languages.
   const panelOptionIds = panel.children.map((row) => row.children[1].id);
   assert.deepEqual(panelOptionIds.slice(0, 2), [
     '__subtitle_translate_opt_off',
