@@ -415,8 +415,16 @@ function defaultAudioMetadata(renderer) {
   return { language, captionIndices };
 }
 
+function isForcedSubtitle(track) {
+  return (
+    track.kind === 'forced' ||
+    (typeof track.vssId === 'string' && track.vssId.startsWith('f.')) ||
+    extractRawQueryParam(track.baseUrl, 'kind') === 'forced'
+  );
+}
+
 function isSourceTrackEligible(track, targetLang) {
-  if (!isPlainObject(track)) return false;
+  if (!isPlainObject(track) || isForcedSubtitle(track)) return false;
   if (track.isTranslatable === false) return false;
   if (typeof track.baseUrl !== 'string' || !isAllowedTimedtextUrl(track.baseUrl)) {
     return false;
@@ -550,7 +558,11 @@ function patchCaptionRenderer(renderer, targetLang, uiLocale) {
   let hasNativeTarget = false;
   for (let i = 0; i < tracks.length; i += 1) {
     const track = tracks[i];
-    if (isPlainObject(track) && sameSubtitleLanguage(track.languageCode, targetLang)) {
+    if (
+      isPlainObject(track) &&
+      sameSubtitleLanguage(track.languageCode, targetLang) &&
+      !isForcedSubtitle(track)
+    ) {
       hasNativeTarget = true;
       break;
     }
