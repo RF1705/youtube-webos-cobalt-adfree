@@ -43,7 +43,6 @@ installStartupSoundBlocker(window, () => {
   return Boolean(configRead(MUTE_STARTUP_SOUND_CONFIG_KEY));
 });
 installDeepLinkHook(window);
-installCastDeviceInfo(window);
 installDeArrowPreload();
 installOriginalTitlesPreload(window, configRead);
 try {
@@ -54,6 +53,7 @@ try {
 
 if (!window.__ytafPreloadExecuted) {
   window.__ytafPreloadExecuted = true;
+  if (window.XMLHttpRequest) installCastDeviceInfo(window);
   const mediaDiagnostics = installMediaDiagnostics(window);
 
   if (!window.__ytafResponseFilterInstalled) {
