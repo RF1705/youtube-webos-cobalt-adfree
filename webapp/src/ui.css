@@ -526,3 +526,40 @@
 .ytaf-ui-container .choice-wrapper.ytaf-button-map-reset .choice-value::after {
   content: '';
 }
+
+/* Auto-translated subtitle language picker under Playback. */
+.ytaf-subtitle-translate-toggle .choice-value {
+  flex: 0 1 auto;
+  max-width: 58%;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ytaf-ui-container .choice-wrapper.ytaf-subtitle-translate-toggle .choice-value::after,
+.ytaf-ui-container .choice-wrapper.ytaf-subtitle-translate-option .choice-value::after {
+  content: '';
+}
+
+.ytaf-subtitle-translate-panel {
+  margin: 0 0 8px 18px;
+  padding: 4px 0 4px 12px;
+  border-left: 2px solid rgba(117, 237, 157, 0.35);
+}
+
+.ytaf-ui-container .choice-wrapper.ytaf-subtitle-translate-option {
+  min-height: 5vh;
+  padding: 0.85vh 1vw;
+}
+
+.ytaf-subtitle-translate-option .choice-value {
+  flex: 0 0 2.4ch;
+  max-width: none;
+  color: #75ed9d;
+  font-weight: 700;
+}
+
+.ytaf-ui-container .choice-wrapper.ytaf-subtitle-translate-option.ytaf-option-selected {
+  background: #1d3228;
+}

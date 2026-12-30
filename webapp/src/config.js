@@ -21,6 +21,7 @@ const defaultConfig = {
   enableShorts: true,
   enableAutoSubtitles: false,
   subtitleMode: 'native',
+  subtitleTranslateLang: 'off',
   qualityPreference: 'auto',
   nonDolbyGainPercent: 70,
   blueVisualizerGesture: 1,
@@ -58,6 +59,43 @@ const defaultConfig = {
 
 const VISUALIZER_AUTO_START_VALID_MINUTES = [0, 15, 30, 45, 60];
 const SUBTITLE_MODES = ['native', 'on', 'off'];
+const SUBTITLE_TRANSLATE_LANGS = [
+  'off',
+  'ui',
+  'hu',
+  'en',
+  'de',
+  'es',
+  'fr',
+  'it',
+  'pt',
+  'pl',
+  'cs',
+  'sk',
+  'ro',
+  'hr',
+  'sr',
+  'bg',
+  'el',
+  'tr',
+  'uk',
+  'ru',
+  'nl',
+  'sv',
+  'da',
+  'fi',
+  'nb',
+  'ar',
+  'he',
+  'hi',
+  'id',
+  'vi',
+  'th',
+  'ja',
+  'ko',
+  'zh-Hans',
+  'zh-Hant'
+];
 const ON_SCREEN_CLOCK_ACTIVE_MODES = ['always', 'menus', 'watch'];
 const ON_SCREEN_CLOCK_STYLES = ['framed', 'plain'];
 const BUTTON_COLOR_KEYS = ['red', 'yellow', 'blue'];
@@ -181,12 +219,31 @@ function migrateLegacySubtitleMode(cfg) {
   return defaultConfig.subtitleMode;
 }
 
+function normalizeSubtitleTranslateLangConfig(value) {
+  if (typeof value !== 'string') {
+    return 'off';
+  }
+  const lower = value.trim().toLowerCase();
+  if (!lower) {
+    return 'off';
+  }
+  for (let i = 0; i < SUBTITLE_TRANSLATE_LANGS.length; i += 1) {
+    if (SUBTITLE_TRANSLATE_LANGS[i].toLowerCase() === lower) {
+      return SUBTITLE_TRANSLATE_LANGS[i];
+    }
+  }
+  return 'off';
+}
+
 function normalizeConfigValue(key, value) {
   if (key === 'visualizerAutoStartMinutes') {
     return VISUALIZER_AUTO_START_VALID_MINUTES.includes(value) ? value : 0;
   }
   if (key === 'subtitleMode') {
     return normalizeSubtitleModeConfig(value);
+  }
+  if (key === 'subtitleTranslateLang') {
+    return normalizeSubtitleTranslateLangConfig(value);
   }
   if (key === 'enableAutoSubtitles' || key === 'enableOriginalVideoTitles') {
     return Boolean(value);
@@ -229,6 +286,12 @@ if (!localConfig || typeof localConfig !== 'object') {
     }
     localConfig.subtitleMode = migrateLegacySubtitleMode(localConfig);
     localConfig.enableAutoSubtitles = localConfig.subtitleMode === 'on';
+    if (localConfig.subtitleTranslateLang !== undefined) {
+      localConfig.subtitleTranslateLang = normalizeConfigValue(
+        'subtitleTranslateLang',
+        localConfig.subtitleTranslateLang
+      );
+    }
     if (localConfig.onScreenClockLastActiveMode !== undefined) {
       localConfig.onScreenClockLastActiveMode = normalizeConfigValue(
         'onScreenClockLastActiveMode',
