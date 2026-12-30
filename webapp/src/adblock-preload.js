@@ -17,6 +17,7 @@ import {
   readStoredMuteStartupSound
 } from './startup-sound-blocker.mjs';
 import { installDeepLinkHook } from './deep-link-hook.mjs';
+import { installCastDeviceInfo } from './cast-device-info.mjs';
 import { stripYouTubeAds, stripAdditionalYouTubeAds } from './ad-response-filter.mjs';
 import { stripSponsoredQrCodePopups } from './sponsored-qr-code-block.mjs';
 import {
@@ -42,6 +43,7 @@ installStartupSoundBlocker(window, () => {
   return Boolean(configRead(MUTE_STARTUP_SOUND_CONFIG_KEY));
 });
 installDeepLinkHook(window);
+installCastDeviceInfo(window);
 installDeArrowPreload();
 installOriginalTitlesPreload(window, configRead);
 try {
