@@ -836,7 +836,7 @@ test('extractVideoIdFromUrl, extractTileInfo, extractWatchTitleEntries, and isEl
   assert.deepEqual(extractWatchTitleEntries(env.win, env.doc), []);
 });
 
-test('config.js defaults enableOriginalVideoTitles to false, locales cover all 28 languages, and UI/main wire it', async () => {
+test('config.js defaults enableOriginalVideoTitles to false, locales cover all 29 languages, and UI/main wire it', async () => {
   const configSrc =
     readFileSync(new URL('../src/config.js', import.meta.url), 'utf8').replace(
       /export function /g,
@@ -871,7 +871,7 @@ test('config.js defaults enableOriginalVideoTitles to false, locales cover all 2
   const langFiles = readdirSync(langDir).filter(
     (f) => f.endsWith('.js') && f !== 'index.js'
   );
-  assert.equal(langFiles.length, 28);
+  assert.equal(langFiles.length, 29);
 
   const loaded = new Map();
   for (const file of langFiles) {

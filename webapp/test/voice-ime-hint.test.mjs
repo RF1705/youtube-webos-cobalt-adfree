@@ -252,8 +252,8 @@ test('hint dismisses early on voice search deep link, hashchange, and popstate',
   }
 });
 
-test('all 28 locales define voiceImeFallbackHint and CSS positions it top-right', () => {
-  assert.equal(LOCALES.length, 28);
+test('all 29 locales define voiceImeFallbackHint and CSS positions it top-right', () => {
+  assert.equal(LOCALES.length, 29);
   for (const code of LOCALES) {
     const bundle = loadLocale(code);
     const value = bundle && bundle.ui && bundle.ui.voiceImeFallbackHint;
