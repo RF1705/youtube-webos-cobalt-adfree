@@ -44,7 +44,7 @@ diff --git a/cobalt/csp/directive_list.cc b/cobalt/csp/directive_list.cc
 index 0cf508d1e..d1558f030 100644
 --- a/cobalt/csp/directive_list.cc
 +++ b/cobalt/csp/directive_list.cc
-@@ -903,8 +903,9 @@ std::string DirectiveList::ParseSuboriginName(const std::string& policy) {
+@@ -903,8 +903,14 @@ std::string DirectiveList::ParseSuboriginName(const std::string& policy) {
  }
  
  void DirectiveList::AddDirective(const std::string& name,
@@ -53,6 +53,11 @@ index 0cf508d1e..d1558f030 100644
    DCHECK(!name.empty());
 +  value.append(" sponsor.ajay.app dearrow-thumb.ajay.app returnyoutubedislikeapi.com");
    std::string lower_name = base::ToLowerASCII(name);
++  if (lower_name == "connect-src") {
++    value.append(
++        " https://raw.githubusercontent.com/Override92/AiSList/main/AiSList/aislist_blocklist.txt"
++        " https://raw.githubusercontent.com/Override92/AiSList/main/AiSList/aislist_warnlist.txt");
++  }
    if (lower_name == ContentSecurityPolicy::kDefaultSrc) {
      SetCSPDirective(name, value, &default_src_);
 diff --git a/cobalt/csp/directive_list.h b/cobalt/csp/directive_list.h
