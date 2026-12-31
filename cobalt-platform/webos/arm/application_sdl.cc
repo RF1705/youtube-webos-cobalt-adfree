@@ -516,7 +516,6 @@ void ApplicationSdl::Initialize() {
   SDL_SetMainReady();
   SDL_SetHint(SDL_HINT_WEBOS_REGISTER_APP, "1");
   SDL_SetHint(SDL_HINT_WEBOS_ACCESS_POLICY_KEYS_BACK, "1");
-  SDL_SetHint(SDL_HINT_WEBOS_ACCESS_POLICY_KEYS_EXIT, "1");
   // SDL disables the screen saver by default.  On webOS that registers a
   // process-wide wake lock whose response vetoes every screen-saver request,
   // including while this app is only semi-full preloaded.  Start uninhibited;
