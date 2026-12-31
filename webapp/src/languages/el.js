@@ -79,6 +79,7 @@ export default {
     shorts: "Αποκλεισμός YouTube Shorts",
     oledBlackTheme: "Κατάμαυρα μενού OLED",
     hideEndscreenCards: "Απόκρυψη τελικών καρτών",
+    youThereBlock: 'Αποκλεισμός «Παρακολουθείτε ακόμα;»',
     onScreenClock: "Ρολόι στην οθόνη",
     onScreenClockOff: "Ανενεργό",
     onScreenClockAlways: "Πάντα",

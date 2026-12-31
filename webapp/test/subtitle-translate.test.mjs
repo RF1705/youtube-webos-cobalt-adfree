@@ -28,6 +28,10 @@ import {
   HIDE_ENDSCREEN_CARDS_CONFIG_KEY,
   stripEndscreenCards
 } from '../src/endscreen-cards-block.mjs';
+import {
+  ENABLE_YOU_THERE_BLOCK_CONFIG_KEY,
+  stripYouTherePrompts
+} from '../src/you-there-block.mjs';
 import * as buttonMapping from '../src/button-mapping.mjs';
 import { createSettingsHeader } from '../src/ui-header.mjs';
 import { readTvInformation } from '../src/tv-information.mjs';
@@ -153,6 +157,8 @@ function createPreloadHarness(configOverrides = {}, navigatorLanguages = ['hu-HU
     stripSponsoredQrCodePopups,
     HIDE_ENDSCREEN_CARDS_CONFIG_KEY,
     stripEndscreenCards,
+    ENABLE_YOU_THERE_BLOCK_CONFIG_KEY,
+    stripYouTherePrompts,
     configRead: (key) => config[key],
     document: { querySelector: () => null },
     window: win,

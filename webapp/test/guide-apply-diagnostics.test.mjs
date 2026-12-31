@@ -11,6 +11,10 @@ import {
   HIDE_ENDSCREEN_CARDS_CONFIG_KEY,
   stripEndscreenCards
 } from '../src/endscreen-cards-block.mjs';
+import {
+  ENABLE_YOU_THERE_BLOCK_CONFIG_KEY,
+  stripYouTherePrompts
+} from '../src/you-there-block.mjs';
 
 const source = readFileSync(new URL('../src/adblock-preload.js', import.meta.url), 'utf8');
 
@@ -24,6 +28,8 @@ test('class constructor call site discovers J without invoking the constructor',
     stripSponsoredQrCodePopups,
     HIDE_ENDSCREEN_CARDS_CONFIG_KEY,
     stripEndscreenCards,
+    ENABLE_YOU_THERE_BLOCK_CONFIG_KEY,
+    stripYouTherePrompts,
     configRead: () => enabled,
     window: {},
     console: { info() {}, log() {}, warn() {}, error() {} }
@@ -66,6 +72,8 @@ for (const failInCaller of [true, false]) {
       stripSponsoredQrCodePopups,
       HIDE_ENDSCREEN_CARDS_CONFIG_KEY,
       stripEndscreenCards,
+      ENABLE_YOU_THERE_BLOCK_CONFIG_KEY,
+      stripYouTherePrompts,
       configRead: () => false,
       window: {},
       console: { info() {}, log() {}, warn() {}, error: (...args) => logs.push(args) },

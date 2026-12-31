@@ -79,6 +79,7 @@ export default {
     shorts: "Блокувати YouTube Shorts",
     oledBlackTheme: "Чисто чорні меню OLED",
     hideEndscreenCards: "Приховати кінцеві заставки",
+    youThereBlock: 'Блокувати «Ви ще дивитеся?»',
     onScreenClock: "Годинник на екрані",
     onScreenClockOff: "Вимкнено",
     onScreenClockAlways: "Завжди",

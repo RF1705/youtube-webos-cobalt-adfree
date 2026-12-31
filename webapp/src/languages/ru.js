@@ -80,6 +80,7 @@ export default {
     shorts: 'Блокировать YouTube Shorts',
     oledBlackTheme: 'Чисто чёрное меню для OLED',
     hideEndscreenCards: 'Скрыть конечные заставки',
+    youThereBlock: 'Блокировать «Вы ещё смотрите?»',
     onScreenClock: 'Часы на экране',
     onScreenClockOff: 'Выкл.',
     onScreenClockAlways: 'Всегда',

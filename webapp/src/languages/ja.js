@@ -79,6 +79,7 @@ export default {
     shorts: "YouTube ショートをブロック",
     oledBlackTheme: "OLED 用の完全な黒のメニュー",
     hideEndscreenCards: "終了画面のカードを隠す",
+    youThereBlock: '「まだ視聴していますか？」をブロック',
     onScreenClock: "画面上の時計",
     onScreenClockOff: "オフ",
     onScreenClockAlways: "常に表示",

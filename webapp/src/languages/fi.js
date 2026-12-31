@@ -79,6 +79,7 @@ export default {
     shorts: "Estä YouTube Shorts",
     oledBlackTheme: "Täysmustat OLED-valikot",
     hideEndscreenCards: "Piilota loppukortit",
+    youThereBlock: 'Estä "Katsotko vielä?" -kehote',
     onScreenClock: "Näyttökello",
     onScreenClockOff: "Pois",
     onScreenClockAlways: "Aina",

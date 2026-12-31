@@ -26,6 +26,10 @@ import {
   stripEndscreenCards
 } from './endscreen-cards-block.mjs';
 import {
+  ENABLE_YOU_THERE_BLOCK_CONFIG_KEY,
+  stripYouTherePrompts
+} from './you-there-block.mjs';
+import {
   isBrowseResponse,
   isGuideResponse,
   stripShortsFromBrowseResponse
@@ -303,6 +307,12 @@ if (!window.__ytafPreloadExecuted) {
           stripEndscreenCards(value)
         ) {
           console.log('[ytaf preload] Removed endscreen cards');
+        }
+        if (
+          Boolean(configRead(ENABLE_YOU_THERE_BLOCK_CONFIG_KEY)) &&
+          stripYouTherePrompts(value)
+        ) {
+          console.log('[ytaf preload] Removed "Are you still watching?" prompt');
         }
 
         try {

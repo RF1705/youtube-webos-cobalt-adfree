@@ -79,6 +79,7 @@ export default {
     shorts: "Chặn YouTube Shorts",
     oledBlackTheme: "Menu OLED đen tuyền",
     hideEndscreenCards: "Ẩn thẻ cuối video",
+    youThereBlock: 'Chặn lời nhắc "Bạn vẫn đang xem chứ?"',
     onScreenClock: "Đồng hồ trên màn hình",
     onScreenClockOff: "Tắt",
     onScreenClockAlways: "Luôn luôn",

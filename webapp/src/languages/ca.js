@@ -79,6 +79,7 @@ export default {
     shorts: 'Bloqueja els Shorts de YouTube',
     oledBlackTheme: 'Menús negres purs per a OLED',
     hideEndscreenCards: 'Amaga les targetes de pantalla final',
+    youThereBlock: 'Bloqueja «Encara estàs mirant?»',
     onScreenClock: 'Rellotge a la pantalla',
     onScreenClockOff: 'Desactivat',
     onScreenClockAlways: 'Sempre',

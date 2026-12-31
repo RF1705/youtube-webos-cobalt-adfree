@@ -79,6 +79,7 @@ export default {
     shorts: "Blokovať YouTube Shorts",
     oledBlackTheme: "Čisto čierne ponuky OLED",
     hideEndscreenCards: "Skryť záverečné karty",
+    youThereBlock: 'Blokovať „Ešte sledujete?“',
     onScreenClock: "Hodiny na obrazovke",
     onScreenClockOff: "Vypnuté",
     onScreenClockAlways: "Vždy",

@@ -13,6 +13,10 @@ import {
   stripEndscreenCards
 } from '../src/endscreen-cards-block.mjs';
 import {
+  ENABLE_YOU_THERE_BLOCK_CONFIG_KEY,
+  stripYouTherePrompts
+} from '../src/you-there-block.mjs';
+import {
   HIDE_ENDSCREEN_CARDS_CLASS,
   applyHideEndscreenCards,
   installHideEndscreenCards
@@ -134,6 +138,8 @@ function createPreloadParser(configOverrides = {}) {
     stripSponsoredQrCodePopups,
     HIDE_ENDSCREEN_CARDS_CONFIG_KEY,
     stripEndscreenCards,
+    ENABLE_YOU_THERE_BLOCK_CONFIG_KEY,
+    stripYouTherePrompts,
     configRead: (key) => config[key],
     document: { querySelector: () => null },
     window: {},

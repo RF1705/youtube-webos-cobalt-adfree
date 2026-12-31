@@ -68,6 +68,7 @@ export default {
     title: 'YouTube webOS Cobalt AdFree',
     adblock: 'Bloquear anúncios', startupPage: 'Página inicial', startupPageHome: 'Início', startupPageSubscriptions: 'Subscrições', startupPageShorts: 'Shorts', startupPageLibrary: 'Biblioteca', muteStartupSound: 'Silenciar som de arranque', autoLogin: 'Ignorar automaticamente a seleção de conta', sponsorblock: 'Ativar SponsorBlock', ryd: 'Mostrar contagem de não gostei', shorts: 'Bloquear YouTube Shorts', oledBlackTheme: 'Menus OLED em preto puro',
     hideEndscreenCards: 'Ocultar cartões finais',
+    youThereBlock: 'Bloquear "Ainda está a ver?"',
     onScreenClock: 'Relógio no ecrã',
     onScreenClockOff: 'Desativado',
     onScreenClockAlways: 'Sempre',

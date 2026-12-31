@@ -79,6 +79,7 @@ export default {
     shorts: "YouTube Shorts'u engelle",
     oledBlackTheme: "Tam siyah OLED menüleri",
     hideEndscreenCards: "Bitiş kartlarını gizle",
+    youThereBlock: '"Hâlâ izliyor musunuz?" uyarısını engelle',
     onScreenClock: "Ekran saati",
     onScreenClockOff: "Kapalı",
     onScreenClockAlways: "Her zaman",

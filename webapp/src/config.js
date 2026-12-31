@@ -4,6 +4,7 @@ const defaultConfig = {
   startupPage: 'home',
   muteStartupSound: false,
   enableSponsoredQrCodeBlock: true,
+  enableYouThereBlock: false,
   enableSponsorBlock: true,
   sponsorBlockActions: {},
   sponsorBlockExcludedChannels: [],
@@ -245,7 +246,11 @@ function normalizeConfigValue(key, value) {
   if (key === 'subtitleTranslateLang') {
     return normalizeSubtitleTranslateLangConfig(value);
   }
-  if (key === 'enableAutoSubtitles' || key === 'enableOriginalVideoTitles') {
+  if (
+    key === 'enableAutoSubtitles' ||
+    key === 'enableOriginalVideoTitles' ||
+    key === 'enableYouThereBlock'
+  ) {
     return Boolean(value);
   }
   if (key === 'onScreenClockLastActiveMode') {

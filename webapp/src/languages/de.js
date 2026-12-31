@@ -79,6 +79,7 @@ export default {
     shorts: 'YouTube Shorts blockieren',
     oledBlackTheme: 'Tiefschwarze OLED-Menüs',
     hideEndscreenCards: 'Abspannkarten ausblenden',
+    youThereBlock: '„Bist du noch da?“ blockieren',
     onScreenClock: 'Bildschirmuhr',
     onScreenClockOff: 'Aus',
     onScreenClockAlways: 'Immer',

@@ -79,6 +79,7 @@ export default {
     shorts: "Блокирай YouTube Shorts",
     oledBlackTheme: "Изцяло черни OLED менюта",
     hideEndscreenCards: "Скрий крайните карти",
+    youThereBlock: 'Блокирай „Продължавате ли да гледате?“',
     onScreenClock: "Часовник на екрана",
     onScreenClockOff: "Изкл.",
     onScreenClockAlways: "Винаги",
