@@ -84,5 +84,7 @@ const char* Cdm::version() {
   const char* version = std::getenv("YTAF_MOCK_VERSION");
   return version ? version : "16.3.0";
 }
+#ifndef YTAF_MOCK_17
 Cdm* Cdm::create(IEventListener* listener, IStorage*, bool) { return new Fake(listener); }
+#endif
 }

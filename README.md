@@ -68,6 +68,8 @@ While a video is playing, press **1** to decrease playback speed or **3** to inc
 
 > [!IMPORTANT]
 > On **webOS 5–7**, some TVs require **root access** to play Widevine-protected videos. On affected MediaTek models, the app needs the Homebrew Channel on a rooted TV to access the secure hardware. Developer Mode alone is insufficient on these models.
+>
+> **webOS 24 and later** (shown as webOS 9–11 on the TV) works without the Homebrew Channel’s help on the rooted TVs tested so far. TVs without root are untested.
 
 The app checks Widevine support at startup. Availability depends on your TV’s chipset and firmware. If Widevine is unavailable, you can still watch unprotected videos. See the [Widevine compatibility notes](docs/webos-widevine-investigation.md) for technical details.
 

@@ -4,6 +4,7 @@
 // sostk/webos-wpe-browser. Hardware-secure output is unavailable; a CDM policy
 // rejection is reported, never bypassed.
 #include "cdm.h"
+#include "cdm17.h"
 #include "private_directory.h"
 #include "probe_process.h"
 #include "probe_report.h"
@@ -63,6 +64,7 @@ struct Library {
   CreateFn create = nullptr;
   const char* version = nullptr;
   bool usable = false;
+  cdm17::Library* v17 = nullptr;  // Set for 17.1.x, which has its own interface.
   Library() {
 #ifdef YTAF_CE_TEST_LIBRARY
     const char* path = YTAF_CE_TEST_LIBRARY;
@@ -75,12 +77,18 @@ struct Library {
         "_ZN8widevine3Cdm10initializeENS0_16SecureOutputTypeERKNS0_10ClientInfoEPNS0_8IStorageEPNS0_6IClockEPNS0_6ITimerENS0_8LogLevelE"));
     create = reinterpret_cast<CreateFn>(dlsym(lib, "_ZN8widevine3Cdm6createEPNS0_14IEventListenerEPNS0_8IStorageEb"));
     auto get_version = reinterpret_cast<const char* (*)()>(dlsym(lib, "_ZN8widevine3Cdm7versionEv"));
-    if (!init || !create || !get_version) { Log("missing-ce-exports"); return; }
-    version = get_version();
+    version = get_version ? get_version() : nullptr;
     std::fprintf(stderr, "[YTAF media] widevine-ce version %s\n", version ? version : "unknown");
     std::fflush(stderr);
+    // webOS 24 to 26 (#276).
+    if (version && !std::strncmp(version, "17.1.", 5)) {
+      auto* library = new cdm17::Library;
+      if (!library->Load(lib)) { Log("unsupported-ce-abi"); return; }
+      v17 = library; usable = true; return;
+    }
+    if (!init || !create || !get_version) { Log("missing-ce-exports"); return; }
     // cdm.h describes the 16.x vtable: 16.3 on webOS 6 (tested) and 16.4 on
-    // webOS 22/23 (untested). 14, 15 and 17 differ and would crash.
+    // webOS 22/23 (untested). 14 and 15 differ and would crash.
     if (!version || (std::strncmp(version, "16.3.", 5) != 0 &&
                      std::strncmp(version, "16.4.", 5) != 0)) { Log("unsupported-ce-abi"); return; }
     usable = true;
@@ -271,11 +279,15 @@ class Host final : public Cdm::IStorage, public Cdm::IClock, public Cdm::ITimer 
     info.product_name = "Cobalt webOS"; info.company_name = brand;
     info.model_name = model; info.arch_name = "arm"; info.build_info = DeviceLibrary().version;
     if (!ConfigureStorage()) { Log("private-storage-unavailable"); return false; }
-    const auto status = DeviceLibrary().init(Cdm::kNoSecureOutput, info, this, this, this, Cdm::kErrors);
+    auto* const v17 = DeviceLibrary().v17;
+    const auto status = v17 ? v17->Initialize(this, this, this) :
+        DeviceLibrary().init(Cdm::kNoSecureOutput, info, this, this, this, Cdm::kErrors);
     Log("initialize", status); initialized_ = status == Cdm::kSuccess; return initialized_;
   }
   Cdm* New(Cdm::IEventListener* listener) {
-    return initialized_ ? DeviceLibrary().create(listener, this, false) : nullptr;
+    if (!initialized_) return nullptr;
+    auto* const v17 = DeviceLibrary().v17;
+    return v17 ? v17->New(listener) : DeviceLibrary().create(listener, this, false);
   }
  private:
   static bool SafeName(const std::string& n) {
@@ -290,8 +302,18 @@ class Host final : public Cdm::IStorage, public Cdm::IClock, public Cdm::ITimer 
     return true;
 #else
     char dir[4096] = {};
-    if (!SbSystemGetPath(kSbSystemPathStorageDirectory, dir, sizeof(dir)) || !dir[0]) return false;
-    directory_ = OpenPrivateDirectory(std::string(dir) + "/ytaf-widevine-ce-v16");
+    if (!SbSystemGetPath(kSbSystemPathStorageDirectory, dir, sizeof(dir)) || !dir[0]) {
+      Log("storage-path-unavailable"); return false;
+    }
+    const char* failed = "";
+    directory_ = OpenPrivateDirectory(std::string(dir) +
+        (DeviceLibrary().v17 ? "/ytaf-widevine-ce-v17" : "/ytaf-widevine-ce-v16"), &failed);
+    if (directory_ < 0) {
+      const int error = errno;
+      std::fprintf(stderr, "[YTAF media] widevine-ce storage-failed step=%s errno=%d uid=%u\n",
+                   failed, error, static_cast<unsigned>(geteuid()));
+      std::fflush(stderr);
+    }
     return directory_ >= 0;
 #endif
   }
@@ -438,7 +460,22 @@ class Adapter final : public SbDrmSystemPrivate, public Cdm::IEventListener {
       if (!provision_id_.empty() && sid == provision_id_) {
         auto status = response.empty() ? Cdm::kTypeError : cdm_->handleProvisioningResponse(response);
         Log("device-provisioning-response", status);
-        if (status == Cdm::kSuccess && !cdm_->isProvisioned()) status = Cdm::kInvalidState;
+        if (status == Cdm::kSuccess && !cdm_->isProvisioned()) {
+          // Newer TVs may first need a certificate for the device and then one
+          // for the application. The same session then asks once more.
+          std::string challenge;
+          if (!second_request_ && cdm_->getProvisioningRequest(&challenge) == Cdm::kSuccess &&
+              !challenge.empty() && challenge.size() <= MaxMessage) {
+            second_request_ = true;
+            Log("device-provisioning-second-request");
+            updated_(this, context_, ticket, kSbDrmStatusSuccess, nullptr, sid.data(), sid.size());
+            request_(this, context_, kSbDrmTicketInvalid, kSbDrmStatusSuccess,
+                kSbDrmSessionRequestTypeIndividualizationRequest, nullptr,
+                sid.data(), sid.size(), challenge.data(), challenge.size(), nullptr);
+            return;
+          }
+          status = Cdm::kInvalidState;
+        }
         updated_(this, context_, ticket, Status(status), nullptr, sid.data(), sid.size());
         auto init = std::move(provision_init_);
         provision_id_.clear();
@@ -608,6 +645,7 @@ class Adapter final : public SbDrmSystemPrivate, public Cdm::IEventListener {
   std::vector<std::pair<int, InitData>> pending_;
   uint64_t next_id_ = 0;
   bool first_sample_ = false;
+  bool second_request_ = false;
 };
 }  // namespace
 int RunProbeProcess() {
