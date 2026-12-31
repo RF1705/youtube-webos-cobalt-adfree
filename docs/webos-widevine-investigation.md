@@ -63,10 +63,10 @@ others have a different interface: 17.1 is covered below, 14 and 15 are not used
 the 16.x interface. It reads the method order from the vtable of `CobaltCdm` in
 the firmware's `libwidevine-wrapper.so`; if that fails, Widevine is not offered.
 
-On an LG G5 (webOS 11, 17.1.2) the CDM creates an instance and a provisioning
-request through `/dev/lg/se0`, without `/dev/tee0`. Licenses and decryption are
-not confirmed there yet. The `DecryptionBatch` layout is assumed to be that of
-16.x; `cdm17-first-decrypt` in the log marks the first use.
+Confirmed with build fafbb86 on two rooted TVs in Guest mode: an LG G5 (webOS
+11, 17.1.2) and a webOS 9.2.2 TV (17.1.1). Certificate, license and decryption
+succeed there through `/dev/lg/se0`, without `/dev/tee0`. The
+`DecryptionBatch` layout is that of 16.x. Not verified: TVs without root.
 
 ## Checking it on a TV
 

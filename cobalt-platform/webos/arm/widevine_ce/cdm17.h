@@ -8,10 +8,9 @@
 // (CobaltCdm) and exports its vtable and method names, so the order is read on
 // the TV. Without it, or if a method is missing there, 17.x is not used.
 //
-// VERIFIED on an LG G5 (17.1.2): the destructor position, the order of IStorage
-// and IClock, initialize, create, getProvisioningStatus, getProvisioningRequest
-// and createSession. EXPECTED: ITimer, IEventListener, the enum values and the
-// DecryptionBatch layout, all as in 16.x.
+// VERIFIED by playing protected videos on an LG G5 (17.1.2) and up to the first
+// decrypted sample on a webOS 9 TV (17.1.1). EXPECTED: the events other than
+// onMessage and onKeyStatusesChange, as in 16.x.
 #ifndef STARBOARD_WEBOS_ARM_WIDEVINE_CE_CDM17_H_
 #define STARBOARD_WEBOS_ARM_WIDEVINE_CE_CDM17_H_
 
@@ -198,8 +197,8 @@ class Instance final : public Cdm {
   Status setServiceCertificate(ServiceRole role, const std::string& certificate) override {
     return Call<Status>(slots_.set_certificate, role, &certificate);
   }
-  // The meaning of the provisioning status values is not known for sure, but a
-  // session can only be created with a certificate.
+  // Seen on TVs: status 2 before and 0 after the certificate. Other values are
+  // unknown, so rely on createSession(), which needs the certificate.
   bool isProvisioned() override {
     if (provisioned_) return true;
     Log("provisioning-status", Call<int>(slots_.provisioning_status));
