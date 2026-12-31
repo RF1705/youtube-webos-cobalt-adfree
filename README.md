@@ -14,7 +14,14 @@ The app runs on **Cobalt 25 LTS (25.lts.60) / Starboard 14**. Press **GREEN** on
 
 ![YouTube playback with SponsorBlock segments and dislike counts](docs/images/playback.webp)
 
-## What's new in v3.2.3
+## What's new in v3.3.0
+
+- **Widevine on webOS 24 and later** — DRM-protected videos now also play on newer TVs (webOS 9–11, Widevine 17.1). Tested on two rooted TVs; TVs without root are untested ([#276](https://github.com/RF1705/youtube-webos-cobalt-adfree/issues/276), [#286](https://github.com/RF1705/youtube-webos-cobalt-adfree/issues/286)).
+- **Auto-translated subtitles** — Watch videos with YouTube's translated subtitles in 33 languages. Choose a language under **GREEN → Playback → Auto-translate subtitles** (off by default). Thanks to [@Dani-VP](https://github.com/Dani-VP).
+- **Catalan** — New interface language. Thanks to [@seergi893](https://github.com/seergi893).
+- **Cast picker name** — Phones show your TV's name instead of a placeholder. Thanks to [@repparw](https://github.com/repparw).
+
+### New in v3.2.3
 
 - **High CPU usage fixed** — In versions 3.2.1 and 3.2.2, the app could keep a full CPU core busy after browsing or switching videos ([#285](https://github.com/RF1705/youtube-webos-cobalt-adfree/issues/285)). A bug in Cobalt's UDP code, used for HTTP/3, kept waking the network thread. HTTP/3 stays enabled.
 
@@ -44,6 +51,7 @@ Thanks to [@Dani-VP](https://github.com/Dani-VP) for both changes.
 - Optional playback quality preference (Auto, highest available, or a 2160p/1440p/1080p cap)
 - Video queue: long-press a video and add it to the queue for sequential playback
 - Optional automatic subtitle activation per video (off by default; respects manual changes)
+- Optional auto-translated subtitles in 33 languages (off by default)
 - Optional **Disable AV1 (prefer VP9)** toggle in Playback settings for preferring VP9 bitrate/detail or troubleshooting AV1 playback (8K streams require AV1; restart the app after toggling)
 - Optional Shorts visibility and hiding of video end-screen cards
 - Optional pure-black OLED menus
