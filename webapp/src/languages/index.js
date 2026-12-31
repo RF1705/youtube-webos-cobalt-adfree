@@ -1,5 +1,6 @@
 import { resolveSupportedLanguage } from './resolve-language.mjs';
 import bg from './bg.js';
+import ca from './ca.js';
 import cs from './cs.js';
 import da from './da.js';
 import de from './de.js';
@@ -28,7 +29,7 @@ import tr from './tr.js';
 import uk from './uk.js';
 import vi from './vi.js';
 
-const languages = { bg, cs, da, de, el, en, es, fi, fr, hr, hu, id, it, ja, ko, nb, nl, pl, pt, 'pt-br': ptBR, ro, ru, sk, sr, sv, tr, uk, vi };
+const languages = { bg, ca, cs, da, de, el, en, es, fi, fr, hr, hu, id, it, ja, ko, nb, nl, pl, pt, 'pt-br': ptBR, ro, ru, sk, sr, sv, tr, uk, vi };
 const fallbackLanguage = 'en';
 
 export function getLanguage() {

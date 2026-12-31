@@ -19,6 +19,7 @@ import {
   VISUALIZER_AUTO_START_KEY,
   normalizeVisualizerAutoStartMinutes
 } from '../src/visualizer-auto-start-controller.mjs';
+import * as subtitleTranslate from '../src/subtitle-translate.mjs';
 
 import { LOCALES, loadLocale, loadLanguageHelpers } from './language-helpers.mjs';
 const QUALITY_KEYS = ['qualityPreference', 'qualityAuto', 'qualityMax'];
@@ -229,6 +230,7 @@ function renderUiForLocale(navigatorLanguages, initialQualityPreference = 'auto'
     normalizeOnScreenClockStyle,
     VISUALIZER_AUTO_START_KEY,
     normalizeVisualizerAutoStartMinutes,
+    ...subtitleTranslate,
     createSettingsHeader,
     console: { info() {}, warn() {}, error() {} },
     setTimeout(callback, delay) {
@@ -236,6 +238,7 @@ function renderUiForLocale(navigatorLanguages, initialQualityPreference = 'auto'
       return 1;
     },
     Date,
+    getLanguage: langContext.getLanguage,
     languageText: langContext.text,
     configRead: (key) => configValues[key],
     configWrite: (key, value) => {
@@ -415,6 +418,8 @@ test('remote navigation switches pages, enters controls, remembers focus and res
   assert.equal(ui.getConfig('enableAutoSubtitles'), false);
   ui.key('Enter', 13);
   assert.equal(ui.getConfig('enableAutoSubtitles'), true);
+  ui.key('ArrowDown', 40);
+  assert.equal(ui.active().id, '__subtitle_translate_toggle');
   ui.key('ArrowDown', 40);
   const last = ui.active();
   assert.equal(last.id, '__visualizer_auto_start');
@@ -846,7 +851,7 @@ test('Playback mounts localized visualizer auto-start selector and cycles across
   ui.key('Green', 404);
   ui.key('ArrowDown', 40);
   ui.key('ArrowRight', 39);
-  for (let i = 0; i < 4; i += 1) {
+  for (let i = 0; i < 5; i += 1) {
     ui.key('ArrowDown', 40);
   }
   assert.equal(ui.active(), control);
@@ -936,7 +941,7 @@ test('green menu groups all settings in the intended DOM and D-pad order', () =>
     ]);
     assert.deepEqual(focusIds('playback'), [
       '__quality_preference', '__disable_av1', ...(native ? ['__non_dolby_gain'] : []),
-      '__auto_subtitles', '__visualizer_auto_start'
+      '__auto_subtitles', '__subtitle_translate_toggle', '__visualizer_auto_start'
     ]);
     assert.deepEqual(focusIds('appearance'), [
       '__oled_black_theme', '__hide_youtube_logo', '__shorts', '__hide_endscreen_cards',

@@ -24,7 +24,7 @@ import {
   getSelectableColorActions,
   triggerSoftRefreshPage
 } from './button-mapping.mjs';
-import { text as languageText } from './languages/index.js';
+import { getLanguage, text as languageText } from './languages/index.js';
 import { ACTIONS, ACTIONS_KEY, EXCLUSIONS_KEY, categoryAction, currentChannel, normalizeExceptions, enrichExceptions, displayChannelName } from './sponsorblock-policy.mjs';
 import { resolveChannelName } from './sponsorblock-channel-name.mjs';
 import { sponsorBlockCategories, sponsorBlockCategoryConfig, sponsorBlockCategoryColors } from './sponsorblock-categories.js';
@@ -44,6 +44,14 @@ import {
   VISUALIZER_AUTO_START_KEY,
   normalizeVisualizerAutoStartMinutes
 } from './visualizer-auto-start-controller.mjs';
+import {
+  SUBTITLE_TRANSLATE_CONFIG_KEY,
+  SUBTITLE_TRANSLATE_LANGUAGES,
+  normalizeSubtitleTranslateLang,
+  resolveSubtitleTranslateTarget,
+  getSubtitleTranslateLabel,
+  getSubtitleTranslateNativeName
+} from './subtitle-translate.mjs';
 
 let lastTabIndex = 0;
 
@@ -243,6 +251,9 @@ export function userScriptStartUI() {
       window.cancelAnimationFrame(menuScrollFrame);
       menuScrollFrame = null;
     }
+    if (name !== 'playback' && subtitleTranslateOpen) {
+      setSubtitleTranslateOpen(false, false);
+    }
     activePage = name;
     Object.keys(pages).forEach((key) => {
       const selected = key === name;
@@ -283,6 +294,14 @@ export function userScriptStartUI() {
       return;
     }
     if (dir === 'left') {
+      if (
+        activePage === 'playback' &&
+        subtitleTranslateOpen &&
+        (subtitleTranslatePanel.contains(origin) || origin === subtitleTranslateToggle)
+      ) {
+        setSubtitleTranslateOpen(false);
+        return;
+      }
       if (activePage === 'sponsorblock' && exceptionsOpen && exceptionsPanel.contains(origin)) {
         setExceptionsOpen(false);
         return;
@@ -446,7 +465,15 @@ export function userScriptStartUI() {
   // Optional native controls and their legacy alternatives share the same slot.
   const menuLayout = {
     general: ['adblock', 'startupPage', 'autoLogin', 'muteStartupSound'],
-    playback: ['quality', 'disableAv1', 'nonDolbyGain', 'autoSubtitles', 'visualizerAutoStart'],
+    playback: [
+      'quality',
+      'disableAv1',
+      'nonDolbyGain',
+      'autoSubtitles',
+      'subtitleTranslate',
+      'subtitleTranslatePanel',
+      'visualizerAutoStart'
+    ],
     appearance: ['oledTheme', 'hideLogo', 'shorts', 'hideEndscreenCards', 'dislikes',
       'dearrow', 'dearrowOptions', 'originalVideoTitles', 'clock', 'clockOptions'],
     sponsorblock: ['sponsorBlock', 'channelTitle', 'channelToggle', 'channelMenu',
@@ -634,6 +661,166 @@ export function userScriptStartUI() {
       }
     )
   );
+  let subtitleTranslateValue = normalizeSubtitleTranslateLang(
+    configRead(SUBTITLE_TRANSLATE_CONFIG_KEY)
+  );
+  let subtitleTranslateOpen = false;
+  const subtitleTranslateOptionControls = new Map();
+  const subtitleTranslateRow = document.createElement('div');
+  subtitleTranslateRow.classList.add('choice-wrapper');
+  subtitleTranslateRow.classList.add('ytaf-subtitle-translate-toggle');
+  const subtitleTranslateDesc = document.createElement('div');
+  subtitleTranslateDesc.classList.add('desc');
+  subtitleTranslateDesc.textContent = text('subtitleTranslate');
+  const subtitleTranslateToggle = document.createElement('div');
+  subtitleTranslateToggle.id = '__subtitle_translate_toggle';
+  subtitleTranslateToggle.classList.add('choice-value');
+  subtitleTranslateToggle.tabIndex = 1500;
+  subtitleTranslateToggle.dataset.ytafControl = 'action';
+  subtitleTranslateToggle.setAttribute('role', 'button');
+  subtitleTranslateToggle.setAttribute('aria-controls', '__subtitle_translate_panel');
+  subtitleTranslateRow.appendChild(subtitleTranslateDesc);
+  subtitleTranslateRow.appendChild(subtitleTranslateToggle);
+
+  const subtitleTranslatePanel = document.createElement('div');
+  subtitleTranslatePanel.id = '__subtitle_translate_panel';
+  subtitleTranslatePanel.classList.add('ytaf-subtitle-translate-panel');
+  subtitleTranslatePanel.setAttribute('role', 'radiogroup');
+  subtitleTranslatePanel.setAttribute('aria-label', text('subtitleTranslate'));
+
+  function formatSubtitleTranslateSummary(value) {
+    if (value === 'off') return text('subtitleTranslateOff');
+    if (value === 'ui') {
+      const resolved = resolveSubtitleTranslateTarget('ui', getLanguage);
+      const resolvedName = resolved ? getSubtitleTranslateNativeName(resolved) : '';
+      return resolvedName
+        ? `${text('subtitleTranslateFollowUi')} (${resolvedName})`
+        : text('subtitleTranslateFollowUi');
+    }
+    return getSubtitleTranslateLabel(value);
+  }
+
+  function refreshSubtitleTranslateOptions() {
+    subtitleTranslateToggle.textContent =
+      formatSubtitleTranslateSummary(subtitleTranslateValue) +
+      (subtitleTranslateOpen ? ' ▾' : ' ›');
+    subtitleTranslateOptionControls.forEach((control, value) => {
+      const selected = value === subtitleTranslateValue;
+      control.setAttribute('aria-checked', selected ? 'true' : 'false');
+      control.textContent = selected ? '✓' : '';
+      if (control.parentElement && control.parentElement.classList) {
+        control.parentElement.classList.toggle('ytaf-option-selected', selected);
+      }
+    });
+  }
+
+  function setSubtitleTranslateOpen(open, restoreFocus = true) {
+    subtitleTranslateOpen = Boolean(open);
+    subtitleTranslatePanel.style.display = subtitleTranslateOpen ? 'block' : 'none';
+    subtitleTranslatePanel.setAttribute(
+      'aria-hidden',
+      subtitleTranslateOpen ? 'false' : 'true'
+    );
+    subtitleTranslateToggle.setAttribute(
+      'aria-expanded',
+      subtitleTranslateOpen ? 'true' : 'false'
+    );
+    let optionIndex = 1501;
+    subtitleTranslateOptionControls.forEach((control) => {
+      control.setAttribute(
+        'tabindex',
+        subtitleTranslateOpen ? String(optionIndex++) : '-1'
+      );
+    });
+    refreshSubtitleTranslateOptions();
+    if (subtitleTranslateOpen && isContainerOpen()) {
+      const activeOption =
+        subtitleTranslateOptionControls.get(subtitleTranslateValue) ||
+        subtitleTranslateOptionControls.get('off');
+      if (activeOption) focusItem(activeOption);
+    } else if (
+      !subtitleTranslateOpen &&
+      restoreFocus &&
+      isContainerOpen() &&
+      (subtitleTranslatePanel.contains(document.activeElement) ||
+        document.activeElement === subtitleTranslateToggle)
+    ) {
+      focusItem(subtitleTranslateToggle);
+    }
+  }
+
+  subtitleTranslateToggle.__ytafActivate = () => {
+    setSubtitleTranslateOpen(!subtitleTranslateOpen);
+  };
+  subtitleTranslateRow.addEventListener('click', (event) => {
+    if (Number(subtitleTranslateRow.dataset.ytafIgnoreClickUntil || 0) > Date.now()) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    if (typeof subtitleTranslateToggle.focus === 'function') {
+      subtitleTranslateToggle.focus();
+    }
+    setSubtitleTranslateOpen(!subtitleTranslateOpen);
+  });
+  subtitleTranslateToggle.addEventListener('focus', () =>
+    subtitleTranslateRow.classList.add('ytaf-focused')
+  );
+  subtitleTranslateToggle.addEventListener('blur', () =>
+    subtitleTranslateRow.classList.remove('ytaf-focused')
+  );
+
+  const subtitleTranslateOptions = [
+    { value: 'off', label: text('subtitleTranslateOff') },
+    { value: 'ui', label: formatSubtitleTranslateSummary('ui') },
+    ...SUBTITLE_TRANSLATE_LANGUAGES.map((entry) => ({
+      value: entry.code,
+      label: entry.label
+    }))
+  ];
+  subtitleTranslateOptions.forEach((option) => {
+    const optionRow = document.createElement('div');
+    optionRow.classList.add('choice-wrapper');
+    optionRow.classList.add('ytaf-subtitle-translate-option');
+    const optionDesc = document.createElement('div');
+    optionDesc.classList.add('desc');
+    optionDesc.textContent = option.label;
+    const optionControl = document.createElement('div');
+    optionControl.id = `__subtitle_translate_opt_${option.value}`;
+    optionControl.classList.add('choice-value');
+    optionControl.tabIndex = -1;
+    optionControl.dataset.ytafControl = 'action';
+    optionControl.setAttribute('role', 'radio');
+    optionControl.setAttribute('aria-label', option.label);
+    const selectOption = () => {
+      subtitleTranslateValue = normalizeSubtitleTranslateLang(option.value);
+      configWrite(SUBTITLE_TRANSLATE_CONFIG_KEY, subtitleTranslateValue);
+      setSubtitleTranslateOpen(false, true);
+    };
+    optionControl.__ytafActivate = selectOption;
+    optionRow.appendChild(optionDesc);
+    optionRow.appendChild(optionControl);
+    optionRow.addEventListener('click', (event) => {
+      if (Number(optionRow.dataset.ytafIgnoreClickUntil || 0) > Date.now()) {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
+      if (typeof optionControl.focus === 'function') optionControl.focus();
+      selectOption();
+    });
+    optionControl.addEventListener('focus', () =>
+      optionRow.classList.add('ytaf-focused')
+    );
+    optionControl.addEventListener('blur', () =>
+      optionRow.classList.remove('ytaf-focused')
+    );
+    subtitleTranslateOptionControls.set(option.value, optionControl);
+    subtitleTranslatePanel.appendChild(optionRow);
+  });
+  registerSetting('subtitleTranslate', subtitleTranslateRow);
+  registerSetting('subtitleTranslatePanel', subtitleTranslatePanel);
+  setSubtitleTranslateOpen(false, false);
   registerSetting('disableAv1',
     checkboxTools.add(
       '__disable_av1',
@@ -1654,6 +1841,7 @@ export function userScriptStartUI() {
     uiContainer.style.visibility = 'hidden';
     uiContainer.style.pointerEvents = 'none';
     dispatchUiVisibilityChanged(false);
+    setSubtitleTranslateOpen(false, false);
     COLOR_KEYS.forEach((color) => setColorPanelOpen(color, false, false));
     setGainEditing(false);
     heldDirection = null;
@@ -1719,7 +1907,14 @@ export function userScriptStartUI() {
       if (evt.type === 'keydown' && !heldBack && !evt.repeat && menuOpen) {
         heldBack = true;
         if (gainEditing) setGainEditing(false);
-        else if (activePage === 'sponsorblock' && exceptionsOpen &&
+        else if (
+          activePage === 'playback' &&
+          subtitleTranslateOpen &&
+          (subtitleTranslatePanel.contains(document.activeElement) ||
+            document.activeElement === subtitleTranslateToggle)
+        ) {
+          setSubtitleTranslateOpen(false);
+        } else if (activePage === 'sponsorblock' && exceptionsOpen &&
           (exceptionsPanel.contains(document.activeElement) || document.activeElement === exceptionsMenu)) setExceptionsOpen(false);
         else if (activePage === 'remote' && findOpenColorPanelContaining(document.activeElement)) {
           setColorPanelOpen(findOpenColorPanelContaining(document.activeElement), false);

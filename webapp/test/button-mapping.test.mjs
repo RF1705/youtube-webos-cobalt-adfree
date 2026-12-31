@@ -18,6 +18,7 @@ import {
   VISUALIZER_AUTO_START_KEY,
   normalizeVisualizerAutoStartMinutes
 } from '../src/visualizer-auto-start-controller.mjs';
+import * as subtitleTranslate from '../src/subtitle-translate.mjs';
 
 import { LOCALES, loadLocale, loadLanguageHelpers } from './language-helpers.mjs';
 
@@ -287,9 +288,11 @@ function createUiHarness(options = {}) {
     normalizeOnScreenClockStyle,
     VISUALIZER_AUTO_START_KEY,
     normalizeVisualizerAutoStartMinutes,
+    ...subtitleTranslate,
     console: { info() {}, warn() {}, error() {} },
     setTimeout(cb, delay) { if (delay === 0) cb(); return 1; },
     Date,
+    getLanguage: langContext.getLanguage,
     languageText: langContext.text,
     configRead: (key) => configValues[key],
     configWrite: (key, value) => { configValues[key] = value; },
