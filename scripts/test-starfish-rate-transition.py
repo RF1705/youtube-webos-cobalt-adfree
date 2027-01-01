@@ -622,10 +622,13 @@ void TestLoadOmitsFixedFrameRate() {
 
 void PrintLoadPayloads() {
   // Exercise the real Start() formatter, not a second hand-written JSON template.
-  for (int kind = 0; kind < 6; ++kind) {
+  for (int kind = 0; kind < 7; ++kind) {
     Owner owner;
     if (kind == 1) MakeAac(owner);
-    if (kind >= 2) {
+    if (kind == 6) {
+      owner.audio_.is_opus = false;
+      owner.audio_.is_iamf = true;
+    } else if (kind >= 2) {
       owner.audio_.is_opus = false;
       owner.audio_.is_dolby = true;
       owner.audio_.dolby_codec = (kind == 2 || kind == 5)
@@ -840,6 +843,15 @@ int main() {
   assert(!dolby.Plan(1000, 0, 0, true, &dolby_plan));
   dolby.dolby_codec = kSbMediaAudioCodecEac3;
   assert(std::strcmp(dolby.NativeCodec(), "AC3 PLUS") == 0);
+  SharedAudioSelection iamf;
+  iamf.is_opus = false;
+  iamf.is_iamf = true;
+  StarfishSharedSessionPlan iamf_plan;
+  assert(std::strcmp(iamf.NativeCodec(), "IAMF") == 0);
+  assert(!iamf.IsAac() && iamf.IsNativeBitstream() && !iamf.HasAtmos());
+  assert(iamf.Plan(0, 0, 0, true, &iamf_plan));
+  assert(iamf_plan.discard_samples == 0 && iamf_plan.epoch_us == 0);
+  assert(iamf.PlanRestart(900000, 900000, 1000000, &iamf_plan));
   PrintLoadPayloads();
 
   TestLoadOmitsFixedFrameRate();
@@ -937,19 +949,22 @@ with tempfile.TemporaryDirectory(prefix='ytaf-rate-') as temp:
         result.check_returncode()
     payloads = [json.loads(line) for line in result.stdout.splitlines()
                 if line.startswith('{')]
-    assert len(payloads) == 6
-    for i, codec in enumerate(('OPUS', 'AAC', 'AC3', 'AC3 PLUS', 'AC3 PLUS', 'AC3')):
+    assert len(payloads) == 7
+    for i, codec in enumerate(('OPUS', 'AAC', 'AC3', 'AC3 PLUS', 'AC3 PLUS', 'AC3',
+                               'IAMF')):
         opt = payloads[i]['args'][0]['option']
         contents = opt['externalStreamingInfo']['contents']
         assert contents['codec']['audio'] == codec
         assert ('opusInfo' in contents) == (i == 0)
         assert ('aacInfo' in contents) == (i == 1)
+        assert contents.get('iamfInfo') == (
+            {'channels': 2, 'sampleRate': 48} if i == 6 else None)
         assert ('needAudio' in opt) == (i >= 2)
         if i >= 2:
             assert opt['needAudio'] is True
         assert contents.get('immersive') == ('ATMOS' if i == 4 else None)
     print(result.stdout.splitlines()[-1])
-    print('Starfish Load JSON: Opus, AAC, AC3, EAC3 and Atmos payloads valid')
+    print('Starfish Load JSON: Opus, AAC, AC3, EAC3, Atmos and IAMF payloads valid')
 
 # Compile the real logging function for each Cobalt build type. The transition
 # tests above intentionally silence logs; this independently checks the gate.

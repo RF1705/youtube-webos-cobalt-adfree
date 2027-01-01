@@ -44,7 +44,8 @@ cxx_flags=( -std=c++17 -I. -Ithird_party/de265_includes
   starboard/shared/starboard/player/input_buffer_internal.cc \
   starboard/webos/arm/starfish_av_components.h \
   starboard/webos/arm/{log,player_set_bounds,system_get_device_type,system_get_property}.cc \
-  starboard/linux/shared/{media_is_video_supported,system_get_path}.cc
+  starboard/linux/shared/{media_is_audio_supported,media_is_video_supported,system_get_path}.cc \
+  starboard/shared/starboard/media/{codec_util,mime_util}.cc starboard/common/media.cc
 # Verify the webOS override exports the exact Starboard 14 symbol, not
 # the former SbUser overload. A syntax-only check cannot detect that mismatch.
 tmp_dir=$(mktemp -d)
@@ -138,4 +139,43 @@ EOF
   -o "$tmp_dir/hdr_metadata_test"
 "$tmp_dir/hdr_metadata_test"
 echo "Enhanced Audio HDR/HLG/SDR metadata propagation passed."
+# Issue 133: the codec strings YouTube asks about must reach the IAMF gate, and
+# the gate must refuse them on a host without LG's codec list.
+cat > "$tmp_dir/iamf_mime_test.cc" <<'EOF'
+#include <cassert>
+#include "starboard/common/media.h"
+#include "starboard/shared/starboard/media/codec_util.h"
+#include "starboard/shared/starboard/media/media_support_internal.h"
+#include "starboard/shared/starboard/media/mime_type.h"
+#include "starboard/webos/arm/iamf_support.h"
+using starboard::shared::starboard::media::GetAudioCodecFromString;
+using starboard::shared::starboard::media::MimeType;
+int main() {
+  assert(GetAudioCodecFromString("iamf.001.001.Opus", "mp4") ==
+         kSbMediaAudioCodecIamf);
+  assert(GetAudioCodecFromString("iamf.001", "mp4") == kSbMediaAudioCodecNone);
+  const MimeType mime("audio/mp4; codecs=\"iamf.001.001.Opus\"");
+  assert(mime.is_valid());
+  assert(!SbMediaIsAudioSupported(kSbMediaAudioCodecIamf, &mime, 256000));
+  assert(SbMediaIsAudioSupported(kSbMediaAudioCodecOpus, &mime, 256000));
+}
+EOF
+cat > "$tmp_dir/log_stubs.cc" <<'EOF'
+#include <cstdio>
+#include <cstdlib>
+#include "starboard/log.h"
+#include "starboard/system.h"
+#include "starboard/thread.h"
+void SbLog(SbLogPriority, const char* message) { std::fputs(message, stderr); }
+void SbSystemBreakIntoDebugger() { std::abort(); }
+int SbSystemGetStack(void**, int) { return 0; }
+bool SbSystemSymbolize(const void*, char*, int) { return false; }
+SbThreadId SbThreadGetId() { return 1; }
+EOF
+"${CXX:-c++}" "${cxx_flags[@]}" -UNDEBUG "$tmp_dir/iamf_mime_test.cc" \
+  starboard/linux/shared/media_is_audio_supported.cc \
+  starboard/shared/starboard/media/{avc_util,codec_util,iamf_util,mime_type}.cc \
+  starboard/linux/shared/configuration_constants.cc starboard/common/log.cc "$tmp_dir/log_stubs.cc" -o "$tmp_dir/iamf_mime_test"
+"$tmp_dir/iamf_mime_test"
+echo "IAMF MIME mapping and capability gate passed."
 echo "Cobalt 25 host syntax, storage symbol and timezone checks passed."

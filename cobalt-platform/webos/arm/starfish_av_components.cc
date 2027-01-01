@@ -22,6 +22,7 @@
 #include "starboard/shared/starboard/player/filter/video_frame_internal.h"
 #include "starboard/webos/arm/application_sdl.h"
 #include "starboard/webos/arm/background_audio_visualizer.h"
+#include "starboard/webos/arm/iamf_support.h"
 #include "starboard/webos/arm/shared_av_experiment.h"
 #include "starboard/webos/arm/starfish_audio_timing.h"
 #include "starboard/webos/arm/starfish_av_session_state.h"
@@ -411,10 +412,12 @@ struct RateReload {
   std::deque<NativeSession::Replay::Entry> audio, video;
 };
 
-// Dolby uses raw syncframes and no Opus pre-skip or AAC ASC.
+// Dolby uses raw syncframes and IAMF complete IA samples. Neither has an Opus
+// pre-skip or an AAC ASC.
 struct SharedAudioSelection {
   bool is_opus = true;
   bool is_dolby = false;
+  bool is_iamf = false;
   SbMediaAudioCodec dolby_codec = kSbMediaAudioCodecNone;
   int dolby_channels = 0;
   int dolby_rate = 0;
@@ -423,19 +426,24 @@ struct SharedAudioSelection {
   StarfishAacConfig aac;
 
   const char* NativeCodec() const {
+    if (is_iamf) return "IAMF";
     if (is_dolby)
       return dolby_codec == kSbMediaAudioCodecAc3 ? "AC3" : "AC3 PLUS";
     return is_opus ? "OPUS" : "AAC";
   }
-  bool IsAac() const { return !is_opus && !is_dolby; }
+  // Fed unchanged, without the AAC/Opus gain or the local visualizer.
+  bool IsNativeBitstream() const { return is_dolby || is_iamf; }
+  bool IsAac() const { return !is_opus && !IsNativeBitstream(); }
   bool HasAtmos() const {
     return is_dolby && dolby_codec == kSbMediaAudioCodecEac3 && dolby_atmos;
   }
 
-  // Raw Dolby syncframes carry no Opus-style codec delay. Keep one epoch for
-  // both streams, with no synthetic AAC config and no sample discard.
-  bool PlanDolby(int64_t first_audio, int64_t first_video, int64_t target,
-                 bool rate_restart, StarfishSharedSessionPlan* out) const {
+  // Dolby syncframes and IA samples carry no Opus-style codec delay in their
+  // timestamps. Keep one epoch for both streams, with no synthetic AAC config
+  // and no sample discard.
+  bool PlanNativeBitstream(int64_t first_audio, int64_t first_video,
+                           int64_t target, bool rate_restart,
+                           StarfishSharedSessionPlan* out) const {
     const int64_t limit = std::numeric_limits<int64_t>::max() / 1000;
     if (!out || first_audio < 0 || first_audio > target ||
         first_video < 0 || first_video > limit ||
@@ -451,7 +459,8 @@ struct SharedAudioSelection {
 
   bool Plan(int64_t first_audio, int64_t first_video, int64_t target,
             bool origin, StarfishSharedSessionPlan* out) const {
-    if (is_dolby) return PlanDolby(first_audio, first_video, target, false, out);
+    if (IsNativeBitstream())
+      return PlanNativeBitstream(first_audio, first_video, target, false, out);
     if (is_opus) return PlanStarfishOpusSession(opus, first_audio, first_video,
                                                target, origin, out);
     return PlanStarfishAacSession(aac, first_audio, first_video, target, out);
@@ -459,7 +468,8 @@ struct SharedAudioSelection {
 
   bool PlanRestart(int64_t first_audio, int64_t first_video, int64_t target,
                    StarfishSharedSessionPlan* out) const {
-    if (is_dolby) return PlanDolby(first_audio, first_video, target, true, out);
+    if (IsNativeBitstream())
+      return PlanNativeBitstream(first_audio, first_video, target, true, out);
     if (is_opus) return PlanStarfishRateRestart(opus, first_audio, first_video,
                                                 target, out);
     return PlanStarfishRateRestart(aac, first_audio, first_video, target, out);
@@ -556,6 +566,13 @@ class Owner : public player::JobQueue::JobOwner {
               info.samples_per_second != audio_.dolby_rate ||
               buffer->size() < 7 || !data || data[0] != 0x0b || data[1] != 0x77) {
             FailLocked("unsupported/changed Dolby syncframe or configuration");
+            return;
+          }
+        } else if (audio_.is_iamf) {
+          if (info.codec != kSbMediaAudioCodecIamf ||
+              !IsIamfSampleWithDescriptors(buffer->data(),
+                                           static_cast<size_t>(buffer->size()))) {
+            FailLocked("unsupported/changed IAMF sample or configuration");
             return;
           }
         } else {
@@ -783,6 +800,9 @@ class Owner : public player::JobQueue::JobOwner {
       if (audio_.is_dolby) {
         dolby_shared_failed.store(true);
         TraceEssential("Dolby native backend disabled until Cobalt restart");
+      } else if (audio_.is_iamf) {
+        IamfPlaybackFailed().store(true);
+        TraceEssential("IAMF disabled until Cobalt restart");
       } else if (audio_.IsAac()) {
         aac_shared_failures.fetch_add(1);
       }
@@ -1079,6 +1099,12 @@ class Owner : public player::JobQueue::JobOwner {
       TraceEssential("Dolby native Load codec=%s channels=%d rate=%d atmos=%d",
                      audio_.NativeCodec(), audio_.dolby_channels,
                      audio_.dolby_rate, audio_.HasAtmos());
+    } else if (audio_.is_iamf) {
+      // libpf reads iamfInfo like opusInfo, with the rate in kHz. Every sample
+      // starts with its descriptors, so streamHeader is not needed. The decoder
+      // takes the real layout from the descriptors; Chromium's MP4 parser, also
+      // part of LG's web engine, always reports IAMF as 48 kHz stereo.
+      audio_codec_field = ",\"iamfInfo\":{\"channels\":2,\"sampleRate\":48}";
     } else if (audio_.is_opus) {
       audio_codec_field = FormatString(
           ",\"opusInfo\":{\"channels\":%u,\"sampleRate\":48,\"streamHeader\":\"%s\"}",
@@ -1111,7 +1137,7 @@ class Owner : public player::JobQueue::JobOwner {
         "\"forcedPrerollOnPause\":true,\"seekMode\":\"keep-rate\","
         "\"transmission\":{\"trickType\":\"client-side\"}}}]}",
         app_id, window_field.c_str(),
-        audio_.is_dolby ? "\"needAudio\":true," : "", codec_name,
+        audio_.IsNativeBitstream() ? "\"needAudio\":true," : "", codec_name,
         audio_.NativeCodec(),
         static_cast<long long>(plan.target_native_us * 1000), width, height,
         audio_codec_field.c_str(),
@@ -1130,8 +1156,8 @@ class Owner : public player::JobQueue::JobOwner {
   }
 
   void TapVisualizerAudio(const State::Packet& packet) {
-    // The local visualizer only decodes Opus/AAC; Dolby stays compressed.
-    if (audio_.is_dolby) return;
+    // The local visualizer only decodes Opus/AAC; Dolby and IAMF stay compressed.
+    if (audio_.IsNativeBitstream()) return;
     BackgroundAudioPacket(audio_.is_opus,
         audio_.is_opus ? audio_.opus.header[9] : audio_.aac.channels,
         audio_.aac.asc.data(), audio_.aac.asc.size(),
@@ -1183,7 +1209,7 @@ class Owner : public player::JobQueue::JobOwner {
             info.color_metadata.bits_per_channel, info.is_key_frame);
         if (configuration_result == StarfishVideoConfiguration::UpdateResult::
                                         kResolutionChanged) {
-          if (!audio_.is_dolby) session.resolution_volume_pending = true;
+          if (!audio_.IsNativeBitstream()) session.resolution_volume_pending = true;
           ApplicationSdl::Get()->SetVideoResolution(info.frame_width,
                                                     info.frame_height);
           ApplicationSdl::Get()->ConfigureFullscreenVideo();
@@ -1512,7 +1538,7 @@ class Owner : public player::JobQueue::JobOwner {
       }
     }
     const uint64_t gain_revision = YtafNonDolbyGainRevision().load(std::memory_order_acquire);
-    const double effective_volume = YtafEffectiveAudioVolume(volume, audio_.is_dolby);
+    const double effective_volume = YtafEffectiveAudioVolume(volume, audio_.IsNativeBitstream());
     const auto apply_volume = [&]() {
       const auto payload = FormatString("{\"volume\":%d}", int(std::lround(effective_volume * 100)));
       if (!session.api->setVolume(payload.c_str())) {
@@ -1524,7 +1550,7 @@ class Owner : public player::JobQueue::JobOwner {
       session.gain_revision = gain_revision;
       return true;
     };
-    const bool volume_requested = loaded && !audio_.is_dolby &&
+    const bool volume_requested = loaded && !audio_.IsNativeBitstream() &&
         (session.volume_dirty.exchange(false) ||
          session.volume_revision != volume_revision ||
          session.gain_revision != gain_revision);
@@ -1558,7 +1584,7 @@ class Owner : public player::JobQueue::JobOwner {
               static_cast<unsigned long long>(session.generation), session.playing, loaded);
       if (session.playing) {
         ApplicationSdl::Get()->SetVideoPaused(false);
-        if (!audio_.is_dolby) {
+        if (!audio_.IsNativeBitstream()) {
           // Reapply even if the cached value did not change: Play can reset
           // the firmware mixer. Wait for Load if Play was accepted earlier.
           if (loaded && !apply_volume()) return;
@@ -1935,8 +1961,16 @@ bool TryCreateStarfishAvComponents(
   const bool dolby_audio = (parameters.audio_codec() == kSbMediaAudioCodecAc3 ||
                             parameters.audio_codec() == kSbMediaAudioCodecEac3) &&
       DolbyPassthroughEnabled() && !dolby_shared_failed.load();
+  const bool iamf_audio =
+      parameters.audio_codec() == kSbMediaAudioCodecIamf && IamfPlaybackAvailable();
+  // No other backend decodes IAMF. If the shared one declines the stream, stop
+  // offering IAMF so that the next player gets another format.
+  struct IamfFallbackGuard {
+    bool armed;
+    ~IamfFallbackGuard() { if (armed) IamfPlaybackFailed().store(true); }
+  } iamf_guard{iamf_audio};
   if (
-      !(opus_audio || aac_audio || dolby_audio) ||
+      !(opus_audio || aac_audio || dolby_audio || iamf_audio) ||
       (video_codec != kSbMediaVideoCodecH264 &&
        !(mode >= 2 && (video_codec == kSbMediaVideoCodecVp9 ||
                       video_codec == kSbMediaVideoCodecAv1))) ||
@@ -1963,6 +1997,14 @@ bool TryCreateStarfishAvComponents(
     selection.dolby_rate = audio.samples_per_second;
     selection.dolby_atmos = selection.dolby_codec == kSbMediaAudioCodecEac3 &&
         DolbyAtmosRequested(audio.mime);
+  } else if (iamf_audio) {
+    if (!audio.mime || !std::strstr(audio.mime, "mp4") ||
+        audio.samples_per_second != 48000) {
+      TraceEssential("existing backend (unsupported IAMF config)");
+      return false;
+    }
+    selection.is_opus = false;
+    selection.is_iamf = true;
   } else if (opus_audio) {
     if (!audio.mime || !std::strstr(audio.mime, "webm") ||
         !StarfishOpusConfig::Parse(audio.audio_specific_config,
@@ -1992,13 +2034,14 @@ bool TryCreateStarfishAvComponents(
     Trace("existing backend (unsupported config)");
     return false;
   }
+  iamf_guard.armed = false;
   int available = 0;
   if (!lease.compare_exchange_strong(available, 1)) {
     *error_message = "shared Starfish A/V session already owned; refusing competing native session";
     return true;
   }
   TraceEssential("selected shared %s+%s backend mode=%d size=%dx%d bits=%u transfer=%d",
-        CodecName(video_codec), selection.is_dolby ? selection.NativeCodec() :
+        CodecName(video_codec), selection.IsNativeBitstream() ? selection.NativeCodec() :
             (selection.is_opus ? "Opus" : "AAC"), mode,
         video.frame_width, video.frame_height,
         video.color_metadata.bits_per_channel, video.color_metadata.transfer);

@@ -60,6 +60,7 @@ Thanks to [@Dani-VP](https://github.com/Dani-VP) for both changes.
 - Real-time GPU-accelerated audio visualizer (five spectrum styles, with legacy rendering fallback)
 - Configurable BLUE button gestures for background audio
 - Native Dolby Digital / Dolby Digital Plus passthrough and experimental Dolby Atmos
+- Native [Eclipsa Audio (IAMF)](docs/eclipsa-audio.md) on TVs that support it (confirmed on an LG G5)
 - Configurable AAC/Opus volume balance (0–100%)
 - AV1 and VP9 HDR playback on compatible hardware
 - Optional autostart integration

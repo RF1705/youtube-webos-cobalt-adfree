@@ -33,6 +33,7 @@ def inventory():
         original = ROOT / patches[key]
         ported = original.with_name(original.name.replace("23.lts.6", VERSION, 1))
         yield ported if ported.is_file() else original
+    yield ROOT / f"cobalt-platform/cobalt-{VERSION}-webos-iamf.patch"
 
 
 def main():

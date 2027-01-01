@@ -1,0 +1,180 @@
+diff --git a/media/base/starboard_utils.cc b/media/base/starboard_utils.cc
+index f8172b95e..1a6e953e2 100644
+--- a/media/base/starboard_utils.cc
++++ b/media/base/starboard_utils.cc
+@@ -100,10 +100,10 @@ SbMediaAudioCodec MediaAudioCodecToSbMediaAudioCodec(AudioCodec codec) {
+       return kSbMediaAudioCodecFlac;
+     case AudioCodec::kPCM:
+       return kSbMediaAudioCodecPcm;
+-#if SB_API_VERSION >= 15
++#if SB_API_VERSION >= 15 || defined(STARBOARD_WEBOS)
+     case AudioCodec::kIAMF:
+       return kSbMediaAudioCodecIamf;
+-#endif  // SB_API_VERSION >= 15
++#endif  // SB_API_VERSION >= 15 || defined(STARBOARD_WEBOS)
+     default:
+       // Cobalt only supports a subset of audio codecs defined by Chromium.
+       DLOG(ERROR) << "Unsupported audio codec " << GetCodecName(codec);
+@@ -156,13 +156,13 @@ SbMediaAudioStreamInfo MediaAudioConfigToSbMediaAudioStreamInfo(
+ #endif  // SB_API_VERSION < 15
+   audio_stream_info.number_of_channels =
+       ChannelLayoutToChannelCount(audio_decoder_config.channel_layout());
+-#if SB_API_VERSION >= 15
++#if SB_API_VERSION >= 15 || defined(STARBOARD_WEBOS)
+   if (audio_stream_info.codec == kSbMediaAudioCodecIamf) {
+     // IAMF mixes audio signals to the highest available speaker layout.
+     // TODO: Set the number of channels below Starboard.
+     audio_stream_info.number_of_channels = GetMaxChannelCount();
+   }
+-#endif  // SB_API_VERSION >= 15
++#endif  // SB_API_VERSION >= 15 || defined(STARBOARD_WEBOS)
+   audio_stream_info.samples_per_second =
+       audio_decoder_config.samples_per_second();
+ #if SB_API_VERSION < 15
+diff --git a/starboard/common/media.cc b/starboard/common/media.cc
+index 94a67f927..a6700adaf 100644
+--- a/starboard/common/media.cc
++++ b/starboard/common/media.cc
+@@ -611,10 +611,10 @@ const char* GetMediaAudioCodecName(SbMediaAudioCodec codec) {
+       return "flac";
+     case kSbMediaAudioCodecPcm:
+       return "pcm";
+-#if SB_API_VERSION >= 15
++#if SB_API_VERSION >= 15 || defined(STARBOARD_WEBOS)
+     case kSbMediaAudioCodecIamf:
+       return "iamf";
+-#endif  // SB_API_VERSION >= 15
++#endif  // SB_API_VERSION >= 15 || defined(STARBOARD_WEBOS)
+   }
+   SB_NOTREACHED();
+   return "invalid";
+diff --git a/starboard/linux/shared/media_is_audio_supported.cc b/starboard/linux/shared/media_is_audio_supported.cc
+index 16c72b022..a5acd7e46 100644
+--- a/starboard/linux/shared/media_is_audio_supported.cc
++++ b/starboard/linux/shared/media_is_audio_supported.cc
+@@ -19,6 +19,9 @@
+ #include "starboard/configuration_constants.h"
+ #include "starboard/media.h"
+ #include "starboard/shared/starboard/media/iamf_util.h"
++#if defined(STARBOARD_WEBOS)
++#include "starboard/webos/arm/iamf_support.h"
++#endif  // defined(STARBOARD_WEBOS)
+ 
+ using ::starboard::shared::starboard::media::IamfMimeUtil;
+ using ::starboard::shared::starboard::media::kIamfProfileBase;
+@@ -44,8 +47,14 @@ bool SbMediaIsAudioSupported(SbMediaAudioCodec audio_codec,
+     return bitrate <= kSbMediaMaxAudioBitrateInBitsPerSecond;
+   }
+ 
+-#if SB_API_VERSION >= 15 && ENABLE_IAMF_DECODE
++#if (SB_API_VERSION >= 15 && ENABLE_IAMF_DECODE) || defined(STARBOARD_WEBOS)
+   if (audio_codec == kSbMediaAudioCodecIamf) {
++#if defined(STARBOARD_WEBOS)
++    // Only LG's native player decodes IAMF here; there is no software decoder.
++    if (!::starboard::shared::webos::IamfPlaybackAvailable()) {
++      return false;
++    }
++#endif  // defined(STARBOARD_WEBOS)
+     if (!mime_type || !mime_type->is_valid()) {
+       return false;
+     }
+@@ -62,7 +71,7 @@ bool SbMediaIsAudioSupported(SbMediaAudioCodec audio_codec,
+     }
+     return false;
+   }
+-#endif  // SB_API_VERSION >= 15
++#endif  // (SB_API_VERSION >= 15 && ENABLE_IAMF_DECODE) || STARBOARD_WEBOS
+ 
+   if (audio_codec == kSbMediaAudioCodecAc3 ||
+       audio_codec == kSbMediaAudioCodecEac3) {
+diff --git a/starboard/media.h b/starboard/media.h
+index bb1bb346a..00f342304 100644
+--- a/starboard/media.h
++++ b/starboard/media.h
+@@ -65,9 +65,9 @@ typedef enum SbMediaAudioCodec {
+   kSbMediaAudioCodecMp3,
+   kSbMediaAudioCodecFlac,
+   kSbMediaAudioCodecPcm,
+-#if SB_API_VERSION >= 15
++#if SB_API_VERSION >= 15 || defined(STARBOARD_WEBOS)
+   kSbMediaAudioCodecIamf,
+-#endif  // SB_API_VERSION >= 15
++#endif  // SB_API_VERSION >= 15 || defined(STARBOARD_WEBOS)
+ } SbMediaAudioCodec;
+ 
+ // Indicates how confident the device is that it can play media resources of the
+diff --git a/starboard/shared/starboard/media/codec_util.cc b/starboard/shared/starboard/media/codec_util.cc
+index 3cbd49540..67032a9bd 100644
+--- a/starboard/shared/starboard/media/codec_util.cc
++++ b/starboard/shared/starboard/media/codec_util.cc
+@@ -111,11 +111,11 @@ SbMediaAudioCodec GetAudioCodecFromString(const char* codec,
+   if (is_wav && strcmp(codec, "1") == 0) {
+     return kSbMediaAudioCodecPcm;
+   }
+-#if SB_API_VERSION >= 15
++#if SB_API_VERSION >= 15 || defined(STARBOARD_WEBOS)
+   if (strcmp(codec, "iamf") == 0 || IamfMimeUtil(codec).is_valid()) {
+     return kSbMediaAudioCodecIamf;
+   }
+-#endif  // SB_API_VERSION >= 15
++#endif  // SB_API_VERSION >= 15 || defined(STARBOARD_WEBOS)
+   return kSbMediaAudioCodecNone;
+ }
+ 
+diff --git a/starboard/shared/starboard/media/mime_util.cc b/starboard/shared/starboard/media/mime_util.cc
+index 23f83dd7b..b4f14f3fb 100644
+--- a/starboard/shared/starboard/media/mime_util.cc
++++ b/starboard/shared/starboard/media/mime_util.cc
+@@ -111,13 +111,13 @@ bool IsSupportedAudioCodec(const ParsedMimeInfo& mime_info) {
+         return false;
+       }
+       break;
+-#if SB_API_VERSION >= 15
++#if SB_API_VERSION >= 15 || defined(STARBOARD_WEBOS)
+     case kSbMediaAudioCodecIamf:
+       if (mime_type.subtype() != "mp4") {
+         return false;
+       }
+       break;
+-#endif  // SB_API_VERSION >= 15
++#endif  // SB_API_VERSION >= 15 || defined(STARBOARD_WEBOS)
+   }
+ 
+   if (!IsAudioOutputSupported(kSbMediaAudioCodingTypePcm,
+diff --git a/starboard/shared/starboard/player/filter/stub_audio_decoder.cc b/starboard/shared/starboard/player/filter/stub_audio_decoder.cc
+index 15c93ec42..58c59e399 100644
+--- a/starboard/shared/starboard/player/filter/stub_audio_decoder.cc
++++ b/starboard/shared/starboard/player/filter/stub_audio_decoder.cc
+@@ -245,12 +245,12 @@ void StubAudioDecoder::DecodeEndOfStream() {
+       } else if (codec_ == kSbMediaAudioCodecAc3 ||
+                  codec_ == kSbMediaAudioCodecEac3) {
+         frames_per_input_ = 1536;
+-#if SB_API_VERSION >= 15
++#if SB_API_VERSION >= 15 || defined(STARBOARD_WEBOS)
+       } else if (codec_ == kSbMediaAudioCodecIamf) {
+         // The max iamf frames per input varies depending on the stream.
+         // Assume 2048 max.
+         frames_per_input_ = 2048;
+-#endif  // SB_API_VERSION >= 15
++#endif  // SB_API_VERSION >= 15 || defined(STARBOARD_WEBOS)
+       } else {
+         SB_NOTREACHED() << "Unsupported audio codec " << codec_;
+       }
+diff --git a/starboard/shared/starboard/player/video_dmp_reader.cc b/starboard/shared/starboard/player/video_dmp_reader.cc
+index bfdf43515..5517cb120 100644
+--- a/starboard/shared/starboard/player/video_dmp_reader.cc
++++ b/starboard/shared/starboard/player/video_dmp_reader.cc
+@@ -162,11 +162,11 @@ std::string VideoDmpReader::audio_mime_type() const {
+     case kSbMediaAudioCodecPcm:
+       ss << "audio/wav; codecs=\"1\";";
+       break;
+-#if SB_API_VERSION >= 15
++#if SB_API_VERSION >= 15 || defined(STARBOARD_WEBOS)
+     case kSbMediaAudioCodecIamf:
+       ss << "audio/mp4; codecs=\"iamf\";";
+       break;
+-#endif  // SB_API_VERSION >= 15
++#endif  // SB_API_VERSION >= 15 || defined(STARBOARD_WEBOS)
+     default:
+       SB_NOTREACHED() << "Unsupported audio codec: " << dmp_info_.audio_codec;
+   }
