@@ -564,8 +564,3 @@
 .ytaf-ui-container .choice-wrapper.ytaf-subtitle-translate-option.ytaf-option-selected {
   background: #1d3228;
 }
-
-ytlr-tile-renderer[data-ytaf-ai-hidden],
-yt-lockup-view-model[data-ytaf-ai-hidden] {
-  display: none !important;
-}

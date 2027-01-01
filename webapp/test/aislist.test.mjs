@@ -75,17 +75,35 @@ test('no network until opt-in, warnlist optional, cached matches respect live ex
   assert.equal(remaining(), 1);
 });
 
+function mountedList(tile) {
+  class View {
+    constructor() {
+      this.props = {data: {items: [{tileRenderer: tile.data}, unknown], selectedIndex: 1}};
+      this.state = {};
+      this.renders = 0;
+    }
+    redraw() {
+      this.renders++;
+      return {nextState: this.state};
+    }
+  }
+  const view = new View();
+  const document = {
+    querySelectorAll: selector => selector.startsWith('ytlr-tile') ? [tile] : [{__instance: view}],
+    dispatchEvent() {}
+  };
+  return {view, document};
+}
+
 test('existing TV tiles react to download, exceptions, reuse and disabling without reloading', () => {
-  let changed, request, pending, hidden = false;
+  let changed, request, pending;
   const config = {};
   const tile = {
     data: listed.tileRenderer,
-    hasAttribute: () => hidden,
-    setAttribute() { hidden = true; },
-    removeAttribute() { hidden = false; }
   };
+  const {view, document} = mountedList(tile);
   const win = {
-    document: { querySelectorAll: () => [tile], dispatchEvent() {} },
+    document,
     CustomEvent: class {},
     setInterval() {},
     setTimeout(fn) { pending = fn; return 1; },
@@ -102,33 +120,37 @@ test('existing TV tiles react to download, exceptions, reuse and disabling witho
   config.enableAiSList = true;
   changed('enableAiSList');
   pending();
-  assert.equal(hidden, false);
+  assert.equal(view.props.data.items.length, 2);
   request.status = 200;
   request.responseText = '@Example';
   request.onload();
   request.onloadend();
   pending();
-  assert.equal(hidden, true);
+  assert.deepEqual(view.props.data.items, [unknown]);
   assert.equal(win.__ytafAiStatus.hidden, 1);
-  assert.equal(items.length, 1);
+  assert.equal(view.props.data.selectedIndex, 0);
+  pending();
+  assert.equal(view.renders, 1);
   config.aiSListExcludedChannels = [{id}];
   changed('aiSListExcludedChannels');
   pending();
-  assert.equal(hidden, false);
+  assert.equal(view.props.data.items.length, 2);
   config.aiSListExcludedChannels = [];
   changed('aiSListExcludedChannels');
   pending();
-  assert.equal(hidden, true);
+  assert.deepEqual(view.props.data.items, [unknown]);
   tile.data = {};
+  view.props.data.items = [{tileRenderer: tile.data}, unknown];
   pending();
-  assert.equal(hidden, false);
+  assert.equal(view.props.data.items.length, 2);
   tile.data = listed.tileRenderer;
+  view.props.data.items = [listed, unknown];
   pending();
-  assert.equal(hidden, true);
+  assert.deepEqual(view.props.data.items, [unknown]);
   config.enableAiSList = false;
   changed('enableAiSList');
   pending();
-  assert.equal(hidden, false);
+  assert.equal(view.props.data.items.length, 2);
 });
 
 test('TV menu channel IDs and standalone escaped handles work without a byline', () => {
@@ -145,16 +167,14 @@ test('TV menu channel IDs and standalone escaped handles work without a byline',
 
 test('visible TV card without owner resolves via oEmbed once, then respects exceptions', async () => {
   const requests = [];
-  let refresh, changed, hidden = false;
+  let refresh, changed;
   const config = {enableAiSList: true};
   const tile = {
     data: {contentId: 'abcdefghijk', contentType: 'TILE_CONTENT_TYPE_VIDEO'},
-    hasAttribute: () => hidden,
-    setAttribute() { hidden = true; },
-    removeAttribute() { hidden = false; }
   };
+  const {view, document} = mountedList(tile);
   const win = {
-    document: {querySelectorAll: () => [tile], dispatchEvent() {}},
+    document,
     CustomEvent: class {},
     setInterval() {},
     setTimeout(fn) { refresh = fn; return 1; },
@@ -176,11 +196,91 @@ test('visible TV card without owner resolves via oEmbed once, then respects exce
   refresh();
   await new Promise(resolve => setImmediate(resolve));
   refresh();
-  assert.equal(hidden, true);
+  assert.deepEqual(view.props.data.items, [unknown]);
   assert.equal(win.__ytafAiStatus.identified, 1);
+  const reopened = [{tileRenderer: {...tile.data}}, unknown];
+  win.__ytafAiFilter(search(reopened));
+  assert.deepEqual(reopened, [unknown]);
   config.aiSListExcludedChannels = [{id}];
   changed('aiSListExcludedChannels');
   refresh();
-  assert.equal(hidden, false);
+  assert.equal(view.props.data.items.length, 2);
   assert.equal(requests.filter(url => url.includes('/oembed?')).length, 1);
+});
+
+test('search removes channel and every identified upload before rendering, without gaps', () => {
+  const channel = {tileRenderer: {contentType: 'TILE_CONTENT_TYPE_CHANNEL', contentId: id}};
+  const row = {items: [
+    channel, listed, unknown, {channelRenderer: {channelId: id}},
+    {lockupViewModel: {contentType: 'LOCKUP_CONTENT_TYPE_CHANNEL',
+      rendererContext: {commandContext: {onTap: {browseEndpoint: {browseId: id}}}}}},
+    {tileRenderer: {contentType: 'TILE_CONTENT_TYPE_VIDEO', channelId: id, contentId: '01234567890'}},
+    {richItemRenderer: {content: {videoRenderer: {channelId: id}}}}
+  ], selectedIndex: 2, initialSelectedIndex: 6};
+  const response = {contents: {sectionListRenderer: {targetId: 'search-feed', contents: [
+    {shelfRenderer: {content: {horizontalListRenderer: row}}},
+    {shelfRenderer: {content: {horizontalListRenderer: {items: [channel]}}}}
+  ]}}};
+  assert.equal(filterAiVideos(response, [parseList(id)], [{id}]), 0);
+  assert.equal(filterAiVideos(response, [parseList(id)], []), 7);
+  assert.equal(response.contents.sectionListRenderer.contents.length, 1);
+  assert.deepEqual(row.items, [unknown]);
+  assert.equal(row.selectedIndex, 0);
+  assert.equal(row.initialSelectedIndex, 0);
+});
+
+test('watch grid moves following videos up while retaining queue and selected video', () => {
+  const row = items => ({shelfRenderer: {tvhtml5ShelfRendererType: 'TVHTML5_SHELF_RENDERER_TYPE_GRID',
+    content: {horizontalListRenderer: {items, visibleItemCount: 2, selectedIndex: 0}}}});
+  const queue = row([listed]);
+  queue.shelfRenderer.ytafVideoQueueShelf = true;
+  const next = {videoRenderer: {videoId: '12345678901'}};
+  const section = {contents: [row([unknown, listed]), row([next]), queue], selectedIndex: 1};
+  const response = {contents: {singleColumnWatchNextResults: {pivot: {sectionListRenderer: section}}}};
+  filterAiVideos(response, [parseList(id)], []);
+  assert.equal(section.contents.length, 2);
+  assert.equal(section.selectedIndex, 0);
+  const list = section.contents[0].shelfRenderer.content.horizontalListRenderer;
+  assert.equal(list.selectedIndex, 1);
+  assert.deepEqual(list.items, [unknown, next]);
+  assert.equal(section.contents[1], queue);
+  assert.deepEqual(queue.shelfRenderer.content.horizontalListRenderer.items, [listed]);
+});
+
+test('pagination removes matches and retains the continuation token', () => {
+  const token = {continuationItemRenderer: {}};
+  const items = [listed, unknown, listed, token];
+  filterAiVideos({onResponseReceivedActions: [{appendContinuationItemsAction: {
+    continuationItems: items
+  }}]}, [parseList(id)], []);
+  assert.deepEqual(items, [unknown, token]);
+});
+
+test('installed TV filter compacts the actual response even with live DOM support enabled', () => {
+  const config = {enableAiSList: true};
+  const win = {
+    document: {querySelectorAll: () => [], dispatchEvent() {}},
+    setInterval() {}, setTimeout() { return 1; }, addEventListener() {},
+    XMLHttpRequest: class {
+      open(method, url) { this.url = url; }
+      send() {
+        this.status = 200;
+        this.responseText = this.url.endsWith('_channelids.txt') ? id : '@Example';
+        this.onload();
+        this.onloadend();
+      }
+    }
+  };
+  installAiSList(win, key => config[key]);
+  const cards = () => [
+    {tileRenderer: {contentType: 'TILE_CONTENT_TYPE_CHANNEL', contentId: id}},
+    listed, unknown, {tileRenderer: {channelId: id, contentId: '01234567890'}}
+  ];
+  const items = cards();
+  win.__ytafAiFilter(search(items));
+  assert.deepEqual(items, [unknown]);
+  config.aiSListExcludedChannels = [{id}];
+  const allowed = cards();
+  win.__ytafAiFilter(search(allowed));
+  assert.deepEqual(allowed, cards());
 });

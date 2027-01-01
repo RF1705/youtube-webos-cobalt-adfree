@@ -496,24 +496,84 @@ function adjustSelectionIndices(owner, removedIndex, newLength) {
   }
 }
 
-function stripAdditionalNode(value, depth, owner, nodeKey) {
+// Feed predicate and watch-grid compaction adapted from boop5/youtube-webos-cobalt-adfree
+// (webapp/src/ad-response-filter.mjs, GPL-3.0). Keep the normal ad pass independent.
+// The watch pivot uses a separate horizontal list for each line of its
+// grid. A titled, independently paged or scrollable shelf is a different list.
+function watchGridList(row) {
+  const shelf = row?.shelfRenderer;
+  if (shelf?.tvhtml5ShelfRendererType !== 'TVHTML5_SHELF_RENDERER_TYPE_GRID' ||
+      shelf.ytafVideoQueueShelf || hasContinuations(shelf)) return null;
+  const title = shelf.headerRenderer?.shelfHeaderRenderer?.title || shelf.shelfHeaderRenderer?.title ||
+    shelf.headerRenderer?.title || shelf.title;
+  if (title && (typeof title.simpleText !== 'string' || title.simpleText.trim())) return null;
+  const list = shelf.content?.horizontalListRenderer;
+  if (!Array.isArray(list?.items) || !list.items.length || hasContinuations(list) ||
+      !Number.isInteger(list.visibleItemCount) || list.items.length > list.visibleItemCount) return null;
+  return list.items.every(entry => {
+    const item = entry?.richItemRenderer?.content || entry;
+    const card = item?.tileRenderer || item?.lockupViewModel || item?.videoRenderer;
+    return card && (!card.contentType || /_CONTENT_TYPE_VIDEO$/.test(card.contentType));
+  }) ? list : null;
+}
+
+export function compactWatchRows(section, first = 1) {
+  const rows = section?.contents;
+  if (!Array.isArray(rows)) return false;
+  let changed = false;
+  for (let i = first; i < rows.length; i++) {
+    const previous = watchGridList(rows[i - 1]);
+    if (!previous || previous.items.length === previous.visibleItemCount) continue;
+    const list = watchGridList(rows[i]);
+    if (list?.visibleItemCount !== previous.visibleItemCount) continue;
+
+    const start = previous.items.length;
+    const count = Math.min(list.items.length, previous.visibleItemCount - start);
+    // Follow a selected video across both the row and column boundaries.
+    for (const key of SELECTION_INDEX_KEYS) {
+      const column = list[key] ?? 0;
+      if (!Number.isInteger(column) || column < 0) continue;
+      if (section[key] === i && column < count) {
+        section[key] = i - 1;
+        previous[key] = start + column;
+      }
+      if (column > 0) list[key] = Math.max(0, column - count);
+    }
+    previous.items.push(...list.items.splice(0, count));
+    changed = true;
+    if (!list.items.length) {
+      rows.splice(i, 1);
+      adjustSelectionIndices(section, i, rows.length);
+      i--;
+    }
+  }
+  return changed;
+}
+
+// Share the list walk so multiple filters repair TV focus and empty shelves
+// together. Only run card filters on actual feed lists.
+function stripAdditionalNode(value, depth, owner, nodeKey, removeAds, removeCard) {
   if (!value || typeof value !== 'object' || depth > 32) {
     return 0;
   }
+  // Cached watch responses may already contain the viewer's local queue.
+  if (removeCard && (value.ytafVideoQueueShelf ||
+      /playlist|autoplay|queue|menuRenderer|Endpoint|trackingParams/i.test(nodeKey || ''))) return 0;
 
   let changed = false;
 
   if (Array.isArray(value)) {
     const beforeLength = value.length;
+    const feed = removeCard && (FEED_LIST_KEY_SET.has(nodeKey) || nodeKey === 'results');
 
     for (let index = value.length - 1; index >= 0; index -= 1) {
       const entry = value[index];
-      if (isAdditionalAdEntry(entry)) {
+      if ((removeAds && isAdditionalAdEntry(entry)) || (feed && removeCard(entry))) {
         value.splice(index, 1);
         adjustSelectionIndices(owner, index, value.length);
         changed = true;
       } else if (!isClearedLeafItem(entry)) {
-        const result = stripAdditionalNode(entry, depth + 1, null, null);
+        const result = stripAdditionalNode(entry, depth + 1, null, null, removeAds, removeCard);
         if (result & FLAG_CHANGED) {
           changed = true;
         }
@@ -543,7 +603,7 @@ function stripAdditionalNode(value, depth, owner, nodeKey) {
   for (const key in value) {
     if (!hasOwn(value, key)) continue;
 
-    if (AD_RENDERER_KEY_SET.has(key)) {
+    if (removeAds && AD_RENDERER_KEY_SET.has(key)) {
       delete value[key];
       changed = true;
       continue;
@@ -555,7 +615,7 @@ function stripAdditionalNode(value, depth, owner, nodeKey) {
     if (!child || typeof child !== 'object') continue;
 
     if (
-      (key === 'content' || key === 'header') &&
+      removeAds && (key === 'content' || key === 'header') &&
       isSingleChildAdHolder(child)
     ) {
       delete value[key];
@@ -568,7 +628,7 @@ function stripAdditionalNode(value, depth, owner, nodeKey) {
 
     const childOwner =
       Array.isArray(child) && primaryListKey === key ? value : null;
-    const result = stripAdditionalNode(child, depth + 1, childOwner, key);
+    const result = stripAdditionalNode(child, depth + 1, childOwner, key, removeAds, removeCard);
 
     if (result & FLAG_CHANGED) {
       changed = true;
@@ -605,7 +665,11 @@ function stripAdditionalNode(value, depth, owner, nodeKey) {
 // YouTube changes the nesting of browse and Shorts responses frequently. Remove
 // the matching renderer wherever it occurs instead of relying on one response path.
 export function stripAdditionalYouTubeAds(value, depth = 0) {
-  return Boolean(stripAdditionalNode(value, depth, null, null) & FLAG_CHANGED);
+  return Boolean(stripAdditionalNode(value, depth, null, null, true, null) & FLAG_CHANGED);
+}
+
+export function stripFeedCards(value, removeCard, removeAds = false) {
+  return Boolean(stripAdditionalNode(value, 0, null, null, removeAds, removeCard) & FLAG_CHANGED);
 }
 
 

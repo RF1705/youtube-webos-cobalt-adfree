@@ -1,3 +1,4 @@
+import { stripFeedCards, compactWatchRows } from './ad-response-filter.mjs';
 import { createOembedClient, extractVideoIdFromElement, isElementVisibleInViewport } from './original-titles.mjs';
 
 // AiSList by Override92, CC BY-NC 4.0. No list data is bundled.
@@ -21,8 +22,8 @@ export function parseList(raw) {
 function renderer(item) {
   const card = item?.richItemRenderer?.content || item;
   const video = card?.lockupViewModel || card?.tileRenderer || card?.videoRenderer ||
-    card?.compactVideoRenderer || card?.gridVideoRenderer;
-  if (video?.contentType && !/^(TILE|LOCKUP)_CONTENT_TYPE_VIDEO$/.test(video.contentType)) return null;
+    card?.compactVideoRenderer || card?.gridVideoRenderer || card?.channelRenderer || card?.gridChannelRenderer;
+  if (video?.contentType && !/^(TILE|LOCKUP)_CONTENT_TYPE_(VIDEO|CHANNEL)$/.test(video.contentType)) return null;
   return video;
 }
 
@@ -60,6 +61,10 @@ function identity(video) {
     }
   }
   add(video.channelId);
+  add(video.contentId);
+  owner(video.navigationEndpoint, 0);
+  owner(video.onSelectCommand, 0);
+  owner(video.onTap, 0);
   for (const key of ['ownerText', 'shortBylineText', 'longBylineText', 'metadata',
     'channelThumbnailSupportedRenderers', 'onLongPressCommand', 'menu']) owner(video[key], 0);
   owner(video.rendererContext?.commandContext, 0);
@@ -74,42 +79,54 @@ function blocked({id, handle}, lists, allowed) {
   return lists.some(list => (id && list.has(id)) || (handle && list.has(handle)));
 }
 
-export function filterAiVideos(response, lists, exceptions, register) {
-  if ((!register && !lists.length) || response?.videoDetails || response?.streamingData) return;
-  const allowed = new Set((Array.isArray(exceptions) ? exceptions : []).map(item => item?.id));
-  // Skip unclassified continuations, subscriptions, libraries and playlists.
-  const contents = response?.contents;
-  const home = response?.currentVideoEndpoint?.browseEndpoint?.browseId ||
-    response?.endpoint?.browseEndpoint?.browseId || response?.responseContext?.webResponseContextExtensionData?.ytConfigData?.browseId;
-  const root = contents?.twoColumnSearchResultsRenderer?.primaryContents ||
-    contents?.sectionListRenderer?.contents?.find(item => item?.searchResultsRenderer)?.searchResultsRenderer ||
+function protectedFeed(route) {
+  return /subscriptions|library|history|playlist|watch_later|channel\//i.test(route);
+}
+
+export function filterAiVideos(response, lists, exceptions, register, route = '') {
+  if ((!register && !lists.length) || response?.videoDetails || response?.streamingData ||
+      response?.playerResponse || !response) return 0;
+  const allowed = new Set((Array.isArray(exceptions) ? exceptions : []).map(item => item.id));
+  const contents = response.contents;
+  const browse = response.currentBrowseEndpoint?.browseEndpoint?.browseId ||
+    response.currentBrowseEndpoint?.browseId || response.browseEndpoint?.browseId ||
+    response.endpoint?.browseEndpoint?.browseId || contents?.tvBrowseRenderer?.browseId || response.browseId;
+  const pivot = contents?.singleColumnWatchNextResults?.pivot;
+  const search = contents?.twoColumnSearchResultsRenderer?.primaryContents ||
     contents?.tvSearchResultsRenderer || contents?.singleColumnSearchResultsRenderer ||
-    contents?.twoColumnWatchNextResults?.secondaryResults ||
-    contents?.singleColumnWatchNextResults?.pivot ||
-    (home === 'FEwhat_to_watch' && contents) ||
-    (!home && (contents?.tvSurfaceContentRenderer || contents?.sectionListRenderer ||
-      contents?.tvBrowseRenderer || response?.continuationContents || response?.onResponseReceivedActions));
-  function visit(node, depth) {
-    if (!node || typeof node !== 'object' || node.ytafVideoQueueShelf || depth > 32) return;
-    if (Array.isArray(node)) {
-      let kept = 0;
-      for (const item of node) {
-        const video = renderer(item);
-        // Keep TV cards in YouTube's model so toggling an exception can restore them.
-        if (video && register && (item?.tileRenderer || item?.lockupViewModel ||
-            item?.richItemRenderer?.content?.lockupViewModel)) register(video);
-        else if (video && blocked(identity(video), lists, allowed)) continue;
-        node[kept++] = item;
-        visit(item, depth + 1);
-      }
-      node.length = kept;
-    } else {
-      for (const key of Object.keys(node)) {
-        if (!/playlist|autoplay|queue|menuRenderer|Endpoint|trackingParams/i.test(key)) visit(node[key], depth + 1);
-      }
+    (contents?.sectionListRenderer?.targetId === 'search-feed' && contents);
+  const target = pivot || search || contents?.twoColumnWatchNextResults?.secondaryResults;
+  if (!target && (protectedFeed(browse || route) || CHANNEL.test(browse))) return 0;
+  const root = target || (contents ? contents : response);
+  let removed = 0;
+  stripFeedCards(root, entry => {
+    const card = renderer(entry);
+    if (!card) return false;
+    const owner = register ? register(card) : identity(card);
+    if (!blocked(owner, lists, allowed)) return false;
+    removed++;
+    return true;
+  });
+  if (removed && pivot) compactWatchRows(pivot.sectionListRenderer);
+  return removed;
+}
+
+// Cobalt virtualizes its rows. Only edit a mounted list if its native redraw
+// method is available (same signature used by redrawQueueRows).
+function redrawMethod(view) {
+  for (let proto = Object.getPrototypeOf(view); proto && proto !== Object.prototype;
+    proto = Object.getPrototypeOf(proto)) {
+    for (const key of Object.getOwnPropertyNames(proto)) {
+      const method = Object.getOwnPropertyDescriptor(proto, key).value;
+      if (key !== 'constructor' && typeof method === 'function' && !method.length &&
+          /nextState:\s*this\.state\b/.test(Function.prototype.toString.call(method))) return method;
     }
   }
-  visit(root, 0);
+  return null;
+}
+
+function videoKey(card) {
+  return extractVideoIdFromElement({data: card});
 }
 
 export function installAiSList(win, read) {
@@ -118,6 +135,7 @@ export function installAiSList(win, read) {
   const doc = win.document;
   const live = Boolean(doc?.querySelectorAll && win.setTimeout);
   const known = new WeakMap();
+  const viewMethods = new WeakMap();
   const tracked = new Map();
   const videos = new Map();
   const pending = new Set();
@@ -131,11 +149,94 @@ export function installAiSList(win, read) {
     map.set(key, value);
     if (map.size > 600) map.delete(map.keys().next().value);
   }
+  let removed = 0;
+  const snapshots = new WeakMap();
+  function resolved(owner, videoId) {
+    if (!videoId || owner.id) return owner;
+    const id = win.__ytafSponsorChannels?.find(item => item.videoId === videoId)?.id;
+    const key = authorKey(client.getCached(videoId).title);
+    return {id: id || (CHANNEL.test(key) ? key : undefined),
+      handle: owner.handle || (key?.startsWith('@') ? key : undefined)};
+  }
   function register(video) {
-    const owner = identity(video);
+    const videoId = videoKey(video);
+    const fresh = identity(video);
+    const owner = fresh.id || fresh.handle ? fresh : videos.get(videoId) || fresh;
     known.set(video, owner);
     remember(tracked, video.trackingParams, owner);
-    remember(videos, extractVideoIdFromElement({data: video}), owner);
+    remember(videos, videoId, owner);
+    return resolved(owner, videoId);
+  }
+
+  // Rebuild only list containers. Keep card instances and queue data intact.
+  function copyRows(node) {
+    if (Array.isArray(node)) return node.map(copyRows);
+    if (!node || typeof node !== 'object' || renderer(node) || node.ytafVideoQueueShelf) return node;
+    const copy = {...node};
+    for (const key of Object.keys(node)) {
+      if (/^(items|contents|continuationItems|content|shelfRenderer|itemSectionRenderer|sectionListRenderer|horizontalListRenderer|verticalListRenderer|gridRenderer)$/.test(key))
+        copy[key] = copyRows(node[key]);
+    }
+    return copy;
+  }
+
+  function updateList(view, active, allowed, focused) {
+    const data = view?.props?.data;
+    if (!data) return 0;
+    const key = Array.isArray(data.contents) ? 'contents' : Array.isArray(data.items) ? 'items' : null;
+    if (!key) return 0;
+    const previous = snapshots.get(data);
+    if (!active.length && !previous) return 0;
+    const proto = Object.getPrototypeOf(view);
+    if (!proto) return 0;
+    if (!viewMethods.has(proto)) viewMethods.set(proto, redrawMethod(view));
+    const redraw = viewMethods.get(proto);
+    if (!redraw) return 0;
+    const current = data[key];
+    const valid = previous && previous.shown === current && previous.length === current.length;
+    const original = valid ? previous.original : current;
+    const result = {...data, [key]: copyRows(original)};
+    // A previous pass may have shifted the selected card. Map it back to
+    // the original position before adjusting indices for this pass.
+    if (valid) {
+      for (const name of ['selectedIndex', 'initialSelectedIndex']) {
+        const selected = current[data[name]];
+        if (selected === undefined) continue;
+        const index = original.indexOf(selected);
+        if (index >= 0) result[name] = index;
+      }
+    }
+    const matches = [];
+    stripFeedCards(result, entry => {
+      const card = renderer(entry);
+      if (!card || focused.has(card)) return false;
+      const videoId = videoKey(card);
+      if (focused.has(videoId)) return false;
+      const owner = resolved(known.get(card) || videos.get(videoId) || identity(card), videoId);
+      if (!blocked(owner, active, allowed)) return false;
+      matches.push(card);
+      return true;
+    });
+    if (!matches.length && !valid) return 0;
+    if (valid && previous.matches.length === matches.length &&
+        matches.every((card, i) => previous.matches[i] === card)) return matches.length;
+    if (matches.length) compactWatchRows(result);
+    const shown = matches.length ? result[key] : original;
+    const prior = {version: data.version, selectedIndex: data.selectedIndex, initialSelectedIndex: data.initialSelectedIndex};
+    try {
+      data[key] = shown;
+      for (const name of ['selectedIndex', 'initialSelectedIndex']) {
+        if (typeof result[name] === 'number') data[name] = Math.max(0, Math.min(result[name], shown.length - 1));
+      }
+      data.version = (data.version || 0) + 1;
+      redraw.call(view);
+    } catch (error) {
+      if (data[key] === shown) Object.assign(data, prior, {[key]: current});
+      throw error;
+    }
+    if (matches.length) snapshots.set(data, {shown, length: shown.length, original, matches});
+    else snapshots.delete(data);
+    return matches.length;
   }
   function resolve(videoId) {
     if (pending.has(videoId) || pending.size >= 8 || client.getCached(videoId).hit) return;
@@ -147,42 +248,43 @@ export function installAiSList(win, read) {
     timer = null;
     const active = lists();
     const allowed = new Set((read('aiSListExcludedChannels') || []).map(item => item.id));
-    let hidden = 0, checked = 0, identified = 0;
+    let hidden = removed, checked = 0, identified = 0;
     const route = win.location?.hash || '';
-    const protectedPage = /subscriptions|library|history|playlist|watch_later|channel\//i.test(route);
-    const onFeed = /search|home|watch|FEwhat_to_watch/i.test(route);
-    for (const tile of doc.querySelectorAll('ytlr-tile-renderer, yt-lockup-view-model')) {
-      let hide = false;
-      try {
-        const data = tile.__instance?.props?.data || tile.data || tile.__data?.data || tile.__data;
-        const video = data?.tileRenderer || data?.lockupViewModel || data;
-        const videoId = extractVideoIdFromElement(tile);
-        const match = known.get(video) || tracked.get(video?.trackingParams) || videos.get(videoId);
-        const shelf = tile.closest?.('ytlr-shelf-renderer');
-        const shelfData = shelf?.__instance?.props?.data || shelf?.data;
-        const queued = shelfData?.ytafVideoQueueShelf || shelfData?.shelfRenderer?.ytafVideoQueueShelf;
-        if (active.length && !queued && !protectedPage && (match || (videoId && onFeed)) &&
-            !tile.closest?.('ytlr-playlist-panel-renderer, ytlr-guide-renderer')) {
-          checked++;
-          const owner = match || (video ? identity(video) : {});
-          let id = owner.id;
-          let handle = owner.handle;
-          if (!id && videoId) {
-            id = win.__ytafSponsorChannels?.find(item => item.videoId === videoId)?.id;
-            const key = authorKey(client.getCached(videoId).title);
-            if (CHANNEL.test(key)) id = key;
-            else if (key) handle = key;
-            if (!id && (!handle || allowed.size) && isElementVisibleInViewport(tile, win)) resolve(videoId);
+    const focused = new Set();
+    const eligible = protectedFeed(route) ? [] : active;
+    if (eligible.length) {
+      for (const tile of doc.querySelectorAll('ytlr-tile-renderer, yt-lockup-view-model')) {
+        try {
+          const data = tile.__instance?.props?.data || tile.data || tile.__data?.data || tile.__data;
+          const card = data?.tileRenderer || data?.lockupViewModel || data;
+          const videoId = extractVideoIdFromElement(tile, win.__ytafDeArrowThumbOwner);
+          const shelf = tile.closest?.('ytlr-shelf-renderer')?.__instance?.props?.data;
+          if (shelf?.ytafVideoQueueShelf || tile.closest?.('ytlr-playlist-panel-renderer, ytlr-guide-renderer')) continue;
+          if (tile === doc.activeElement || tile.classList?.contains('zylon-focus')) {
+            if (card) focused.add(card);
+            if (videoId) focused.add(videoId);
           }
-          if (id || handle) identified++;
-          hide = blocked({id, handle}, active, allowed);
-        }
-      } catch { /* Recycled or unreadable cards should remain visible. */ }
-      if (hide) hidden++;
-      if (tile.hasAttribute('data-ytaf-ai-hidden') !== hide) {
-        if (hide) tile.setAttribute('data-ytaf-ai-hidden', '');
-        else tile.removeAttribute('data-ytaf-ai-hidden');
+          const match = known.get(card) || tracked.get(card?.trackingParams) || videos.get(videoId);
+          if (!match && !videoId && !card) continue;
+          checked++;
+          const owner = resolved(match || (card ? identity(card) : {}), videoId);
+          if (owner.id || owner.handle) identified++;
+          if (videoId && !owner.id && (!owner.handle || allowed.size) &&
+              isElementVisibleInViewport(tile, win)) resolve(videoId);
+        } catch { /* Recycled TV card. */ }
       }
+    }
+    const selector = 'ytlr-section-list-renderer, ytlr-grid-renderer, ytlr-horizontal-list-renderer, ytlr-vertical-list-renderer';
+    const handled = new Set();
+    for (const list of doc.querySelectorAll(selector)) {
+      if (list.closest?.('ytlr-playlist-panel-renderer, ytlr-guide-renderer') ||
+          list.closest?.('ytlr-shelf-renderer')?.__instance?.props?.data?.ytafVideoQueueShelf) continue;
+      if (handled.has(list.parentElement?.closest?.(selector))) continue;
+      try {
+        const count = updateList(list.__instance, eligible, allowed, focused);
+        if (count) handled.add(list);
+        hidden += count;
+      } catch { /* Read-only lists are filtered on the next feed request. */ }
     }
     const status = {
       count: active.reduce((sum, list) => sum + list.size, 0), hidden, checked, identified,
@@ -201,7 +303,10 @@ export function installAiSList(win, read) {
   }
   let observer;
   function sync() {
-    if (!read('enableAiSList')) client.cancelPending();
+    if (!read('enableAiSList')) {
+      removed = 0;
+      client.cancelPending();
+    }
     if (live && win.MutationObserver && doc.documentElement) {
       if (!read('enableAiSList')) {
         observer?.disconnect();
@@ -250,13 +355,19 @@ export function installAiSList(win, read) {
     }
   }
   win.__ytafAiFilter = response => {
-    filterAiVideos(response, lists(), read('aiSListExcludedChannels'), live ? register : null);
-    if (cache.size) schedule();
+    if (!cache.size) return;
+    const count = filterAiVideos(response, lists(), read('aiSListExcludedChannels'), register, win.location?.hash);
+    if (response.contents) removed = count;
+    else removed += count;
+    schedule();
   };
   win.addEventListener('ytaf-config-changed', event => {
     if (event.detail?.key === 'aiSListExcludedChannels') schedule();
     if (['enableAiSList', 'aiSListWarn'].includes(event.detail?.key)) sync();
   });
+  const rescan = () => { if (cache.size) schedule(); };
+  doc?.addEventListener?.('focus', rescan, true);
+  doc?.addEventListener?.('keydown', rescan, true);
   win.setInterval(sync, 3600000);
   sync();
 }
