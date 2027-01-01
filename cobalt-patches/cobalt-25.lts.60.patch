@@ -44,7 +44,7 @@ diff --git a/cobalt/csp/directive_list.cc b/cobalt/csp/directive_list.cc
 index 0cf508d1e..d1558f030 100644
 --- a/cobalt/csp/directive_list.cc
 +++ b/cobalt/csp/directive_list.cc
-@@ -903,8 +903,14 @@ std::string DirectiveList::ParseSuboriginName(const std::string& policy) {
+@@ -903,8 +903,16 @@ std::string DirectiveList::ParseSuboriginName(const std::string& policy) {
  }
  
  void DirectiveList::AddDirective(const std::string& name,
@@ -56,6 +56,8 @@ index 0cf508d1e..d1558f030 100644
 +  if (lower_name == "connect-src") {
 +    value.append(
 +        " https://raw.githubusercontent.com/Override92/AiSList/main/AiSList/aislist_blocklist.txt"
++        " https://raw.githubusercontent.com/Override92/AiSList/main/AiSList/aislist_blocklist_channelids.txt"
++        " https://raw.githubusercontent.com/Override92/AiSList/main/AiSList/aislist_warnlist_channelids.txt"
 +        " https://raw.githubusercontent.com/Override92/AiSList/main/AiSList/aislist_warnlist.txt");
 +  }
    if (lower_name == ContentSecurityPolicy::kDefaultSrc) {

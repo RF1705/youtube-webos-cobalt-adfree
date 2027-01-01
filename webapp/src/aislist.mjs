@@ -1,3 +1,5 @@
+import { createOembedClient, extractVideoIdFromElement, isElementVisibleInViewport } from './original-titles.mjs';
+
 // AiSList by Override92, CC BY-NC 4.0. No list data is bundled.
 const ROOT = 'https://raw.githubusercontent.com/Override92/AiSList/main/AiSList/';
 const CHANNEL = /^UC[\w-]{22}$/;
@@ -8,40 +10,68 @@ export function parseList(raw) {
   for (const line of raw.split('\n')) {
     const key = line.trim();
     if (CHANNEL.test(key)) entries.add(key);
-    else if (/^@[^\s/]+$/.test(key)) entries.add(key.toLowerCase());
+    else if (key.startsWith('@')) {
+      const handle = handleKey(key);
+      if (handle) entries.add(handle);
+    }
   }
   return entries;
 }
 
-// Only use owner metadata. A channel mentioned in the title or menu
-// does not identify the uploader.
 function renderer(item) {
   const card = item?.richItemRenderer?.content || item;
-  return (card?.lockupViewModel?.contentType === 'LOCKUP_CONTENT_TYPE_VIDEO' && card.lockupViewModel) ||
-    card?.videoRenderer || card?.compactVideoRenderer || card?.gridVideoRenderer ||
-    (card?.tileRenderer?.onSelectCommand?.watchEndpoint && card.tileRenderer);
+  const video = card?.lockupViewModel || card?.tileRenderer || card?.videoRenderer ||
+    card?.compactVideoRenderer || card?.gridVideoRenderer;
+  if (video?.contentType && !/^(TILE|LOCKUP)_CONTENT_TYPE_VIDEO$/.test(video.contentType)) return null;
+  return video;
 }
 
-function blocked(video, lists, allowed) {
-  if (!video) return false;
+function handleKey(value) {
+  try {
+    const key = decodeURIComponent(value);
+    return /^@[^/?#\s]+$/.test(key) ? key.toLowerCase() : null;
+  } catch { return null; }
+}
+
+function authorKey(url) {
+  if (typeof url !== 'string') return null;
+  const path = url.replace(/^https:\/\/(?:www\.)?youtube\.com\//, '/').split(/[?#]/)[0].replace(/\/$/, '');
+  const id = path.startsWith('/channel/') && path.slice(9);
+  return CHANNEL.test(id) ? id : path.startsWith('/@') ? handleKey(path.slice(1)) : null;
+}
+
+function identity(video) {
   const ids = new Set();
   const handles = new Set();
+  function add(value) {
+    if (CHANNEL.test(value)) ids.add(value);
+    else if (value?.startsWith?.('@')) handles.add(value);
+  }
   function owner(node, depth) {
     if (!node || typeof node !== 'object' || depth > 12) return;
-    const endpoint = node.browseEndpoint || node.navigationEndpoint?.browseEndpoint;
-    if (CHANNEL.test(endpoint?.browseId)) ids.add(endpoint.browseId);
-    const url = endpoint?.canonicalBaseUrl;
-    if (typeof url === 'string' && url.startsWith('/@')) handles.add(url.slice(1).split('/')[0].toLowerCase());
-    if (endpoint && /^@[^\s/]+$/.test(node.text)) handles.add(node.text.toLowerCase());
-    for (const key of Object.keys(node)) owner(node[key], depth + 1);
+    add(node.channelId);
+    add(node.browseEndpoint?.browseId);
+    add(authorKey(node.browseEndpoint?.canonicalBaseUrl));
+    add(authorKey(node.commandMetadata?.webCommandMetadata?.url));
+    if (node.navigationEndpoint?.browseEndpoint) add(handleKey(node.text));
+    for (const key of Object.keys(node)) {
+      if (!/^(title|description|thumbnail|watchEndpoint|playlist|videoRenderer|tileRenderer)$/.test(key))
+        owner(node[key], depth + 1);
+    }
   }
-  if (CHANNEL.test(video.channelId)) ids.add(video.channelId);
-  for (const key of ['ownerText', 'shortBylineText', 'longBylineText', 'metadata']) owner(video[key], 0);
-  if (ids.size !== 1 || handles.size > 1) return false;
-  const [id] = ids;
-  if (allowed.has(id)) return false;
-  const [handle] = handles;
-  return lists.some(list => list.has(id) || (handle && list.has(handle)));
+  add(video.channelId);
+  for (const key of ['ownerText', 'shortBylineText', 'longBylineText', 'metadata',
+    'channelThumbnailSupportedRenderers', 'onLongPressCommand', 'menu']) owner(video[key], 0);
+  owner(video.rendererContext?.commandContext, 0);
+  if (ids.size > 1 || handles.size > 1) return {};
+  return { id: [...ids][0], handle: [...handles][0] };
+}
+
+function blocked({id, handle}, lists, allowed) {
+  if (id && allowed.has(id)) return false;
+  // A handle alone cannot rule out an ID-based exception.
+  if (!id && allowed.size) return false;
+  return lists.some(list => (id && list.has(id)) || (handle && list.has(handle)));
 }
 
 export function filterAiVideos(response, lists, exceptions, register) {
@@ -56,7 +86,9 @@ export function filterAiVideos(response, lists, exceptions, register) {
     contents?.tvSearchResultsRenderer || contents?.singleColumnSearchResultsRenderer ||
     contents?.twoColumnWatchNextResults?.secondaryResults ||
     contents?.singleColumnWatchNextResults?.pivot ||
-    (home === 'FEwhat_to_watch' && contents);
+    (home === 'FEwhat_to_watch' && contents) ||
+    (!home && (contents?.tvSurfaceContentRenderer || contents?.sectionListRenderer ||
+      contents?.tvBrowseRenderer || response?.continuationContents || response?.onResponseReceivedActions));
   function visit(node, depth) {
     if (!node || typeof node !== 'object' || node.ytafVideoQueueShelf || depth > 32) return;
     if (Array.isArray(node)) {
@@ -66,7 +98,7 @@ export function filterAiVideos(response, lists, exceptions, register) {
         // Keep TV cards in YouTube's model so toggling an exception can restore them.
         if (video && register && (item?.tileRenderer || item?.lockupViewModel ||
             item?.richItemRenderer?.content?.lockupViewModel)) register(video);
-        else if (blocked(video, lists, allowed)) continue;
+        else if (video && blocked(identity(video), lists, allowed)) continue;
         node[kept++] = item;
         visit(item, depth + 1);
       }
@@ -85,33 +117,66 @@ export function installAiSList(win, read) {
   const cache = new Map();
   const doc = win.document;
   const live = Boolean(doc?.querySelectorAll && win.setTimeout);
-  const known = new WeakSet();
+  const known = new WeakMap();
   const tracked = new Map();
+  const videos = new Map();
+  const pending = new Set();
+  const client = createOembedClient({win, authorUrlOnly: true, maxConcurrent: 2,
+    isEnabled: () => !!read('enableAiSList')});
   const lists = () => Array.from(cache.values(), state => state.entries).filter(Boolean);
   let timer = null;
   let previousStatus = '';
+  function remember(map, key, value) {
+    if (!key) return;
+    map.set(key, value);
+    if (map.size > 600) map.delete(map.keys().next().value);
+  }
   function register(video) {
-    known.add(video);
-    // Cloned renderers retain their per-impression tracking token. Never match
-    // by video ID alone, since a subscription or queue may show the same video.
-    const token = video.trackingParams;
-    if (typeof token !== 'string' || !token) return;
-    tracked.set(token, {metadata: video.metadata, channelId: video.channelId,
-      ownerText: video.ownerText, shortBylineText: video.shortBylineText, longBylineText: video.longBylineText});
-    if (tracked.size > 400) tracked.delete(tracked.keys().next().value);
+    const owner = identity(video);
+    known.set(video, owner);
+    remember(tracked, video.trackingParams, owner);
+    remember(videos, extractVideoIdFromElement({data: video}), owner);
+  }
+  function resolve(videoId) {
+    if (pending.has(videoId) || pending.size >= 8 || client.getCached(videoId).hit) return;
+    pending.add(videoId);
+    const done = () => { pending.delete(videoId); schedule(); };
+    client.lookup(videoId, {visible: true}).then(done, done);
   }
   function refresh() {
     timer = null;
     const active = lists();
     const allowed = new Set((read('aiSListExcludedChannels') || []).map(item => item.id));
-    let hidden = 0;
+    let hidden = 0, checked = 0, identified = 0;
+    const route = win.location?.hash || '';
+    const protectedPage = /subscriptions|library|history|playlist|watch_later|channel\//i.test(route);
+    const onFeed = /search|home|watch|FEwhat_to_watch/i.test(route);
     for (const tile of doc.querySelectorAll('ytlr-tile-renderer, yt-lockup-view-model')) {
       let hide = false;
       try {
         const data = tile.__instance?.props?.data || tile.data || tile.__data?.data || tile.__data;
         const video = data?.tileRenderer || data?.lockupViewModel || data;
-        const match = known.has(video) ? video : tracked.get(video?.trackingParams);
-        hide = active.length > 0 && !!match && blocked(match, active, allowed);
+        const videoId = extractVideoIdFromElement(tile);
+        const match = known.get(video) || tracked.get(video?.trackingParams) || videos.get(videoId);
+        const shelf = tile.closest?.('ytlr-shelf-renderer');
+        const shelfData = shelf?.__instance?.props?.data || shelf?.data;
+        const queued = shelfData?.ytafVideoQueueShelf || shelfData?.shelfRenderer?.ytafVideoQueueShelf;
+        if (active.length && !queued && !protectedPage && (match || (videoId && onFeed)) &&
+            !tile.closest?.('ytlr-playlist-panel-renderer, ytlr-guide-renderer')) {
+          checked++;
+          const owner = match || (video ? identity(video) : {});
+          let id = owner.id;
+          let handle = owner.handle;
+          if (!id && videoId) {
+            id = win.__ytafSponsorChannels?.find(item => item.videoId === videoId)?.id;
+            const key = authorKey(client.getCached(videoId).title);
+            if (CHANNEL.test(key)) id = key;
+            else if (key) handle = key;
+            if (!id && (!handle || allowed.size) && isElementVisibleInViewport(tile, win)) resolve(videoId);
+          }
+          if (id || handle) identified++;
+          hide = blocked({id, handle}, active, allowed);
+        }
       } catch { /* Recycled or unreadable cards should remain visible. */ }
       if (hide) hidden++;
       if (tile.hasAttribute('data-ytaf-ai-hidden') !== hide) {
@@ -120,7 +185,7 @@ export function installAiSList(win, read) {
       }
     }
     const status = {
-      count: active.reduce((sum, list) => sum + list.size, 0), hidden,
+      count: active.reduce((sum, list) => sum + list.size, 0), hidden, checked, identified,
       loading: Array.from(cache.values()).some(state => state.request),
       error: Array.from(cache.values()).find(state => state.error)?.error
     };
@@ -136,6 +201,7 @@ export function installAiSList(win, read) {
   }
   let observer;
   function sync() {
+    if (!read('enableAiSList')) client.cancelPending();
     if (live && win.MutationObserver && doc.documentElement) {
       if (!read('enableAiSList')) {
         observer?.disconnect();
@@ -147,9 +213,9 @@ export function installAiSList(win, read) {
       }
     }
     schedule();
-    for (const type of ['blocklist', 'warnlist']) {
+    for (const type of ['blocklist', 'blocklist_channelids', 'warnlist', 'warnlist_channelids']) {
       const current = cache.get(type);
-      if (!read('enableAiSList') || (type === 'warnlist' && !read('aiSListWarn'))) {
+      if (!read('enableAiSList') || (type.startsWith('warnlist') && !read('aiSListWarn'))) {
         cache.delete(type);
         current?.request?.abort();
         continue;

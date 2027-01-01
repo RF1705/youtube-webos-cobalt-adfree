@@ -46,7 +46,7 @@ test('no network until opt-in, warnlist optional, cached matches respect live ex
       open(method, url) { requests.push(url); }
       send() {
         this.status = 200;
-        this.responseText = requests.length === 1 ? '@other' : id;
+        this.responseText = requests.length === 4 ? id : '@other';
         this.onload();
         this.onloadend();
       }
@@ -61,11 +61,11 @@ test('no network until opt-in, warnlist optional, cached matches respect live ex
   };
   config.enableAiSList = true;
   changed('enableAiSList');
-  assert.equal(requests.length, 1);
+  assert.equal(requests.length, 2);
   assert.equal(remaining(), 1);
   config.aiSListWarn = true;
   changed('aiSListWarn');
-  assert.equal(requests.length, 2);
+  assert.equal(requests.length, 4);
   assert.equal(remaining(), 0);
   config.aiSListExcludedChannels = [{id}];
   assert.equal(remaining(), 1);
@@ -92,6 +92,7 @@ test('existing TV tiles react to download, exceptions, reuse and disabling witho
     addEventListener(name, fn) { changed = key => fn({detail: {key}}); },
     XMLHttpRequest: class {
       open() {}
+      abort() {}
       send() { request = this; }
     }
   };
@@ -128,4 +129,58 @@ test('existing TV tiles react to download, exceptions, reuse and disabling witho
   changed('enableAiSList');
   pending();
   assert.equal(hidden, false);
+});
+
+test('TV menu channel IDs and standalone escaped handles work without a byline', () => {
+  const ownerId = 'UC8mPr46hdun6Q4LKHm4fG0w';
+  const video = {tileRenderer: {contentType: 'TILE_CONTENT_TYPE_VIDEO',
+    onLongPressCommand: {items: [{browseEndpoint: {browseId: ownerId}}]}}};
+  const items = [video, {tileRenderer: {metadata: {browseEndpoint: {canonicalBaseUrl: '/@Pr%C3%A4gnantErkl%C3%A4rt'}}}}];
+  const response = {contents: {tvSurfaceContentRenderer: {items}}};
+  filterAiVideos(response, [parseList(ownerId)], [{id: ownerId}]);
+  assert.equal(items.length, 2);
+  filterAiVideos(response, [parseList(ownerId + '\n@PrägnantErklärt')], []);
+  assert.equal(items.length, 0);
+});
+
+test('visible TV card without owner resolves via oEmbed once, then respects exceptions', async () => {
+  const requests = [];
+  let refresh, changed, hidden = false;
+  const config = {enableAiSList: true};
+  const tile = {
+    data: {contentId: 'abcdefghijk', contentType: 'TILE_CONTENT_TYPE_VIDEO'},
+    hasAttribute: () => hidden,
+    setAttribute() { hidden = true; },
+    removeAttribute() { hidden = false; }
+  };
+  const win = {
+    document: {querySelectorAll: () => [tile], dispatchEvent() {}},
+    CustomEvent: class {},
+    setInterval() {},
+    setTimeout(fn) { refresh = fn; return 1; },
+    addEventListener(name, fn) { changed = key => fn({detail: {key}}); },
+    XMLHttpRequest: class {
+      open(method, url) { this.url = url; requests.push(url); }
+      send() {
+        this.status = 200;
+        this.responseText = this.url.includes('/oembed?')
+          ? JSON.stringify({title: 'Video', author_url: 'https://www.youtube.com/channel/' + id})
+          : this.url.endsWith('_channelids.txt') ? id : '@Other';
+        this.onload();
+        this.onloadend?.();
+      }
+    }
+  };
+  installAiSList(win, key => config[key]);
+  win.__ytafAiFilter(search([{tileRenderer: {...tile.data}}]));
+  refresh();
+  await new Promise(resolve => setImmediate(resolve));
+  refresh();
+  assert.equal(hidden, true);
+  assert.equal(win.__ytafAiStatus.identified, 1);
+  config.aiSListExcludedChannels = [{id}];
+  changed('aiSListExcludedChannels');
+  refresh();
+  assert.equal(hidden, false);
+  assert.equal(requests.filter(url => url.includes('/oembed?')).length, 1);
 });

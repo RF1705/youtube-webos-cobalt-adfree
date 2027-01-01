@@ -1,9 +1,10 @@
 export default {
   aislist: {
+    detected: "Erkannt",
     entries: "Einträge",
     hidden: "Ausgeblendet",
     title: "KI-Inhaltsfilter",
-    description: "AiSList von Override92 · CC BY-NC 4.0 · Listen von GitHub laden",
+    description: "AiSList von Override92 · CC BY-NC 4.0 · Listen von GitHub, Kanalabfrage über YouTube oEmbed",
     enable: "Gelistete Kanäle ausblenden",
     warn: "Auch Verdachtsfälle ausblenden"
   },

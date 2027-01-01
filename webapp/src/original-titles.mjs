@@ -184,7 +184,7 @@ function inspectRendererData(data) {
   return { decided: false, videoId: null };
 }
 
-function extractVideoIdFromElement(container, thumbOwnerFn) {
+export function extractVideoIdFromElement(container, thumbOwnerFn) {
   if (!container) {
     return null;
   }
@@ -600,7 +600,7 @@ function defaultRequestOembed({
               ? parsed.title.trim()
               : '';
           if (title) {
-            finish({ ok: true, status, title });
+            finish({ ok: true, status, title, authorUrl: parsed.author_url });
           } else {
             finish({
               ok: false,
@@ -896,7 +896,9 @@ export function createOembedClient(options) {
         }
 
         if (result.ok && typeof result.title === 'string' && result.title.trim()) {
-          const title = result.title.trim();
+          const title = opts.authorUrlOnly
+            ? (typeof result.authorUrl === 'string' ? result.authorUrl : null)
+            : result.title.trim();
           rateLimitAttempts = 0;
           setCache(item.videoId, { title, status: 'ok' });
           finishPending(item.videoId, title);

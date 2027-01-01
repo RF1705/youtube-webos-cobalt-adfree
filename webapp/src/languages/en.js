@@ -1,9 +1,10 @@
 export default {
   aislist: {
+    detected: "Identified",
     entries: "Entries",
     hidden: "Hidden",
     title: "AI Content Filter",
-    description: "AiSList by Override92 · CC BY-NC 4.0 · Downloads lists from GitHub",
+    description: "AiSList by Override92 · CC BY-NC 4.0 · Lists from GitHub, channel lookups via YouTube oEmbed",
     enable: "Hide listed channels",
     warn: "Also hide channels on the warnlist"
   },

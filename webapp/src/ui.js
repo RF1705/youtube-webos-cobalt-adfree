@@ -1007,8 +1007,10 @@ export function userScriptStartUI() {
   function updateAiStatus() {
     const status = window.__ytafAiStatus;
     if (!status) return;
-    const count = status.loading ? '…' : (status.count || status.error || '–');
-    const value = text('aislist.entries') + ' ' + count + ' · ' + text('aislist.hidden') + ' ' + status.hidden;
+    const count = status.loading ? '…' : (status.count || '–') + (status.error ? ' (' + status.error + ')' : '');
+    const value = text('aislist.entries') + ' ' + count +
+      ' · ' + text('aislist.detected') + ' ' + status.identified + '/' + status.checked +
+      ' · ' + text('aislist.hidden') + ' ' + status.hidden;
     const label = settings.aiStatus.children[1];
     if (label.textContent !== value) label.textContent = value;
   }
