@@ -74,3 +74,58 @@ test('no network until opt-in, warnlist optional, cached matches respect live ex
   changed('enableAiSList');
   assert.equal(remaining(), 1);
 });
+
+test('existing TV tiles react to download, exceptions, reuse and disabling without reloading', () => {
+  let changed, request, pending, hidden = false;
+  const config = {};
+  const tile = {
+    data: listed.tileRenderer,
+    hasAttribute: () => hidden,
+    setAttribute() { hidden = true; },
+    removeAttribute() { hidden = false; }
+  };
+  const win = {
+    document: { querySelectorAll: () => [tile], dispatchEvent() {} },
+    CustomEvent: class {},
+    setInterval() {},
+    setTimeout(fn) { pending = fn; return 1; },
+    addEventListener(name, fn) { changed = key => fn({detail: {key}}); },
+    XMLHttpRequest: class {
+      open() {}
+      send() { request = this; }
+    }
+  };
+  installAiSList(win, key => config[key]);
+  const items = [listed];
+  win.__ytafAiFilter(search(items));
+  config.enableAiSList = true;
+  changed('enableAiSList');
+  pending();
+  assert.equal(hidden, false);
+  request.status = 200;
+  request.responseText = '@Example';
+  request.onload();
+  request.onloadend();
+  pending();
+  assert.equal(hidden, true);
+  assert.equal(win.__ytafAiStatus.hidden, 1);
+  assert.equal(items.length, 1);
+  config.aiSListExcludedChannels = [{id}];
+  changed('aiSListExcludedChannels');
+  pending();
+  assert.equal(hidden, false);
+  config.aiSListExcludedChannels = [];
+  changed('aiSListExcludedChannels');
+  pending();
+  assert.equal(hidden, true);
+  tile.data = {};
+  pending();
+  assert.equal(hidden, false);
+  tile.data = listed.tileRenderer;
+  pending();
+  assert.equal(hidden, true);
+  config.enableAiSList = false;
+  changed('enableAiSList');
+  pending();
+  assert.equal(hidden, false);
+});

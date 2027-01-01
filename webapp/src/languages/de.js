@@ -1,5 +1,7 @@
 export default {
   aislist: {
+    entries: "Einträge",
+    hidden: "Ausgeblendet",
     title: "KI-Inhaltsfilter",
     description: "AiSList von Override92 · CC BY-NC 4.0 · Listen von GitHub laden",
     enable: "Gelistete Kanäle ausblenden",
@@ -13,8 +15,8 @@ export default {
     sbChannelExceptions: "Kanalausnahmen",
     sbChannelNameUnknown: "Kanalname nicht verfügbar",
     sbChannelUnavailable: "Video starten, um den Kanal auszuwählen",
-    sbEnableChannel: "Aktuellen Kanal entfernen",
-    sbExcludeChannel: "Aktuellen Kanal hinzufügen",
+    sbEnableChannel: "Ausnahme für aktuellen Kanal aufheben",
+    sbExcludeChannel: "Aktuellen Kanal als Ausnahme hinzufügen",
     sbRemoveException: "Entfernen",
     sbNoExceptions: "Keine gespeicherten Ausnahmen",
     sbExceptionFull: "Ausnahmeliste ist voll",

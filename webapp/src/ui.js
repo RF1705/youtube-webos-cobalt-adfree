@@ -477,7 +477,7 @@ export function userScriptStartUI() {
     ],
     appearance: ['oledTheme', 'hideLogo', 'shorts', 'hideEndscreenCards', 'dislikes',
       'dearrow', 'dearrowOptions', 'originalVideoTitles', 'clock', 'clockOptions'],
-    aislist: ['aiEnabled', 'aiWarn', 'aiTitle', 'aiToggle', 'aiMenu', 'aiExceptions'],
+    aislist: ['aiEnabled', 'aiWarn', 'aiStatus', 'aiTitle', 'aiToggle', 'aiMenu', 'aiExceptions'],
     sponsorblock: ['sponsorBlock', 'channelTitle', 'channelToggle', 'channelMenu',
       'channelExceptions', 'sponsorBlockCategories'],
     remote: [
@@ -1003,6 +1003,18 @@ export function userScriptStartUI() {
   registerSetting('aiWarn', checkboxTools.add('__aislist_warn', text('aislist.warn'),
     configRead('aiSListWarn'), callbackConfig('aiSListWarn')));
 
+  addInfo('aiStatus', 'AiSList', '–');
+  function updateAiStatus() {
+    const status = window.__ytafAiStatus;
+    if (!status) return;
+    const count = status.loading ? '…' : (status.count || status.error || '–');
+    const value = text('aislist.entries') + ' ' + count + ' · ' + text('aislist.hidden') + ' ' + status.hidden;
+    const label = settings.aiStatus.children[1];
+    if (label.textContent !== value) label.textContent = value;
+  }
+  document.addEventListener('ytaf-aislist-status', updateAiStatus);
+  updateAiStatus();
+
   const channelPanels = {
     sponsorblock: createChannelPanel('sponsorblock', EXCLUSIONS_KEY, '__sb_', 'channel'),
     aislist: createChannelPanel('aislist', 'aiSListExcludedChannels', '__ai_', 'ai')
@@ -1151,7 +1163,9 @@ export function userScriptStartUI() {
       exceptionsMenu.textContent = text('sbChannelExceptions') + ' (' + saved.length + ') ' + (exceptionsOpen ? '▾' : '›');
       const excluded = saved.some(item => item.id === displayedChannel?.id);
       channelTitle.textContent = displayedChannel ? displayChannelName(displayedChannel, text('sbChannelNameUnknown')) : text('sbChannelUnavailable');
-      toggleException.textContent = text(excluded ? 'sbEnableChannel' : 'sbExcludeChannel');
+      const action = text(excluded ? 'sbEnableChannel' : 'sbExcludeChannel');
+      toggleException.textContent = ['de', 'en'].includes(getLanguage())
+        ? action : text('sbChannelExceptions') + ' · ' + action;
       toggleException.setAttribute('aria-disabled', String(!displayedChannel));
       renderExceptionRows(saved);
       lookupMissingChannelNames(saved);
@@ -1713,8 +1727,8 @@ export function userScriptStartUI() {
     const footerTop = height - top - footerHeight;
     const bodyTop = top + headerHeight + gap;
     const bodyHeight = Math.max(1, footerTop - gap - bodyTop);
-    const sidebarWidth = Math.round(innerWidth * 0.30);
-    const viewportLeft = Math.round(innerWidth * 0.32);
+    const sidebarWidth = Math.round(innerWidth * 0.34);
+    const viewportLeft = Math.round(innerWidth * 0.36);
     function rect(element, x, y, w, h) {
       Object.assign(element.style, {
         left: x + 'px',

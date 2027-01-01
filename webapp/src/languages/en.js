@@ -1,5 +1,7 @@
 export default {
   aislist: {
+    entries: "Entries",
+    hidden: "Hidden",
     title: "AI Content Filter",
     description: "AiSList by Override92 · CC BY-NC 4.0 · Downloads lists from GitHub",
     enable: "Hide listed channels",
@@ -13,8 +15,8 @@ export default {
     sbChannelExceptions: "Channel exceptions",
     sbChannelNameUnknown: "Channel name unavailable",
     sbChannelUnavailable: "Play a video to select its channel",
-    sbEnableChannel: "Remove current channel",
-    sbExcludeChannel: "Add current channel",
+    sbEnableChannel: "Remove current channel from exceptions",
+    sbExcludeChannel: "Add current channel to exceptions",
     sbRemoveException: "Remove",
     sbNoExceptions: "No saved exceptions",
     sbExceptionFull: "Exception list is full",

@@ -388,7 +388,7 @@ test('ui.js renders localized quality preference label and option values for Ger
 
 test('settings menu groups controls and hides inactive pages', () => {
   const ui = renderUiForLocale(['de']);
-  const pages = ['general', 'playback', 'appearance', 'sponsorblock', 'remote', 'information'];
+  const pages = ['general', 'playback', 'appearance', 'sponsorblock', 'aislist', 'remote', 'information'];
   for (const page of pages) {
     const panel = ui.getElement('__ytaf_page_' + page);
     assert.ok(panel, page);
@@ -449,11 +449,11 @@ test('settings columns use fixed horizontal geometry independent of focused cont
   const sidebar = css.match(/\.ytaf-ui-container \.ytaf-settings-sidebar\s*\{([^}]+)\}/)[1];
   const viewport = css.match(/\.ytaf-ui-container \.ytaf-ui-viewport\s*\{([^}]+)\}/)[1];
   assert.match(sidebar, /position:\s*absolute/);
-  assert.match(sidebar, /(?:^|;)\s*width:\s*30%/);
-  assert.match(sidebar, /max-width:\s*30%/);
+  assert.match(sidebar, /(?:^|;)\s*width:\s*34%/);
+  assert.match(sidebar, /max-width:\s*34%/);
   assert.match(viewport, /position:\s*absolute/);
-  assert.match(viewport, /left:\s*32%/);
-  assert.match(viewport, /width:\s*68%/);
+  assert.match(viewport, /left:\s*36%/);
+  assert.match(viewport, /width:\s*64%/);
   assert.match(viewport, /height:\s*100%/);
 });
 
@@ -899,7 +899,7 @@ test('channel exceptions show a real list above category modes and support direc
   const secondControl = ui.getElement('__sb_exception_'+second.id);
   assert.ok(page.children.indexOf(menu.parentElement) < page.children.indexOf(categories));
   assert.equal(panel.style.display,'none');
-  assert.equal(toggle.textContent,'Aktuellen Kanal hinzufügen');
+  assert.equal(toggle.textContent,'Aktuellen Kanal als Ausnahme hinzufügen');
   assert.equal(firstControl.tabIndex,-1);
   ui.key('Green',404);
   ui.click('__ytaf_category_sponsorblock');
@@ -919,14 +919,14 @@ test('channel exceptions show a real list above category modes and support direc
   assert.equal(secondControl.tabIndex,-1);
   assert.equal(ui.active(),menu);
   ui.click('__sb_channel_toggle');
-  assert.equal(toggle.textContent,'Aktuellen Kanal entfernen');
+  assert.equal(toggle.textContent,'Ausnahme für aktuellen Kanal aufheben');
   assert.equal(ui.getConfig('sponsorBlockExcludedChannels').length,2);
   ui.click('__sb_channel_menu');
   assert.ok(panel.contains(ui.getElement('__sb_exception_'+current.id)));
   ui.click('__sb_exception_'+second.id);
   assert.equal(ui.getConfig('sponsorBlockExcludedChannels').length,1);
   ui.click('__sb_channel_toggle');
-  assert.equal(toggle.textContent,'Aktuellen Kanal hinzufügen');
+  assert.equal(toggle.textContent,'Aktuellen Kanal als Ausnahme hinzufügen');
   assert.equal(ui.getConfig('sponsorBlockExcludedChannels').length,0);
   assert.equal(menu.textContent,'Kanalausnahmen (0) ▾');
 });
@@ -979,6 +979,7 @@ test('AiSList exceptions use independent storage and controls', () => {
   const ui = renderUiForLocale(['de'], 'auto', false, undefined, {saved:[],channel:current});
   ui.key('Green',404);
   ui.click('__ytaf_category_aislist');
+  assert.equal(ui.getElement('__ai_channel_toggle').textContent, 'Aktuellen Kanal als Ausnahme hinzufügen');
   ui.click('__ai_channel_toggle');
   assert.equal(ui.getConfig('aiSListExcludedChannels')[0].id,current.id);
   assert.equal(ui.getConfig('sponsorBlockExcludedChannels').length,0);

@@ -277,7 +277,7 @@ if (!window.__ytafPreloadExecuted) {
         const guideResponse = isGuideResponse(value);
 
         rememberChannel(window, value);
-        if (window.__ytafAiFilter && configRead('enableAiSList') && isBrowseResponse(value)) {
+        if (window.__ytafAiFilter && isBrowseResponse(value)) {
           try { window.__ytafAiFilter(value); } catch { /* Leave other filters active. */ }
         }
 
